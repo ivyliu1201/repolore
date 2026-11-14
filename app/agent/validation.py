@@ -1,0 +1,65 @@
+"""Validate source evidence before publishing answers."""
+import json
+from app.indexer import sensitive
+from .schema import ANSWER_SCHEMA
+
+
+def validate_answer(answer, tools):
+    if not isinstance(answer, dict) or set(answer) != set(ANSWER_SCHEMA["properties"]):
+        raise ValueError("模型回覆缺少必要欄位或包含未定義欄位")
+    if answer["commit"] != tools.revision:
+        raise ValueError("模型引用了不同的 commit")
+    if not isinstance(answer["summary"], str) or sensitive(json.dumps(answer, ensure_ascii=False)):
+        raise ValueError("模型輸出無效或包含疑似敏感內容")
+    reads = list(tools.read_ranges)
+    if tools.evidence_log and tools.evidence_log.exists():
+        reads.extend(json.loads(line) for line in tools.evidence_log.read_text(encoding="utf-8").splitlines() if line)
+
+    def check_evidence(evidence, required=True):
+        if not isinstance(evidence, list) or (required and not evidence):
+            raise ValueError("具體結論缺少來源證據")
+        for item in evidence:
+            if (not isinstance(item, dict) or set(item) != {"path", "start", "end"}
+                    or not isinstance(item["start"], int) or not isinstance(item["end"], int)
+                    or item["path"] not in tools.snapshot["files"] or item["start"] < 1 or item["end"] < item["start"]
+                    or item["end"] > tools.snapshot["files"][item["path"]]["line_count"]):
+                raise ValueError("模型引用了不存在的來源或行號")
+            covered = item["start"] - 1
+            ranges = sorted((r["start"], r["end"]) for r in reads
+                            if r["commit"] == tools.revision and r["path"] == item["path"])
+            for start, end in ranges:
+                if start > covered + 1:
+                    break
+                covered = max(covered, end)
+                if covered >= item["end"]:
+                    break
+            if covered < item["end"]:
+                raise ValueError("模型尚未讀取並驗證引用來源")
+
+    for key in ("claims", "candidates", "impact", "recommendations", "risks", "verification", "features"):
+        if not isinstance(answer[key], list):
+            raise ValueError("模型輸出欄位格式錯誤")
+    for claim in answer["claims"]:
+        if not isinstance(claim.get("text"), str) or claim.get("status") not in {"Verified", "Inferred", "Unresolved"}:
+            raise ValueError("無效的證據狀態")
+        check_evidence(claim.get("evidence"), claim["status"] != "Unresolved")
+    for candidate in answer["candidates"]:
+        if candidate.get("classification") not in {"必須修改", "可能修改", "需要確認"}:
+            raise ValueError("無效的修改分類")
+        if candidate.get("path") not in tools.snapshot["files"]:
+            raise ValueError("修改候選檔案不存在")
+        symbols = [n for n in tools.snapshot["nodes"] if n["path"] == candidate["path"]
+                   and candidate.get("symbol") in {n["name"], n["qualified"]}]
+        if candidate.get("symbol") and not symbols:
+            raise ValueError("修改候選符號不存在")
+        check_evidence(candidate.get("evidence"))
+        if not any(e["path"] == candidate["path"] and (not candidate.get("symbol") or
+                   any(n["line"] <= e["end"] and n["end_line"] >= e["start"] for n in symbols))
+                   for e in candidate["evidence"]):
+            raise ValueError("修改候選缺少對應符號的來源證據")
+    for feature in answer["features"]:
+        if not isinstance(feature.get("name"), str) or not isinstance(feature.get("description"), str):
+            raise ValueError("無效的功能描述")
+        check_evidence(feature.get("evidence"))
+    return answer
+

@@ -1,0 +1,97 @@
+"""Transport to one persistent Docker worker per selected local project."""
+import csv
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import queue
+import subprocess
+import sys
+import threading
+import uuid
+from app.settings import resolve_model
+
+
+CREATE_FLAGS = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+
+
+def select_folder():
+    result = subprocess.run([sys.executable, '-m', 'app.folder_picker'],
+                            cwd=Path(__file__).resolve().parent.parent, capture_output=True,
+                            creationflags=CREATE_FLAGS, text=True, encoding='utf-8')
+    if result.returncode:
+        raise RuntimeError('無法開啟系統資料夾視窗')
+    return json.loads(result.stdout)
+
+
+def mount(*parts):
+    stream = io.StringIO()
+    csv.writer(stream, lineterminator='').writerow(parts)
+    return stream.getvalue()
+
+
+class DockerProject:
+    def __init__(self, repository):
+        self.root = Path(repository).resolve()
+        digest = hashlib.sha256(os.path.normcase(str(self.root)).encode('utf-8')).hexdigest()[:24]
+        self.volume = 'pua-web-' + digest
+        self.name = 'pua-web-session-' + uuid.uuid4().hex[:12]
+        model = resolve_model()
+        command = ['docker', 'run', '--rm', '-i', '--name', self.name, '--read-only', '--tmpfs', '/tmp',
+                   *(['--env', 'PUA_MODEL=' + model] if model else []),
+                   '--mount', mount('type=bind', f'source={self.root}', 'target=/repository', 'readonly'),
+                   '--mount', mount('type=volume', f'source={self.volume}', 'target=/data'),
+                   '--mount', 'type=volume,source=pua-codex,target=/home/agent/.codex',
+                   '--entrypoint', 'python', 'pua-mvp:local', '-m', 'app.web_worker', '/repository']
+        self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL, text=True, encoding='utf-8',
+                                        creationflags=CREATE_FLAGS)
+        self.responses = queue.Queue()
+        self.lock = threading.Lock()
+        self.close_lock = threading.Lock()
+        self.stopping = threading.Event()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        try:
+            for line in self.process.stdout:
+                self.responses.put(json.loads(line))
+        except (ValueError, OSError):
+            pass
+        finally:
+            self.responses.put(None)
+
+    def dispatch(self, request):
+        with self.lock:
+            if self.stopping.is_set() or self.process.poll() is not None:
+                raise RuntimeError('Docker 後端已停止，請重新選取專案')
+            try:
+                self.process.stdin.write(json.dumps(request, ensure_ascii=False) + '\n')
+                self.process.stdin.flush()
+                result = self.responses.get(timeout=300)
+            except (BrokenPipeError, OSError, queue.Empty):
+                self.close()
+                raise RuntimeError('Docker 後端未回應，請檢查 Docker 與登入狀態後重新選取專案') from None
+            if result is None:
+                raise RuntimeError('Docker 後端無法啟動，請確認 Docker 已啟動且 pua-mvp:local 映像已建置')
+            return result
+
+    def close(self):
+        with self.close_lock:
+            self.stopping.set()
+            if self.process.poll() is None:
+                if not self.lock.locked():
+                    self.process.stdin.close()
+                    try:
+                        self.process.wait(timeout=5)
+                        return
+                    except subprocess.TimeoutExpired:
+                        pass
+                # Do not wait for the model or acquire the active dispatch lock.
+                try:
+                    subprocess.run(['docker', 'stop', '--time', '3', self.name], capture_output=True,
+                                   creationflags=CREATE_FLAGS, timeout=15, check=True)
+                    self.process.wait(timeout=5)
+                except (subprocess.SubprocessError, OSError):
+                    raise RuntimeError('無法停止舊專案，請確認 Docker 狀態後重試返回或更換專案') from None

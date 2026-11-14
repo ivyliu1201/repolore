@@ -1,0 +1,176 @@
+# Project Understanding Agent
+
+以官方 Python Codex SDK 分析本機 Git 專案，回答專案用途、程式流程與需求變更影響。第一版只分析已提交的內容，每次回答附上 commit 與來源位置。
+
+功能地圖採白底藍色卡片、直接延伸與節點說明彈窗，正式行為見 [spec.md §14](spec.md#14-本機網頁體驗與索引生命週期)。端點、實際視窗／捲動修正、對話恢復及使用者真實中文輸入法驗收記於 [前端串接紀錄](docs/frontend-integration.md)。
+
+原 MVP 後端的 43 項離線測試與 Python／Java／Vue 真實 SDK 情境保留於 [歷史驗證紀錄](docs/verification.md)。先前 Windows 原生 Tree-sitter 曾遭封鎖；2026-11-13 本次原生測試已可執行，未變更安全政策。歷史診斷見 [Windows 解析器診斷](docs/windows-parser-approval.md)。
+
+## 本機網頁
+
+使用既有 Docker 映像與登入 volume。更新 Python 或 Prompt 後需重新建置映像並重新選取專案以建立新 worker；主機 HTTP 程式有改動時再重啟服務。前端靜態檔重新整理即載入，只刷新瀏覽器不會更新執行中的 worker。
+
+```powershell
+docker build -t pua-mvp:local .
+./.venv/Scripts/python.exe -m app.web --port 8766
+```
+
+開啟 `http://127.0.0.1:8766`，點「選擇本機資料夾」直接開啟原生選擇器。有效專案會自動索引並建立概述，接著依序完成所有節點說明，狀態列顯示完成數；完成後點節點「＋」直接閱讀。同路徑與同 commit 的有效快取直接載入，新 commit 自動更新；說明快取保存在專案外，重選專案或重啟 worker 仍可重用。部分說明失敗時保留已完成結果，從分析狀態的「重試未完成說明」補齊。主頁只有「功能地圖」與「問答」，預設進入地圖，上方整合概述與有證據的技術徽章。
+
+總覽顯示專案與主要功能。點功能本體直接延伸其實作與來源，保留其他功能；超過 10 個技術節點時以具名群組展開。核心箭頭只表示功能證據對應實作的已查證直接呼叫、處理或讀寫；測試、一般匯入及尚未查證的關係可從「補充關係」查閱，完整資料仍供變更分析使用。
+
+每個節點右下角「＋」開啟寬版說明彈窗，核心用途與流程直接可讀，方法另有輸入／輸出。相同簡介只呈現一次；關閉鈕固定在右上角，窄視窗的詢問按鈕排在標題下方。來源按鈕定位固定 commit 的原始行號；從來源返回會恢復說明閱讀位置，關閉或 Esc 回到原圖與按鈕。若舊說明未逐步對應來源，保留原文、清單並標明缺口。
+
+左側導覽預設收合，上方提供精簡概述、技術徽章與分析狀態。圖譜依內容向下延伸，可橫向探索及拖曳；工具列維持可用，預設與重設均為 100%，比例尺可調 50%～200%。窄螢幕維持可讀節點，說明彈窗及問答依單欄閱讀。
+
+從導覽、說明或「小助理」進入同一聊天室會保留選取上下文，可移除脈絡或返回關係圖；尚未提問時有三個相關建議，點擊只填入草稿，輸入區固定於底部。問答按 Enter 送出、Shift＋Enter 換行，輸入框隨文字增減高度。問題立即顯示，失敗可原位重試；新增／修改／刪除需求的檔案與文件清單、實作順序及驗證直接展開；實作順序使用單一連續編號，保留步驟內的子項目。同一分頁切回地圖時回答繼續處理，完成通知約 5 秒後消失，左側問答入口與「小助理」保留未讀提示；重新整理或關閉分頁不保證請求續跑；重新選取同專案可載入已保存訊息，未完成項目標明中斷並可原位重試。
+
+「重新分析概述」重用現有結構並重新呼叫模型，可更新舊概述的功能與技術棧。「返回專案選擇」於分析結束後可用，保留索引及對話紀錄，清除目前畫面；重選同專案可恢復。問答頁「開始新對話」保留索引與歷史紀錄。初次 Docker／登入設定見下一節。
+
+模型選單取自實際 worker 的 Codex 環境。點模型後，旁側直接展開支援的推理程度，選程度才套用；點外部或 Esc 取消。窄螢幕在同一浮層切換並提供返回按鈕。改選只影響下一次模型請求，同批節點說明固定設定；舊答案保留原模型與程度標示。模型預設優先序：本次選擇 → `PUA_MODEL` → `config/agent.toml` → Codex 預設；推理程度「預設」沿用 Codex 環境設定。模型失敗不自動降級，詳細行為以 [spec.md §15.2](spec.md#152-動態模型選擇) 為準。
+
+各輪 UI、真實模型、來源唯讀及原生輸入法的實際結果與限制見 [驗證紀錄](docs/verification.md)。
+
+## Docker 執行方式
+
+在本專案根目錄執行。映像包含 Python、Git、ripgrep、原生解析器及與 SDK 配套的 Codex CLI，以一般使用者執行。
+
+首次使用裝置代碼登入前，請先到 ChatGPT「設定 → 安全性」，啟用「Codex、Excel、PowerPoint 和 Word 的裝置代碼登入」。若使用受管理的工作區，可能需要工作區管理員開啟相關權限；這是 [OpenAI 官方登入文件](https://learn.chatgpt.com/docs/auth?surface=cli) 列出的前置條件。
+
+```powershell
+docker desktop start
+docker build -t pua-mvp:local .
+docker create --name pua-codex-login -it --mount type=volume,source=pua-codex,target=/home/agent/.codex --entrypoint codex pua-mvp:local login --device-auth
+docker start -ai pua-codex-login
+docker run --rm --mount type=volume,source=pua-codex,target=/home/agent/.codex --entrypoint codex pua-mvp:local login status
+```
+
+`docker create` 只需執行一次；此工作區已建立 `pua-codex-login`，直接執行 `docker start -ai pua-codex-login` 即可。登入子指令已保存在容器設定中。依終端機顯示的官方登入網址完成驗證，等終端機回報成功。容器的登入資料由 Codex 保存在 `pua-codex` volume，重新建立映像或結束容器後仍可沿用；不要把驗證碼或金鑰寫進專案。
+
+若瀏覽器要求到安全性設定啟用裝置代碼登入，先完成該設定。已逾時的登入程序需重新執行 `docker start -ai pua-codex-login`，使用這次產生的新代碼，在期限內完成瀏覽器授權，直到終端機顯示 `Successfully logged in`。主機上的 Codex 已登入，不代表容器的獨立登入資料也已設定。
+
+完成登入與驗收後，可自行關閉 ChatGPT 的裝置代碼登入設定。官方文件未明確說明關閉是否影響既有登入，不保證關閉後 SDK 能持續使用；若之後需要重新以裝置代碼登入，再啟用設定。關閉設定不應視為已清除容器登入資料。
+
+分析本機專案時，將路徑與資料卷名稱替換成自己的值。**每個目標專案使用不同的索引資料卷名稱**；容器內的來源路徑固定為 `/repository`。
+
+```powershell
+$puaRepo = (Resolve-Path -LiteralPath 'C:\code\my-project').Path
+$puaDataVolume = 'pua-data-my-project'
+$puaArgs = @(
+  '--rm', '--read-only', '--tmpfs', '/tmp',
+  '--mount', "type=bind,source=$puaRepo,target=/repository,readonly",
+  '--mount', "type=volume,source=$puaDataVolume,target=/data",
+  '--mount', 'type=volume,source=pua-codex,target=/home/agent/.codex'
+)
+docker run @puaArgs pua-mvp:local index /repository
+docker run @puaArgs pua-mvp:local status /repository
+docker run @puaArgs pua-mvp:local overview /repository
+docker run @puaArgs pua-mvp:local explain /repository '批次查詢如何運作？'
+docker run @puaArgs pua-mvp:local analyze /repository '批次查詢增加失敗原因欄位'
+docker run -i @puaArgs pua-mvp:local chat /repository
+```
+
+目標專案以唯讀掛載，索引與對話資料保存在外部 volume。容器內 Git 的信任目錄固定為 `/repository`，以支援 Windows 掛載造成的擁有者差異。上述入口已驗證一般 Git Repository；使用 Git worktree 時，外部 Git 物件目錄也必須能由容器存取，該掛載方式尚未驗證。
+
+容器離線回歸與真實模型驗收：
+
+```powershell
+docker run --rm --network none --read-only --tmpfs /tmp --entrypoint python pua-mvp:local -m pytest -q -p no:cacheprovider
+docker run --rm --read-only --tmpfs /tmp --mount type=volume,source=pua-codex,target=/home/agent/.codex --entrypoint python pua-mvp:local -m tests.live.acceptance
+docker run --rm --read-only --tmpfs /tmp --mount type=volume,source=pua-codex,target=/home/agent/.codex --entrypoint python pua-mvp:local -m tests.live.languages
+docker run --rm --read-only --tmpfs /tmp --mount type=volume,source=pua-codex,target=/home/agent/.codex --entrypoint python pua-mvp:local -m tests.live.conversation
+```
+
+真實 SDK 驗收命令會產生模型用量，只分析臨時合成專案。
+
+完成映像更新後，從主機驗證獨立來源唯讀掛載及外部資料寫入：
+
+```powershell
+.\.venv\Scripts\python.exe -m tests.live.readonly
+```
+
+## 原生 Python 環境
+
+需要 Python 3.13、Git、ripgrep，以及可使用模型的 Codex 登入環境。SDK 使用現有 Codex 認證，不把金鑰寫進專案。請先在終端機完成 Codex 的登入設定；Windows 若 PowerShell 封鎖 `codex.ps1`，可使用已安裝的 `codex.cmd` 入口。
+
+在本專案根目錄執行。依賴版本統一列在 `pyproject.toml`，以下命令只安裝該檔列出的執行與測試套件：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -c "import subprocess,sys,tomllib; p=tomllib.load(open('pyproject.toml','rb'))['project']; subprocess.check_call([sys.executable,'-m','pip','install',*p['dependencies'],*p['optional-dependencies']['test']])"
+```
+
+不需要啟用 PowerShell 虛擬環境腳本。可選環境變數：
+
+- `PUA_MODEL`：覆寫 `config/agent.toml` 的模型預設；前端本次選擇仍優先。兩者留空時沿用 Codex 預設。
+- `PUA_DATA_DIR`：索引儲存目錄；預設為使用者家目錄下的 `.project-understanding-agent`。
+
+程式不自動載入 `.env`。範例名稱見 `.env.example`。
+
+## 操作
+
+目標必須是本機 Git Repository，且至少有一個 commit。請將下列路徑替換成自己的專案；命令均從本工具根目錄執行。
+
+```powershell
+.\.venv\Scripts\python.exe -m app.main index C:\code\my-project
+.\.venv\Scripts\python.exe -m app.main status C:\code\my-project
+.\.venv\Scripts\python.exe -m app.main overview C:\code\my-project
+.\.venv\Scripts\python.exe -m app.main explain C:\code\my-project "批次查詢如何運作？"
+.\.venv\Scripts\python.exe -m app.main analyze C:\code\my-project "批次查詢增加失敗原因欄位"
+.\.venv\Scripts\python.exe -m app.main chat C:\code\my-project
+```
+
+`index` 建立結構索引，再透過 Codex 辨識有來源支持的功能並輸出摘要。`status` 只查索引，不呼叫模型。其他命令在提問前檢查 HEAD，自動更新新 commit。`chat` 每行輸入一個問題，以 `/exit` 或輸入結束訊號離開；同一工作階段沿用 SDK thread。
+
+所有命令可加上 `--database C:\data\project.sqlite3`。資料庫必須在被分析的 Repository 外，以免工具在目標專案產生檔案。
+
+一般命令輸出 JSON；`chat` 每次回答輸出一行 JSON。錯誤與互動提示寫入 stderr。正常完成回傳 0，執行失敗為 1，參數錯誤為 2，中止為 130。
+
+## 回答與索引狀態
+
+回答包含 `summary`、`claims`、`evidence`、`candidates`、`impact`、`recommendations`、`risks`、`verification` 與 `coverage`。
+
+- `Verified`：來源直接支持的程式事實；引用必須位於實際讀取的行號範圍。
+- `Inferred`：有來源支持的推論。模型提出的功能與修改建議以此狀態保存，不會因進入索引就變成確定事實。
+- `Unresolved`：資料不足，仍需確認。
+
+`state` 表示結構解析為 `complete` 或 `partial`；`semantic_state` 表示最近一次語意分析為 `pending`、`complete` 或 `failed`。語意分析完成表示該次查詢已成功驗證及保存，並不表示已理解全部程式。請同時看 `errors`、`excluded` 與 `limitations`。
+
+模型失敗時仍保留有效結構索引，可先執行 `status` 查看，排除登入或連線問題後重試。解析器無法載入時停止該次更新，不把舊索引冒充成新版本。
+
+## commit 範圍與限制
+
+- 暫存區、工作目錄變更與未追蹤檔案均不參與分析。要讓修改生效，請自行建立 commit；本工具不替目標專案執行 commit、fetch、pull 或 push。
+- 問題開始時固定 commit，讀取與引用皆使用該版本的 Git blob。回答期間 HEAD 改變也不混用內容，下次問題才更新。
+- 相同 commit 重用結構索引；版本不同時只重新解析變更內容，再重新建立關係以移除過期呼叫。切換回舊 commit 也可使用對應快照。
+- 只分析不超過 1 MB 的 UTF-8 文字。排除常見建置產物、二進位、符號連結、子模組內容、敏感檔名與可辨識的敏感內容。內容辨識使用規則，不能保證識別任意形式的秘密。
+- Python 使用 AST；Java、JS／TS 與 Vue SFC 使用 Tree-sitter。靜態圖譜只確認能解析的關係；反射、動態呼叫、Spring 執行期注入與動態 API 路徑可能無法確認。未出現在圖譜不代表不存在。
+- 提供六個受控的專案 MCP 查詢工具，執行前核對 MCP 工具清單。每次 SDK 執行停用 shell、網路搜尋與額外 MCP，不改使用者的全域 Codex 設定。目標專案程式不被執行。
+- 提供 CLI 與本機網頁，HTTP 僅綁定 127.0.0.1；目前不提供遠端部署或多人共用。
+
+## 驗證
+
+一般回歸不呼叫真實模型，使用臨時 Git 專案與受控後端；MCP 測試會啟動實際 STDIO 服務。
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m compileall -q app
+```
+
+本次 Windows 原生完整 85 項測試已通過，Tree-sitter 可載入；完整容器回歸另有 85 項通過。若其他 Windows 環境遇到歷史 DLL 封鎖，可先執行不依賴該 DLL 的測試：
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests/test_indexer.py tests/test_tools.py tests/test_agent.py tests/test_updates.py tests/test_cli.py -q
+```
+
+真實模型驗收另外執行，會產生模型用量，只操作自行建立並於結束時清除的合成 Git 專案：
+
+```powershell
+.\.venv\Scripts\python.exe -u -m tests.live.acceptance
+```
+
+此入口驗證 Python 的 index、status、overview、explain、analyze、chat、來源引用、未提交內容隔離，以及持續對話中新 commit 的自動更新。Java／Vue 另由 Docker 的 `tests.live.languages` 驗證，兩組均已通過，結果見 [驗證紀錄](docs/verification.md)。
+
+原生 SDK 若載入全域或專案的外來指令檔，產品會在模型回合前停止。本機目前存在全域 `AGENTS.md`，應使用上方已驗證的 Docker 執行方式；工具不修改使用者的全域指令或登入資料。
+
+架構、模組責任與會話保存方式見 [架構文件](docs/architecture.md)；正式新增行為見 [spec.md §15](spec.md#15-架構整理模型與對話延續)。

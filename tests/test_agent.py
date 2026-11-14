@@ -1,0 +1,229 @@
+from copy import deepcopy
+
+import pytest
+
+from app.agent import AgentSession
+from app.indexer import index_repository
+from app.storage import Storage
+
+
+from tests.support.fake_backend import Backend
+
+
+def setup_project(repository):
+    repo, database, write, commit, _ = repository
+    write("service.py", "def batch_status():\n    return 'ready'\n")
+    sha = commit()
+    index_repository(repo, database)
+    return repo, database, sha
+
+
+def test_agent_uses_same_project_context_and_stores_inferred_features(repository):
+    repo, database, sha = setup_project(repository)
+    backend = Backend()
+    session = AgentSession(repo, database, backend)
+    try:
+        first = session.ask("overview", "Introduce this project")
+        second = session.ask("explain", "How does that feature work?")
+        assert first["commit"] == second["commit"] == sha
+        assert len(backend.calls) == 2
+        with Storage(database) as store:
+            snapshot = store.snapshot(str(repo.resolve()), sha)
+            features = [n for n in snapshot["nodes"] if n["type"] == "Feature"]
+            assert features and all(n["status"] == "Inferred" for n in features)
+            assert snapshot["semantic_state"] == "complete"
+    finally:
+        session.close()
+
+
+@pytest.mark.parametrize("backend", [Backend(invalid=True), Backend(read=False)])
+def test_agent_rejects_missing_or_unread_source(repository, backend):
+    repo, database, _ = setup_project(repository)
+    session = AgentSession(repo, database, backend)
+    try:
+        with pytest.raises(ValueError):
+            session.ask("overview", "Introduce")
+    finally:
+        session.close()
+
+
+def test_model_failure_keeps_static_index(repository):
+    repo, database, sha = setup_project(repository)
+    session = AgentSession(repo, database, Backend(fail=True))
+    try:
+        with pytest.raises(RuntimeError):
+            session.ask("overview", "Introduce")
+        with Storage(database) as store:
+            snapshot = store.snapshot(str(repo.resolve()), sha)
+            assert snapshot["nodes"]
+            assert snapshot["semantic_state"] == "failed"
+    finally:
+        session.close()
+
+
+@pytest.mark.parametrize('second_start, second_commit, accepted', [
+    (199, None, True),
+    (201, None, True),
+    (202, None, False),
+    (199, 'different-commit', False),
+])
+def test_citations_require_complete_read_coverage(repository, second_start, second_commit, accepted):
+    repo, database, write, commit, _ = repository
+    write('service.py', '# Source line\n' * 249 + 'value = 1\n')
+    commit()
+    index_repository(repo, database)
+
+    class SplitReads(Backend):
+        def run(self, mode, question, tools):
+            answer = super().run(mode, question, tools)
+            tools.read_source('service.py', 1, 200)
+            if second_commit:
+                tools.read_ranges.append({'commit': second_commit, 'path': 'service.py',
+                                          'start': second_start, 'end': 250})
+            else:
+                tools.read_source('service.py', second_start, 250)
+            evidence = [{'path': 'service.py', 'start': 137, 'end': 215}]
+            answer['claims'][0]['evidence'] = evidence
+            answer['features'][0]['evidence'] = evidence
+            return answer
+
+    session = AgentSession(repo, database, SplitReads(read=False))
+    try:
+        if accepted:
+            assert session.ask('overview', 'Describe the verified source')['evidence']
+        else:
+            with pytest.raises(ValueError, match='尚未讀取'):
+                session.ask('overview', 'Describe the verified source')
+    finally:
+        session.close()
+
+
+def test_feature_catalog_replaces_renames_and_chat_does_not_accumulate(repository):
+    repo, database, sha = setup_project(repository)
+    class RenamingBackend(Backend):
+        def run(self, mode, question, tools):
+            answer = super().run(mode, question, tools)
+            answer['features'][0]['name'] = f'Batch status {len(self.calls)}'
+            return answer
+    session = AgentSession(repo, database, RenamingBackend())
+    try:
+        session.ask('overview', 'Full catalog')
+        session.ask('chat', 'Follow-up')
+        with Storage(database) as store:
+            features = [n for n in store.snapshot(str(repo.resolve()))['nodes'] if n['type'] == 'Feature']
+        assert [n['name'] for n in features] == ['Batch status 1']
+        session.ask('overview', 'Refresh catalog')
+        with Storage(database) as store:
+            snapshot = store.snapshot(str(repo.resolve()))
+        assert [n['name'] for n in snapshot['nodes'] if n['type'] == 'Feature'] == ['Batch status 3']
+        ids = {n['id'] for n in snapshot['nodes']}
+        assert all(e['source'] in ids and e['target'] in ids for e in snapshot['edges'])
+    finally:
+        session.close()
+
+
+def test_same_evidence_can_support_different_feature_responsibilities(repository):
+    from app.graph import add_features
+    repo, database, sha = setup_project(repository)
+    with Storage(database) as store:
+        snapshot = store.snapshot(str(repo.resolve()))
+    evidence = [{'path': 'service.py', 'start': 1, 'end': 2}]
+    add_features(snapshot, [
+        {'name': 'Status query', 'description': 'Read batch status', 'evidence': evidence},
+        {'name': 'Status lookup', 'description': 'Read batch status', 'evidence': evidence},
+        {'name': 'Status export', 'description': 'Export status as a report', 'evidence': evidence},
+    ])
+    assert len([n for n in snapshot['nodes'] if n['type'] == 'Feature']) == 2
+
+
+def test_candidate_must_cite_its_actual_symbol(repository):
+    repo, database, write, commit, _ = repository
+    write("service.py", "def batch_status():\n    return 'ready'\n\ndef other():\n    return 0\n")
+    commit()
+    index_repository(repo, database)
+    class WrongEvidence(Backend):
+        def run(self, mode, question, tools):
+            answer = super().run(mode, question, tools)
+            answer["candidates"] = [{"path": "service.py", "symbol": "other", "classification": "可能修改",
+                                     "reason": "Synthetic candidate with unrelated evidence",
+                                     "evidence": [{"path": "service.py", "start": 1, "end": 2}]}]
+            return answer
+    session = AgentSession(repo, database, WrongEvidence())
+    try:
+        with pytest.raises(ValueError, match="候選.*證據"):
+            session.ask("analyze", "Change behavior")
+    finally:
+        session.close()
+
+
+@pytest.mark.parametrize('as_candidate', [False, True])
+def test_proposed_new_path_is_only_a_recommendation(repository, as_candidate):
+    repo, database, _ = setup_project(repository)
+    class Proposal(Backend):
+        def run(self, mode, question, tools):
+            answer = super().run(mode, question, tools)
+            answer['recommendations'] = ['建議新增 docs/migration.md，記錄確認後的相容性策略。']
+            if as_candidate:
+                answer['candidates'] = [{'path': 'docs/migration.md', 'symbol': '', 'classification': '可能修改',
+                                         'reason': '尚不存在的建議路徑', 'evidence': [{'path': 'service.py', 'start': 1, 'end': 2}]}]
+            return answer
+    session = AgentSession(repo, database, Proposal())
+    try:
+        if as_candidate:
+            with pytest.raises(ValueError, match='候選檔案不存在'):
+                session.ask('analyze', '增加功能')
+        else:
+            assert session.ask('analyze', '增加功能')['recommendations']
+    finally:
+        session.close()
+
+
+def test_sdk_disables_inherited_mcp_servers_before_model_turn(repository, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    import json
+    import tomllib
+    from app.agent import CodexBackend
+    from app.tools import SourceTools
+    import openai_codex
+    import openai_codex.client
+
+    repo, database, sha = setup_project(repository)
+    configurations = []
+    turns = []
+    names = {"index_status", "list_files", "search_symbols", "read_source", "search_source", "dependencies"}
+    class Client:
+        def __init__(self, config):
+            self.config = tomllib.loads("\n".join(config.config_overrides))
+            configurations.append(self.config)
+        def start(self): pass
+        def initialize(self): pass
+        def close(self): pass
+        def request(self, method, params, **kwargs):
+            if method == "thread/resume" and not turns:
+                raise RuntimeError("No persisted rollout before the first turn")
+            if method in {"thread/start", "thread/resume"}:
+                return SimpleNamespace(sandbox=SimpleNamespace(root=SimpleNamespace(type="readOnly")),
+                                       approval_policy=SimpleNamespace(root='never'), instruction_sources=[],
+                                       model='synthetic-a',
+                                       thread=SimpleNamespace(id="synthetic-thread"))
+            servers = [SimpleNamespace(name="pua", tools=dict.fromkeys(names))]
+            if self.config["mcp_servers"].get("foreign", {}).get("enabled", True):
+                servers.append(SimpleNamespace(name="foreign", tools={"unrestricted_read": {}}))
+            return SimpleNamespace(data=servers, next_cursor=None)
+    class Thread:
+        def __init__(self, client, id): self.id = id
+        def run(self, *args, **kwargs):
+            turns.append(1)
+            return SimpleNamespace(final_response=json.dumps({}), items=[])
+    monkeypatch.setattr(openai_codex.client, "CodexClient", Client)
+    monkeypatch.setattr(openai_codex, "Thread", Thread)
+    backend = CodexBackend(tmp_path)
+    source = SourceTools(repo, database, sha, tmp_path / "evidence.jsonl")
+    try:
+        backend.run("overview", "Introduce", source)
+        assert len(configurations) == 2
+        assert configurations[-1]["mcp_servers"]["foreign"]["enabled"] is False
+        assert configurations[-1]["features"]["shell_tool"] is False
+        assert turns == [1]
+    finally:
+        backend.close()

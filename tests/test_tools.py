@@ -1,0 +1,82 @@
+import pytest
+
+from app.indexer import index_repository
+from app.tools import SourceTools
+
+
+def test_tools_only_read_indexed_commit_and_known_relations(repository):
+    repo, database, write, commit, _ = repository
+    write("service.py", "def batch_status():\n    return 'committed'\n")
+    write("entry.py", "from service import batch_status\ndef handle():\n    return batch_status()\n")
+    sha = commit()
+    index_repository(repo, database)
+    write("service.py", "UNCOMMITTED CONTENT")
+    tools = SourceTools(repo, database, sha)
+    result = tools.search("batch_status")
+    symbol = next(n for n in result["results"] if n["name"] == "batch_status")
+    source = tools.read_source("service.py", 1, 2)
+    assert source["commit"] == sha and "committed" in source["text"]
+    assert "UNCOMMITTED" not in source["text"]
+    graph = tools.dependencies(symbol["id"], "incoming")
+    assert any(e["type"] == "CALLS" for e in graph["edges"])
+    assert tools.search("a_function_that_does_not_exist")["results"] == []
+
+
+@pytest.mark.parametrize("bad_path", ["../outside.py", "C:/private.py", ".env", "untracked.py", "./ok.py", "ok.py:other"])
+def test_read_tool_rejects_paths_outside_snapshot(repository, bad_path):
+    repo, database, write, commit, _ = repository
+    write("ok.py", "x = 1\n")
+    sha = commit()
+    index_repository(repo, database)
+    tools = SourceTools(repo, database, sha)
+    with pytest.raises(ValueError):
+        tools.read_source(bad_path)
+
+
+def test_content_secret_is_not_indexed_or_read(repository):
+    repo, database, write, commit, _ = repository
+    write("settings.py", 'API_KEY = "SYNTHETIC_SECRET_VALUE"\n')
+    write("ok.py", "x = 1\n")
+    sha = commit()
+    result = index_repository(repo, database)
+    assert any(n["path"] == "settings.py" for n in result["excluded"])
+    tools = SourceTools(repo, database, sha)
+    with pytest.raises(ValueError):
+        tools.read_source("settings.py")
+
+
+def test_literal_source_search_uses_committed_text(repository):
+    repo, database, write, commit, _ = repository
+    write("README.md", "This is a batch status service.\n")
+    sha = commit()
+    index_repository(repo, database)
+    write("README.md", "Nothing here\n")
+    tools = SourceTools(repo, database, sha)
+    result = tools.search_source("batch status")
+    assert result["matches"][0]["path"] == "README.md"
+    assert result["matches"][0]["line"] == 1
+
+
+def test_mcp_stdio_reads_source_through_real_transport(repository):
+    import asyncio
+    import sys
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
+    repo, database, write, commit, _ = repository
+    write("source.py", "def answer():\n    return 42\n")
+    sha = commit()
+    index_repository(repo, database)
+
+    async def exercise():
+        params = StdioServerParameters(command=sys.executable,
+                                       args=["-m", "app.tools", str(repo), str(database), sha])
+        async with stdio_client(params) as (read, write_stream):
+            async with ClientSession(read, write_stream) as session:
+                await session.initialize()
+                result = await session.call_tool("read_source", {"path": "source.py", "start": 1, "end": 2})
+                assert not result.is_error
+                assert "42" in str(result)
+                assert sha in str(result)
+
+    asyncio.run(exercise())

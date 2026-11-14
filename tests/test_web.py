@@ -1,0 +1,324 @@
+import json
+import threading
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import pytest
+
+from app.web_worker import WebProject
+from tests.support.fake_backend import Backend
+from app.web import Workspace, create_server
+
+
+def test_only_product_modules_are_served():
+    server = create_server(0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    try:
+        for module in ('api', 'dom', 'formatting', 'project', 'graph', 'details', 'source', 'chat'):
+            with urlopen(base + '/modules/' + module + '.js') as response:
+                assert response.headers['Content-Type'].startswith('text/javascript')
+                assert 'export ' in response.read().decode('utf-8')
+        for path in ('/modules/', '/modules/../app.js', '/modules/%2e%2e/spec.md', '/modules/unknown.js', '/spec.md'):
+            with pytest.raises(HTTPError) as error:
+                urlopen(base + path)
+            assert error.value.code == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def prepare(repository, backend=None):
+    repo, database, write, commit, git = repository
+    write('service.py', "def batch_status():\n    return 'ready'\n")
+    sha = commit()
+    return WebProject(repo, database, backend or Backend()), sha
+
+
+def test_web_index_is_real_and_source_is_pinned(repository):
+    project, sha = prepare(repository)
+    try:
+        result = project.dispatch({'action': 'index'})
+        assert result['project']['commit'] == sha
+        assert any(n['type'] == 'Feature' for n in result['project']['nodes'])
+        assert result['project']['overview']['summary'] == 'Batch status returns ready.'
+        repository[2]('service.py', "def batch_status():\n    return 'not committed'\n")
+        source = project.dispatch({'action': 'source', 'commit': sha, 'path': 'service.py', 'start': 1, 'end': 2})
+        assert "'ready'" in source['text'] and 'not committed' not in source['text']
+        with pytest.raises(ValueError):
+            project.dispatch({'action': 'source', 'commit': sha, 'path': '../secret', 'start': 1, 'end': 2})
+    finally:
+        project.close()
+
+
+def test_web_question_keeps_session_and_updates_commit(repository):
+    backend = Backend()
+    project, first = prepare(repository, backend)
+    try:
+        indexed = project.dispatch({'action': 'index'})['project']
+        feature = next(n['id'] for n in indexed['nodes'] if n['type'] == 'Feature')
+        project.dispatch({'action': 'ask', 'question': 'How does it work?', 'node': feature})
+        repository[2]('service.py', "def batch_status():\n    return 'finished'\n")
+        second = repository[3]()
+        reply = project.dispatch({'action': 'ask', 'question': 'What changed?', 'node': feature})
+        assert reply['answer']['commit'] == reply['project']['commit'] == second != first
+        assert len(backend.calls) == 3
+        assert backend.calls[-1][2] == second
+        assert 'Batch status' in backend.calls[-1][1]
+    finally:
+        project.close()
+
+
+def test_web_model_failure_keeps_structural_project(repository):
+    project, sha = prepare(repository, Backend(fail=True))
+    try:
+        with pytest.raises(RuntimeError):
+            project.dispatch({'action': 'index'})
+        result = project.dispatch({'action': 'project'})['project']
+        assert result['commit'] == sha and result['nodes']
+        assert result['coverage']['semantic_state'] == 'failed'
+    finally:
+        project.close()
+
+
+def test_explanations_survive_reopen_and_stay_commit_and_model_scoped(repository):
+    backend = Backend()
+    backend.model = 'original-model'
+    project, first = prepare(repository, backend)
+    current = project.dispatch({'action': 'index'})['project']
+    selected = next(n['id'] for n in current['nodes'] if n['type'] == 'Symbol')
+    request = {'action': 'explain', 'node': selected, 'commit': first}
+    saved = project.dispatch(request)
+    project.close()
+    backend.model = 'different-model'
+    reopened = WebProject(repository[0], repository[1], backend)
+    try:
+        count = len(backend.calls)
+        assert reopened.dispatch(request) == saved
+        assert len(backend.calls) == count
+        assert saved['model'] == 'original-model'
+        repository[2]('service.py', "def batch_status():\n    return 'updated'\n")
+        second = repository[3]()
+        reopened.dispatch({'action': 'index'})
+        updated = reopened.dispatch({**request, 'commit': second})
+        assert updated['answer']['commit'] == second != first
+        assert updated['model'] == 'different-model'
+        assert len(backend.calls) == count + 2
+        assert reopened.dispatch(request) == saved
+        assert reopened.project()['commit'] == second
+    finally:
+        reopened.close()
+
+
+def test_failed_explanation_preserves_saved_success_for_retry(repository):
+    backend = Backend()
+    project, sha = prepare(repository, backend)
+    current = project.dispatch({'action': 'index'})['project']
+    requests = [{'action': 'explain', 'node': n['id'], 'commit': sha} for n in current['nodes'][:2]]
+    saved = project.dispatch(requests[0])
+    backend.fail = True
+    with pytest.raises(RuntimeError):
+        project.dispatch(requests[1])
+    project.close()
+    backend.fail = False
+    reopened = WebProject(repository[0], repository[1], backend)
+    try:
+        count = len(backend.calls)
+        assert reopened.dispatch(requests[0]) == saved
+        assert len(backend.calls) == count
+        assert reopened.dispatch(requests[1])['answer']['commit'] == sha
+        assert len(backend.calls) == count + 1
+    finally:
+        reopened.close()
+
+
+def test_reopen_same_commit_reuses_overview_without_indexing(repository, monkeypatch):
+    backend = Backend()
+    project, sha = prepare(repository, backend)
+    project.dispatch({'action': 'index'})
+    project.close()
+    reopened = WebProject(repository[0], repository[1], backend)
+    try:
+        def unexpected_index(*args, **kwargs):
+            pytest.fail('A complete current cache must not invoke the indexer')
+        monkeypatch.setattr('app.web_worker.index_repository', unexpected_index)
+        assert reopened.dispatch({'action': 'project'})['project']['needs_index'] is False
+        result = reopened.dispatch({'action': 'index'})['project']
+        assert result['commit'] == sha and len(backend.calls) == 1
+    finally:
+        reopened.close()
+
+
+def test_explicit_overview_refresh_reuses_structure(repository, monkeypatch):
+    backend = Backend()
+    project, sha = prepare(repository, backend)
+    try:
+        project.dispatch({'action': 'index'})
+        def unexpected_index(*args, **kwargs):
+            pytest.fail('An explicit overview refresh must reuse the current structure')
+        monkeypatch.setattr('app.web_worker.index_repository', unexpected_index)
+        project.dispatch({'action': 'index', 'refresh_overview': True})
+        assert len(backend.calls) == 2
+        assert len([n for n in project.project()['nodes'] if n['type'] == 'Feature']) == 1
+    finally:
+        project.close()
+
+
+def test_new_commit_failure_keeps_old_version_and_retry_updates(repository):
+    backend = Backend()
+    project, first = prepare(repository, backend)
+    try:
+        project.dispatch({'action': 'index'})
+        repository[2]('service.py', "def batch_status():\n    return 'updated'\n")
+        second = repository[3]()
+        before = project.dispatch({'action': 'project'})['project']
+        assert before['head'] == second and before['commit'] == first and before['needs_index']
+        backend.fail = True
+        with pytest.raises(RuntimeError):
+            project.dispatch({'action': 'index'})
+        failed = project.project()
+        assert failed['commit'] == failed['overview']['commit'] == first
+        assert all(n['commit'] == first for n in failed['nodes'])
+        backend.fail = False
+        updated = project.dispatch({'action': 'index'})['project']
+        assert updated['commit'] == updated['overview']['commit'] == second
+        assert not updated['needs_index']
+    finally:
+        project.close()
+
+
+def test_missing_overview_retries_only_model_and_explanation_stays_pinned(repository, monkeypatch):
+    backend = Backend(fail=True)
+    project, first = prepare(repository, backend)
+    try:
+        with pytest.raises(RuntimeError):
+            project.dispatch({'action': 'index'})
+        def unexpected_index(*args, **kwargs):
+            pytest.fail('A complete structure must not be rebuilt for missing overview')
+        monkeypatch.setattr('app.web_worker.index_repository', unexpected_index)
+        backend.fail = False
+        current = project.dispatch({'action': 'index'})['project']
+        selected = next(n for n in current['nodes'] if n['type'] == 'Symbol')
+        repository[2]('service.py', "def batch_status():\n    return 'changed'\n")
+        repository[3]()
+        reply = project.dispatch({'action': 'explain', 'node': selected['id'], 'commit': first})
+        assert reply['answer']['commit'] == first
+        assert all(word in backend.calls[-1][1] for word in ['這個方法是什麼', '資料輸入', '資料輸出', '處理流程', 'service.py'])
+        calls = len(backend.calls)
+        project.dispatch({'action': 'explain', 'node': selected['id'], 'commit': first})
+        assert len(backend.calls) == calls
+        with pytest.raises(ValueError):
+            project.dispatch({'action': 'explain', 'node': 'absent', 'commit': first})
+    finally:
+        project.close()
+
+
+def test_leave_bypasses_analysis_lock_and_preserves_cache(repository):
+    project, sha = prepare(repository)
+    workspace = Workspace(lambda: str(repository[0]), lambda path: project)
+    workspace.execute({'action': 'select'})
+    workspace.execute({'action': 'index'})
+    analysis_lock = workspace.lock
+    analysis_lock.acquire()
+    try:
+        assert workspace.execute({'action': 'leave'}) == {'project': None}
+    finally:
+        analysis_lock.release()
+    assert workspace.execute({'action': 'leave'}) == {'project': None}
+    assert workspace.worker is None and workspace.current is None
+    reopened = WebProject(repository[0], repository[1], Backend(fail=True))
+    try:
+        assert reopened.project()['overview']['commit'] == sha
+    finally:
+        reopened.close()
+
+
+def test_partial_retry_keeps_usable_feature_catalog(repository):
+    backend = Backend()
+    project, _ = prepare(repository, backend)
+    repository[2]('broken.py', 'def broken(:\n')
+    repository[3]()
+    try:
+        first = project.dispatch({'action': 'index'})['project']
+        assert first['coverage']['state'] == 'partial'
+        second = project.dispatch({'action': 'index'})['project']
+        assert second['overview'] == first['overview']
+        assert [n for n in second['nodes'] if n['type'] == 'Feature']
+        assert len(backend.calls) == 1
+    finally:
+        project.close()
+
+
+def test_question_selects_cached_head_without_explanation_rewinding_project(repository):
+    from app.indexer import index_repository
+    from app.storage import Storage
+    backend = Backend()
+    project, first = prepare(repository, backend)
+    try:
+        project.dispatch({'action': 'index'})
+        selected = next(n for n in project.project()['nodes'] if n['type'] == 'Symbol')
+        repository[2]('service.py', "def batch_status():\n    return 'updated'\n")
+        second = repository[3]()
+        index_repository(repository[0], repository[1])
+        project.dispatch({'action': 'explain', 'node': selected['id'], 'commit': first})
+        assert project.project()['commit'] == second
+        with Storage(repository[1]) as store:
+            store.save(store.snapshot(str(repository[0].resolve()), first))
+        result = project.dispatch({'action': 'ask', 'question': 'Current status?'})
+        assert result['answer']['commit'] == result['project']['commit'] == second
+    finally:
+        project.close()
+
+
+def test_http_picker_cancel_invalid_folder_index_and_committed_source(repository, tmp_path):
+    repo, database, write, commit, git = repository
+    write('service.py', "def batch_status():\n    return 'ready'\n")
+    sha = commit()
+    selections = iter([str(repo), None, str(tmp_path)])
+    picked = []
+    def picker():
+        picked.append(True)
+        return next(selections)
+    workspace = Workspace(picker, lambda path: WebProject(path, database, Backend()))
+    server = create_server(0, workspace)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    def request(path, body=None, **headers):
+        data = json.dumps(body).encode() if body is not None else None
+        request = Request(base + path, data=data, headers={'Content-Type': 'application/json', 'X-PUA-Request': '1', **headers})
+        with urlopen(request) as response:
+            return json.load(response)
+    try:
+        assert request('/api/project')['project'] is None
+        selected = request('/api/select-folder', {})['project']
+        assert len(picked) == 1 and selected['path'] == str(repo.resolve())
+        assert selected['commit'] is None
+        assert request('/api/select-folder', {})['cancelled']
+        assert request('/api/project')['project']['path'] == selected['path']
+        with pytest.raises(HTTPError):
+            request('/api/select-folder', {})
+        assert request('/api/project')['project']['path'] == selected['path']
+        with pytest.raises(HTTPError) as rejected:
+            request('/api/index', {}, Origin='http://another.example')
+        assert rejected.value.code == 403
+        indexed = request('/api/index', {})['project']
+        assert indexed['commit'] == sha and indexed['nodes']
+        write('service.py', "def batch_status():\n    return 'uncommitted'\n")
+        source = request(f'/api/source?commit={sha}&path=service.py&start=1&end=2')
+        assert "'ready'" in source['text']
+        with pytest.raises(HTTPError):
+            request('/api/source?action=index')
+        reply = request('/api/ask', {'question': 'Which method?', 'node': ''})
+        assert reply['answer']['commit'] == sha
+        symbol = next(n for n in indexed['nodes'] if n['type'] == 'Symbol')
+        explanation = request('/api/explain', {'node': symbol['id'], 'commit': sha})
+        assert explanation['answer']['commit'] == sha
+        with pytest.raises(HTTPError) as rejected:
+            request('/api/leave', {}, Origin='http://another.example')
+        assert rejected.value.code == 403
+        assert request('/api/leave', {})['project'] is None
+        assert request('/api/project')['project'] is None
+    finally:
+        server.shutdown(); server.server_close(); workspace.close()

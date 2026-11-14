@@ -1,0 +1,15 @@
+**
+!Dockerfile
+!pyproject.toml
+!app/
+!app/**
+!tests/
+!tests/**
+!prompts/
+!prompts/**
+!config/
+!config/**
+!web/
+!web/**
+**/__pycache__/
+**/*.pyc

@@ -1,0 +1,114 @@
+import { $, icon, types, textElement, actionButton } from './dom.js';
+import { effortLabel, modelSelection } from './models.js';
+
+export function createChat({ state, api, runBusy, applyProject, notify, titleOf, renderAnswer }) {
+  function restoreConversation(conversation) {
+    state.conversationId = conversation.id;
+    state.chats = conversation.messages.map(message => ({
+      id: message.id, question: message.question, node: message.context?.id || null,
+      context: message.context, status: message.status, answer: message.answer,
+      model: message.model, reasoningEffort: message.reasoning_effort, error: message.error, commit: message.commit,
+      started: 0, finished: Math.max(0, Date.parse(message.updated_at) - Date.parse(message.created_at)),
+    }));
+    $('#conversation').replaceChildren();
+    $('#conversationNotice').textContent = conversation.resume_error || '';
+    $('#conversationNotice').hidden = !conversation.resume_error;
+    renderConversation();
+    renderQuestionStatus();
+  }
+
+  async function loadConversation() {
+    const result = await api('/api/conversation');
+    restoreConversation(result.conversation);
+    return result.conversation;
+  }
+
+  async function newConversation() {
+    if (state.busy) return;
+    return runBusy('建立新對話中', async () => {
+      const result = await api('/api/conversation/new', {});
+      restoreConversation(result.conversation);
+      state.context = null; state.unread = false;
+      clearTimeout(state.notificationTimer); $('#answerNotification').hidden = true;
+      $('#questionInput').value = ''; renderContext(); resizeInput();
+      notify('已開始新對話，索引仍保留');
+    });
+  }
+  function renderContext() { const node = state.nodes.get(state.context); $('#questionContext').hidden = !node; $('#questionContext').textContent = node ? titleOf(node) + ' ×' : ''; $('#questionGraph').hidden = !node; }
+  function renderConversation() {
+    const container = $('#conversation');
+    if (!state.chats.length) {
+      container.replaceChildren();
+      const node = state.nodes.get(state.context), name = node ? titleOf(node) : state.project?.name || '這個專案';
+      const welcome = textElement('div', '', 'question-welcome'); welcome.innerHTML = icon('chat');
+      welcome.append(textElement('h2', node ? '關於 ' + name : '從專案的哪裡開始？'), textElement('p', node ? '以目前選取的' + (types[node.type] || '節點') + '與來源為脈絡。' : '了解主要功能、實作流程與變更影響。'));
+      const questions = node?.type === 'Symbol' ? [`${name} 的輸入、輸出與主要流程是什麼？`, `${name} 呼叫了哪些方法？有哪些依賴？`, `修改 ${name} 時需要檢查哪些測試與來源？`] : [`${name} 的主要用途與執行流程是什麼？`, `${name} 由哪些檔案與方法實作？`, `修改 ${name} 會影響哪些功能與測試？`];
+      for (const question of questions) welcome.append(actionButton(question, () => { $('#questionInput').value = question; resizeInput(); $('#questionInput').focus(); }, 'suggested-question'));
+      container.append(welcome);
+    } else container.querySelector('.question-welcome')?.remove();
+    for (const entry of state.chats) {
+      if (!entry.element) {
+        const question = textElement('div', '', 'user-question');
+        question.append(textElement('strong', '你', 'message-role'), textElement('div', entry.question));
+        entry.element = textElement('div', '', 'agent-answer'); container.append(question, entry.element);
+      }
+      if (entry.rendered === entry.status) continue;
+      entry.rendered = entry.status; entry.element.replaceChildren(textElement('strong', 'AI', 'message-role'));
+      if (entry.status === 'pending') {
+        const pending = textElement('div', '正在分析…', 'pending-answer');
+        pending.setAttribute('role', 'status'); pending.prepend(textElement('span', '', 'activity-indicator'));
+        entry.element.append(pending);
+      } else if (entry.status === 'failed' || entry.status === 'interrupted') {
+        entry.element.append(textElement('p', entry.error), actionButton('重試回答', () => requestAnswer(entry), 'retry-answer folder-button'));
+      } else {
+        renderAnswer(entry.answer, entry.element);
+        if (entry.model) entry.element.append(textElement('span', '模型：' + entry.model + ' · 推理：' + effortLabel(entry.reasoningEffort), 'answer-model'));
+      }
+      const elapsed = textElement('span', '', 'answer-elapsed'); entry.element.append(elapsed);
+      elapsed.textContent = '已用 ' + Math.floor(((entry.finished ?? performance.now()) - entry.started) / 1000) + ' 秒';
+    }
+  }
+  function resizeInput() {
+    if (state.screen !== 'question') return;
+    const input = $('#questionInput'), maximum = Math.max(44, Math.min(6 * 26 + 18, $('#questionPage').clientHeight * .25));
+    input.style.height = '44px';
+    input.style.height = Math.min(maximum, Math.max(44, input.scrollHeight + 2)) + 'px';
+    input.style.overflowY = input.scrollHeight + 2 > maximum ? 'auto' : 'hidden';
+  }
+  function requestAnswer(entry) {
+    if (state.busy) return;
+    const epoch = state.navigationEpoch;
+    entry.status = 'pending'; entry.started = performance.now(); entry.finished = null;
+    renderConversation();
+    return runBusy('分析中', async () => {
+      let atBottom = false;
+      try {
+        const result = await api('/api/ask', { question: entry.question, node: entry.node, ...modelSelection(state), message_id: entry.id });
+        const conversation = $('#conversation'); atBottom = conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 64;
+        entry.id = result.message_id; entry.answer = result.answer; entry.model = result.model; entry.reasoningEffort = result.reasoning_effort; entry.status = 'complete';
+        applyProject(result.project); notify('回答已完成');
+        if (state.screen !== 'question') {
+          state.unread = true; $('#answerNotification').hidden = false; renderQuestionStatus();
+          clearTimeout(state.notificationTimer); state.notificationTimer = setTimeout(() => $('#answerNotification').hidden = true, 5000);
+        }
+      } catch (error) { if (epoch === state.navigationEpoch && error.name !== 'AbortError') { entry.status = 'failed'; entry.error = error.message; } throw error; }
+      finally {
+        if (epoch === state.navigationEpoch) {
+        entry.finished = performance.now();
+        const conversation = $('#conversation');
+        renderConversation(); if (atBottom) conversation.scrollTop = conversation.scrollHeight;
+        entry.element.querySelector('.answer-elapsed').textContent = '已用 ' + Math.floor((entry.finished - entry.started) / 1000) + ' 秒';
+        renderQuestionStatus();
+        }
+      }
+    });
+  }
+
+  function renderQuestionStatus() {
+    const status = state.chats.some(entry => entry.status === 'pending') ? '分析中' : state.unread ? '未讀' : state.chats.some(entry => entry.status === 'failed') ? '回答失敗' : state.chats.some(entry => entry.status === 'interrupted') ? '回答中斷' : '';
+    $('#questionStatus').textContent = status; $('#questionStatus').title = status;
+    $('#questionStatus').setAttribute('aria-label', status);
+    $('#assistantStatus').textContent = status;
+  }
+  return { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, newConversation };
+}

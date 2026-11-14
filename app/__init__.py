@@ -1,0 +1,2 @@
+"""Commit-scoped project understanding."""
+

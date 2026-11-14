@@ -1,0 +1,157 @@
+"""SQLite persistence and text search; no agent decisions."""
+import json
+from pathlib import Path
+import re
+import sqlite3
+from datetime import datetime, timezone
+import uuid
+
+
+class Storage:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.connection = sqlite3.connect(self.path, timeout=30)
+        self.connection.row_factory = sqlite3.Row
+        self.connection.executescript("""
+            CREATE TABLE IF NOT EXISTS snapshots (
+                root TEXT NOT NULL, revision TEXT NOT NULL, payload TEXT NOT NULL,
+                PRIMARY KEY(root, revision));
+            CREATE TABLE IF NOT EXISTS latest (root TEXT PRIMARY KEY, revision TEXT NOT NULL);
+            CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
+                root UNINDEXED, revision UNINDEXED, id UNINDEXED, text);
+            CREATE TABLE IF NOT EXISTS conversations (
+                id TEXT PRIMARY KEY, root TEXT NOT NULL, current INTEGER NOT NULL,
+                thread_id TEXT, model TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+            CREATE UNIQUE INDEX IF NOT EXISTS current_conversation ON conversations(root) WHERE current=1;
+            CREATE TABLE IF NOT EXISTS messages (
+                conversation_id TEXT NOT NULL, id TEXT NOT NULL, question TEXT NOT NULL,
+                context TEXT, status TEXT NOT NULL, answer TEXT, revision TEXT NOT NULL,
+                model TEXT, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                PRIMARY KEY(conversation_id, id));
+        """)
+        with self.connection:
+            for table in ('conversations', 'messages'):
+                columns = {row['name'] for row in self.connection.execute(f'PRAGMA table_info({table})')}
+                if 'reasoning_effort' not in columns:
+                    self.connection.execute(f'ALTER TABLE {table} ADD COLUMN reasoning_effort TEXT')
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.connection.close()
+
+    def snapshot(self, root, revision=None):
+        if revision is None:
+            row = self.connection.execute("SELECT revision FROM latest WHERE root=?", (root,)).fetchone()
+            if row is None:
+                return None
+            revision = row[0]
+        row = self.connection.execute("SELECT payload FROM snapshots WHERE root=? AND revision=?",
+                                      (root, revision)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def current_conversation(self, root):
+        row = self.connection.execute('SELECT * FROM conversations WHERE root=? AND current=1', (root,)).fetchone()
+        return dict(row) if row else self.new_conversation(root)
+
+    def new_conversation(self, root):
+        now = datetime.now(timezone.utc).isoformat()
+        identifier = uuid.uuid4().hex
+        with self.connection:
+            self.connection.execute('UPDATE conversations SET current=0 WHERE root=? AND current=1', (root,))
+            self.connection.execute('INSERT INTO conversations (id,root,current,created_at,updated_at) VALUES(?,?,1,?,?)', (identifier, root, now, now))
+        return self.current_conversation(root)
+
+    def save_thread(self, conversation_id, thread_id):
+        with self.connection:
+            self.connection.execute('UPDATE conversations SET thread_id=?, updated_at=? WHERE id=?',
+                                    (thread_id, datetime.now(timezone.utc).isoformat(), conversation_id))
+
+    def save_model(self, conversation_id, model, message_id=None, reasoning_effort=None):
+        with self.connection:
+            self.connection.execute('UPDATE conversations SET model=?, reasoning_effort=?, updated_at=? WHERE id=?',
+                                    (model, reasoning_effort, datetime.now(timezone.utc).isoformat(), conversation_id))
+            if message_id:
+                self.connection.execute('UPDATE messages SET model=?, reasoning_effort=? WHERE conversation_id=? AND id=? AND status=?',
+                                        (model, reasoning_effort, conversation_id, message_id, 'pending'))
+
+    def messages(self, conversation_id):
+        rows = self.connection.execute('SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at, rowid',
+                                       (conversation_id,)).fetchall()
+        result = []
+        for row in rows:
+            message = dict(row)
+            message['commit'] = message.pop('revision')
+            for field in ('context', 'answer'):
+                message[field] = json.loads(message[field]) if message[field] else None
+            result.append(message)
+        return result
+
+    def begin_message(self, conversation_id, message_id, question, context, revision, model, reasoning_effort=None):
+        existing = next((m for m in self.messages(conversation_id) if m['id'] == message_id), None)
+        if existing:
+            if existing['question'] != question:
+                raise ValueError('同一訊息 ID 不能用於不同問題')
+            if existing['status'] == 'complete':
+                return existing
+            if existing['status'] == 'pending':
+                raise ValueError('此訊息尚未完成')
+        now = datetime.now(timezone.utc).isoformat()
+        with self.connection:
+            if existing:
+                self.connection.execute("UPDATE messages SET status='pending', answer=NULL, error=NULL, revision=?, model=?, reasoning_effort=?, updated_at=? WHERE conversation_id=? AND id=?",
+                                        (revision, model, reasoning_effort, now, conversation_id, message_id))
+            else:
+                self.connection.execute('INSERT INTO messages (conversation_id,id,question,context,status,revision,model,created_at,updated_at,reasoning_effort) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                                        (conversation_id, message_id, question, json.dumps(context, ensure_ascii=False) if context else None,
+                                         'pending', revision, model, now, now, reasoning_effort))
+        return next(m for m in self.messages(conversation_id) if m['id'] == message_id)
+
+    def finish_message(self, conversation_id, message_id, *, answer=None, model=None, error=None):
+        status = 'failed' if error is not None else 'complete'
+        with self.connection:
+            self.connection.execute('UPDATE messages SET status=?, answer=?, model=?, error=?, updated_at=? WHERE conversation_id=? AND id=?',
+                                    (status, json.dumps(answer, ensure_ascii=False) if answer is not None else None, model, error,
+                                     datetime.now(timezone.utc).isoformat(), conversation_id, message_id))
+
+    def interrupt_messages(self, conversation_id):
+        with self.connection:
+            self.connection.execute("UPDATE messages SET status='interrupted', error=?, updated_at=? WHERE conversation_id=? AND status='pending'",
+                                    ('上次處理已中斷；可手動重試', datetime.now(timezone.utc).isoformat(), conversation_id))
+
+    def save(self, snapshot, select=True):
+        root, revision = snapshot["root"], snapshot["commit"]
+        with self.connection:
+            self.connection.execute("INSERT OR REPLACE INTO snapshots VALUES(?,?,?)",
+                                    (root, revision, json.dumps(snapshot, ensure_ascii=False)))
+            if select:
+                self.connection.execute("INSERT OR REPLACE INTO latest VALUES(?,?)", (root, revision))
+            self.connection.execute("DELETE FROM search WHERE root=? AND revision=?", (root, revision))
+            self.connection.executemany("INSERT INTO search VALUES(?,?,?,?)", [
+                (root, revision, n["id"], " ".join(str(n.get(k, "")) for k in ("name", "qualified", "path", "description")))
+                for n in snapshot["nodes"]])
+
+    def search(self, root, revision, query, limit=20):
+        terms = re.findall(r"\w+", query, re.UNICODE)[:20]
+        if not terms:
+            return []
+        expression = " OR ".join('"' + term + '"' for term in terms)
+        rows = self.connection.execute(
+            "SELECT id FROM search WHERE search MATCH ? AND root=? AND revision=? ORDER BY rank LIMIT ?",
+            (expression, root, revision, min(max(limit, 1), 50))).fetchall()
+        snapshot = self.snapshot(root, revision)
+        nodes = {n["id"]: n for n in snapshot["nodes"]} if snapshot else {}
+        result = [nodes[row[0]] for row in rows if row[0] in nodes]
+        # Literal substring also supports Chinese phrases and code-name fragments.
+        if snapshot and len(result) < limit:
+            found = {n["id"] for n in result}
+            for node in snapshot["nodes"]:
+                haystack = " ".join(str(node.get(k, "")) for k in ("name", "qualified", "path", "description")).casefold()
+                if node["id"] not in found and any(term.casefold() in haystack for term in terms):
+                    result.append(node)
+                    if len(result) >= min(limit, 50):
+                        break
+        return result
+

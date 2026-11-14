@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>專案閱讀原型</title><link rel="stylesheet" href="style.css"><script type="module" src="prototype.js"></script></head>
+<body>
+  <svg class="icon-library" aria-hidden="true"><symbol id="i-map" viewBox="0 0 24 24"><rect x="3" y="8" width="6" height="8" rx="2"/><path d="M9 12h5m0-7v14m0-14h4m-4 14h4"/><circle cx="20" cy="5" r="2"/><circle cx="20" cy="19" r="2"/></symbol><symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11a8 8 0 0 1-8 8H8l-5 3V11a9 9 0 0 1 18 0Z"/><path d="M7 10h10M7 14h6"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V5h7l3 3h8v12H3V7Z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m4 11 16-7-6 17-3-7-7-3Z M11 14l9-10"/></symbol></svg>
+  <header><strong class="brand"><svg><use href="#i-map"/></svg>專案導覽</strong><span id="projectIdentity">批次查詢專案</span><small>合成專案示例</small><label class="model-control">模型<select id="model" aria-label="回答模型"><option value="default">Codex 預設</option><option value="sample-a">測試模型 A（示例）</option><option value="sample-b">測試模型 B（示例）</option></select></label><button id="leaveProject">返回專案選擇</button><button id="changeProject"><svg><use href="#i-folder"/></svg>更換專案</button></header>
+  <div id="status" role="status">獨立原型 · 操作僅預覽，未連接專案或模型</div>
+  <div class="shell"><nav aria-label="主導覽"><button id="toggleNavigation" aria-label="展開導覽" aria-expanded="false"><svg><use href="#i-menu"/></svg><span>導覽</span></button><button data-page="map" aria-label="功能地圖" title="功能地圖"><svg><use href="#i-map"/></svg><span>功能地圖</span></button><button data-page="question" aria-label="問答" title="問答"><svg><use href="#i-chat"/></svg><span>問答</span></button></nav>
+  <main>
+    <section id="map">
+      <div class="heading"><div><p class="crumb">批次查詢專案 / 專案總覽</p><h1>從功能理解實作</h1><p>提供批次狀態查詢，來源包含實作、測試與說明文件。</p><span class="tag">Python</span></div><details class="analysis"><summary>分析狀態 · 示例</summary><p>目前展示合成來源，正式產品沿用版本、覆蓋範圍及快取狀態。</p><button id="refreshAnalysis">重新分析概述</button></details></div>
+      <div class="map-toolbar"><span id="mapTitle">專案與功能</span><button id="backOverview" hidden>專案總覽</button><button id="expandSources" aria-expanded="false" hidden>展開其他實作來源 · 7</button><label>比例 <input id="zoom" type="range" min="70" max="150" value="100"><output id="scale">100%</output></label></div>
+      <div id="canvas"><div id="diagram"></div></div>
+      <details id="supplement" hidden><summary>補充關係與判斷依據</summary><p>來源關聯是導覽，不代表執行順序。測試、一般匯入及未確認關係可在此查閱。</p><ul><li>test_status → batch_status：呼叫、測試。測試驗證來源，不是功能的執行路徑。</li><li>service.py → pipeline_0.py：匯入。單憑匯入不能確認此功能執行時會使用。</li><li>其他有來源的處理方法仍保留；不將同檔的無關方法加入功能。</li></ul></details>
+    </section>
+    <section id="feature" hidden>
+      <div class="heading"><div><p class="crumb">批次查詢專案 / 功能</p><h1>Batch status</h1><p>取得目前批次狀態。</p></div><div class="actions"><button data-back>返回地圖</button><button data-graph>探索 Batch status 關係</button><button data-ask="Batch status" class="primary">詢問此功能</button></div></div>
+      <article><h2>用途與角色</h2><p>提供狀態查詢；目前實作回傳固定的 <code>ready</code>，沒有查詢外部服務。</p><h2>運作流程與實作</h2>
+        <div class="flow"><div><span class="step">1</span><h3>呼叫狀態方法</h3><p>呼叫端執行 <code>batch_status()</code>。</p><button data-page="method">batch_status · 方法</button><button data-source>service.py:1–2</button></div><div><span class="step">2</span><h3>取得固定狀態</h3><p>回傳字串 <code>ready</code>。</p><button data-source>service.py:1–2</button></div></div>
+        <p class="notice">這是合成來源的閱讀示例。正式資料沒有可對照步驟的證據時，保留原有流程文字與來源清單，不補造步驟卡片。</p>
+        <h2>關聯與修改線索</h2><p><code>caller()</code> 使用方法回傳值；<code>test_status()</code> 驗證輸出。變更輸出時應查閱呼叫端與契約測試。</p><details><summary>完整來源與補充關係</summary><button data-source>service.py:1–2</button><p>同一版本來源；不把來源導覽當成直接呼叫。</p></details>
+      </article>
+    </section>
+    <section id="method" hidden>
+      <div class="heading"><div><p class="crumb">批次查詢專案 / Batch status / 方法</p><h1>batch_status</h1><p><code>service.py:1–2</code></p></div><div class="actions"><button data-back>返回前一層</button><button data-source>查看來源</button><button data-ask="batch_status" class="primary">詢問此方法</button></div></div>
+      <article><h2>這個方法是什麼</h2><p>提供固定批次狀態，回傳字串供呼叫端使用。</p><div class="two-columns"><section><h2>資料輸入</h2><p>無輸入參數。</p></section><section><h2>資料輸出</h2><p><code>str</code>：固定字串 <code>ready</code>。</p></section></div><h2>處理流程</h2><ol><li>進入方法。</li><li>回傳固定狀態，不讀寫資料。</li></ol><button data-source>service.py:1–2 · 已知來源</button><h2>修改前要確認</h2><p>查閱呼叫端對狀態值的假設，及測試對回傳值的要求。</p><details><summary>相關關係與完整來源</summary><ul><li>caller → batch_status：呼叫。</li><li>test_status → batch_status：測試。</li></ul></details></article>
+    </section>
+    <section id="question" hidden>
+      <div class="heading"><div><p class="crumb">批次查詢專案 / 問答</p><h1>專案問答</h1></div><div class="actions"><button data-graph>返回目前功能關係圖</button><button id="newConversation">開始新對話</button></div></div>
+      <div class="context">目前脈絡 <button id="context">batch_status · 移除</button></div>
+      <div id="conversation" aria-label="對話紀錄" aria-live="polite">
+        <div class="user-message"><strong class="role">你</strong><p>這個方法負責什麼？</p></div>
+        <div class="assistant-message"><strong class="role">AI</strong><p><code>batch_status()</code> 提供固定批次狀態，目前回傳 <code>ready</code>。呼叫端可以使用這個值判斷後續處理。</p><details><summary>來源</summary><button data-source>service.py:1–2</button></details><small class="muted">示例回答</small></div>
+        <div class="user-message"><strong class="role">你</strong><p>如果新增 busy 狀態，哪些地方需要調整？</p></div>
+        <div class="assistant-message"><strong class="role">AI</strong><h2>可行性與建議方向</h2><p>有條件可行，先確認呼叫端如何判斷狀態。</p><div class="two-columns answer-sections"><section><h2>需要修改的檔案與文件</h2><ul><li><button data-source>service.py</button>：新增狀態判斷。</li><li>test_service.py：補輸出契約測試。</li><li>README.md：同步狀態說明。</li></ul></section><section><h2>可能影響</h2><p>Batch status 的呼叫端；實際影響須重新查證，不能只由相鄰節點判定。</p><button data-graph>查看既有關係</button></section><section><h2>實作順序</h2><ol><li>確認狀態觸發條件。</li><li>調整方法及呼叫端。</li><li>更新測試與文件。</li></ol></section><section><h2>驗證與風險</h2><p>驗證 ready 與 busy 的輸出和呼叫端處理；此示例沒有持久化或外部服務。</p></section></div><details><summary>來源與完整分析</summary><button data-source>service.py:1–2</button></details><small class="muted">示例回答 · 模型依頂部選擇</small></div>
+      </div>
+      <form><label for="questionInput">輸入具體需求</label><textarea id="questionInput" rows="1" placeholder="繼續詢問目前功能、方法或變更需求…"></textarea><button type="submit" class="primary" aria-label="送出問題"><svg><use href="#i-send"/></svg></button></form>
+    </section>
+    <section id="source" hidden><div class="heading"><button data-back>返回閱讀前位置</button><div><p class="crumb">合成來源示例</p><h1>service.py</h1></div></div><article><pre>1  def batch_status():
+2      return 'ready'</pre><p>對照 tests/support/web_fixture_server.py 建立的來源；本原型未產生新索引。</p></article></section>
+    <section id="empty" hidden><div class="heading"><div><h1>選擇專案</h1><p>原型只提供此合成專案；正式產品沿用原生資料夾選擇。</p><button id="selectProject">批次查詢專案（示例）</button></div></div></section>
+  </main></div>
+</body></html>

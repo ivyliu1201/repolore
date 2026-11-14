@@ -1,0 +1,67 @@
+"""Coordinate initial and incremental commit-scoped indexing."""
+from datetime import datetime, timezone
+from app.graph import build_graph
+from app.storage import Storage
+from app.repository import Repository, database_path, validate_database
+from app.source_policy import MAX_FILE_BYTES, EXCLUDED_DIRS, SECRET_CONTENT, excluded_path, sensitive
+from app.parsers import parse_file, parse_python, parse_tree_sitter
+
+
+def index_repository(repo, database, revision=None):
+    repository = Repository(repo)
+    validate_database(repository.root, database)
+    revision = revision or repository.head()
+    with Storage(database) as store:
+        previous = store.snapshot(str(repository.root))
+        cached = store.snapshot(str(repository.root), revision)
+        if cached and cached["state"] == "complete":
+            store.save(cached)
+            return status_summary({**cached, "parsed_files": 0})
+    tree = repository.tree(revision)
+    files, errors, excluded = {}, [], []
+    parsed = 0
+    old_files = previous["files"] if previous else {}
+    for path, entry in tree.items():
+        if excluded_path(path):
+            excluded.append({"path": path, "reason": "Excluded path"})
+            continue
+        old = old_files.get(path)
+        if old and old["blob"] == entry["blob"] and not old["errors"]:
+            files[path] = old
+            continue
+        try:
+            text = repository.read_entry(path, entry)
+        except ValueError as error:
+            excluded.append({"path": path, "reason": str(error)})
+            continue
+        try:
+            parsed += 1
+            data = parse_file(path, text)
+        except ImportError:
+            raise RuntimeError("Tree-sitter 無法載入；請先完成原生解析器的環境核准，既有索引未更新") from None
+        except SyntaxError as error:
+            data = {"nodes": [], "imports": [], "calls": [], "edges": [], "language": "Python",
+                    "errors": [{"path": path, "line": error.lineno, "reason": "Syntax error"}]}
+        data["blob"] = entry["blob"]
+        data["size"] = entry["size"]
+        data["line_count"] = len(text.splitlines())
+        files[path] = data
+        errors.extend(data["errors"])
+    nodes, edges = build_graph(files, revision)
+    snapshot = {"root": str(repository.root), "commit": revision, "state": "partial" if errors else "complete",
+                "files": files, "nodes": nodes, "edges": edges, "errors": errors, "excluded": excluded,
+                "indexed_at": datetime.now(timezone.utc).isoformat(), "parsed_files": parsed,
+                "semantic_state": "pending"}
+    with Storage(database) as store:
+        store.save(snapshot)
+    return status_summary(snapshot)
+
+
+
+def status_summary(snapshot):
+    return {key: snapshot[key] for key in ("root", "commit", "state", "indexed_at", "parsed_files", "semantic_state")} | {
+        "files": len(snapshot["files"]), "nodes": len(snapshot["nodes"]), "edges": len(snapshot["edges"]),
+        "languages": sorted({f["language"] for f in snapshot["files"].values()}),
+        "errors": snapshot["errors"], "excluded": snapshot["excluded"],
+        "limitations": ["Only committed UTF-8 text; files over 1 MB and sensitive content are excluded.",
+                        "Only statically resolved relations are Verified; dynamic calls may be unresolved."]}
