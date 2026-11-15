@@ -22,7 +22,7 @@ const { applyProject, allNodes, features, fileNode, titleOf, featureFiles } = cr
   renderConversation: () => renderConversation(), renderDetails: () => renderDetails(), showScreen, evidenceButton });
 const { renderDetails, explainNode, prepareExplanations, hasMissingExplanations, updateExplanationStatus } = createDetails({ state, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode,
   allNodes, evidenceButton, loadNodeSource: node => loadNodeSource(node), chooseNode: openDetails });
-const { loadNodeSource, loadSource, appendSource, renderSource } = createSource({ state, api, runBusy, notify, showScreen });
+const { loadNodeSource, loadSource, appendSource, renderSource } = createSource({ state, api, runBusy: runSource, notify, showScreen });
 const { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, newConversation } = createChat({ state, api,
   runBusy, applyProject, notify, titleOf, renderAnswer });
 const { renderGraph, focusNode, revealSelection, rememberMap } = createGraph({ state, diagram, viewport,
@@ -32,12 +32,22 @@ function notify(text, error = false) { $('#statusMessage').textContent = text; $
 function setBusy(busy) {
   state.busy = busy; $('#statusLine').classList.toggle('busy', busy);
   for (const button of $$('#folderButton,#leaveButton')) button.disabled = state.switching;
-  for (const button of $$('#indexButton,#newConversation,.send-button,#nextSource,#viewSource,.evidence-button,.source-row,#retryExplanation,.retry-answer')) button.disabled = busy;
-  $('#questionInput').disabled = busy; $('#relationsButton').disabled = !state.selected;
+  for (const button of $$('#indexButton,#newConversation,#retryExplanation')) button.disabled = busy || state.preparing;
+  const unavailable = busy || !state.project?.overview;
+  for (const button of $$('.send-button,.retry-answer')) button.disabled = unavailable;
+  for (const button of $$('#nextSource,#viewSource,.evidence-button,.source-row')) button.disabled = state.switching || state.sourceBusy;
+  $('#questionInput').disabled = unavailable; $('#relationsButton').disabled = !state.selected;
   const selected = state.nodes.get(state.selected);
   if (busy && selected?.path === state.source?.path && state.project?.commit === state.source?.commit) $('#viewSource').disabled = false;
   renderQuestionStatus();
   updateExplanationStatus();
+}
+async function runSource(message, work) {
+  if (state.sourceBusy || state.switching) return;
+  const epoch = state.navigationEpoch;
+  state.sourceBusy = true; setBusy(state.busy);
+  try { await work(); } catch (error) { if (epoch === state.navigationEpoch && error.name !== 'AbortError') notify(error.message, true); }
+  finally { if (epoch === state.navigationEpoch) { state.sourceBusy = false; setBusy(state.busy); } }
 }
 async function runBusy(message, work) {
   if (state.busy) return;
@@ -56,7 +66,7 @@ async function changeProject(action) {
   if (state.switching) return;
   const epoch = ++state.navigationEpoch;
   operation++; clearInterval(timer); cancelPending();
-  state.busy = false; state.switching = true;
+  state.busy = false; state.preparing = false; state.sourceBusy = false; state.foregroundWork = null; state.switching = true;
   try {
     await runBusy(action === 'leave' ? '停止分析並返回專案選擇中' : '停止分析並選擇資料夾中', async () => {
       let result;
@@ -137,7 +147,13 @@ async function restoreProject() {
   const conversation = await loadConversation();
   await loadModels(conversation.model, conversation.reasoning_effort);
   await ensureIndex();
-  await prepareExplanations();
+  await prepareProject();
+}
+async function prepareProject() {
+  const epoch = state.navigationEpoch;
+  state.preparing = true; setBusy(state.project?.preparation_version !== 1);
+  try { await prepareExplanations(); }
+  finally { if (epoch === state.navigationEpoch) { state.preparing = false; setBusy(state.busy); } }
 }
 $('#newConversation').addEventListener('click', newConversation);
 $('#askNode').addEventListener('click', openQuestion);
@@ -148,10 +164,11 @@ $('#folderButton').addEventListener('click', () => changeProject('select'));
 $('#leaveButton').addEventListener('click', () => changeProject('leave'));
 $('#indexButton').addEventListener('click', () => runBusy('準備專案說明中', async () => {
   if (state.project.needs_index || !hasMissingExplanations()) {
-    const result = await api('/api/index', { refresh_overview: !state.project.needs_index, ...modelSelection(state) });
+    const retryParser = state.project.coverage?.state === 'partial';
+    const result = await api('/api/index', { refresh_overview: !state.project.needs_index && !retryParser, retry_parser: retryParser, ...modelSelection(state) });
     applyProject(result.project);
   }
-  await prepareExplanations();
+  await prepareProject();
 }));
 $$('[data-screen]').forEach(button => button.addEventListener('click', () => button.dataset.screen === 'question' && state.screen === 'map' ? openQuestion() : showScreen(button.dataset.screen)));
 $('#questionForm').addEventListener('submit', event => {
@@ -181,7 +198,7 @@ compactNavigation.addEventListener('change', event => { if (event.matches) setNa
 $('#questionContext').addEventListener('click', () => { state.context = null; renderContext(); if (!state.chats.length) renderConversation(); });
 $('#viewSource').addEventListener('click', () => { const node = state.nodes.get(state.selected); if (node) loadNodeSource(node); });
 $('#retryExplanation').addEventListener('click', () => { const node = state.nodes.get(state.selected); if (node) explainNode(node); });
-$('#nextSource').addEventListener('click', () => runBusy('讀取後續內容中', async () => { const scroll = $('.reader-scroll').scrollTop; await appendSource(); renderSource(); $('.reader-scroll').scrollTop = scroll; notify('來源已載入'); }));
+$('#nextSource').addEventListener('click', () => runSource('讀取後續內容中', async () => { const scroll = $('.reader-scroll').scrollTop; await appendSource(); renderSource(); $('.reader-scroll').scrollTop = scroll; notify('來源已載入'); }));
 $('#closeReader').addEventListener('click', () => showScreen(state.source?.returnScreen || 'map'));
 $('#readerMode').addEventListener('click', () => { state.source.raw = !state.source.raw; renderSource(); });
 $('#wrapSource').addEventListener('click', () => { state.source.wrapped = !state.source.wrapped; renderSource(); });

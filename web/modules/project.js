@@ -14,6 +14,7 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     return [...paths].map(fileNode).filter(Boolean);
   }
   function applyProject(project) {
+    const preparationStatus = $('#cacheState').textContent;
     const changedProject = project?.path !== state.project?.path;
     const oldCommit = state.project?.commit;
     if (state.screen === 'map') state.mapScroll = [viewport.scrollLeft, viewport.scrollTop];
@@ -37,23 +38,31 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     const tech = (project?.overview?.claims || []).filter(claim => /^技術棧[／/]/.test(claim.text) && claim.evidence?.length && claim.status !== 'Unresolved');
     const colors = { python: '#326b96', java: '#a54f11', javascript: '#665900', typescript: '#2666a0', vue: '#237753', 'vue 3': '#237753', spring: '#427b22', sqlite: '#176086', postgresql: '#355f83', fastapi: '#007d70', docker: '#166ba0' };
     const technologies = /\b(?:Vue(?:\s+3)?|TypeScript|JavaScript|Python|Java|Spring(?:\s+Boot)?|Vite|React|Angular|Node\.js|Cloudflare\s+(?:Pages|Workers)|Wrangler|Supabase|PostgreSQL|Postgres|SQLite|MySQL|Firebase(?:\s+(?:Authentication|Admin))?|jose|FastAPI|PyTorch|Web\s+MVC|JPA|Flyway|H2|Docker)\b/gi;
+    const seenTech = new Set(), hasVue3 = tech.some(claim => /\bVue\s+3\b/i.test(claim.text));
+    const canonical = name => /^vue(?:\s+3)?$/i.test(name) ? hasVue3 ? 'Vue 3' : 'Vue' : /^postgres(?:ql)?$/i.test(name) ? 'PostgreSQL' : name;
     for (const claim of tech) {
       const text = claim.text.replace(/^技術棧[／/][^：:]*[：:]\s*/, '');
       const item = document.createElement('details'); item.className = 'tech-evidence';
-      const names = [...new Set(text.match(technologies) || [])], summary = textElement('summary', '', 'tech-group');
+      const names = [...new Set((text.match(technologies) || []).map(canonical))].filter(name => !seenTech.has(name.toLowerCase())), summary = textElement('summary', '', 'tech-group');
+      if (!names.length) continue;
       for (const name of names) {
+        seenTech.add(name.toLowerCase());
         const category = claim.text.match(/^技術棧[／/]([^：:]+)/)?.[1] || '技術';
         const badge = textElement('span', '', 'tech-badge'); badge.title = text;
         badge.append(textElement('span', category, 'badge-category'), textElement('span', name, 'badge-name'));
         badge.style.backgroundColor = colors[name.toLowerCase()] || '#545c8c'; summary.append(badge);
       }
-      if (!names.length) summary.textContent = '技術資訊';
       item.append(summary, textElement('p', text), textElement('strong', statuses[claim.status]));
       claim.evidence.forEach(e => item.append(evidenceButton(e, project.commit))); $('#techStack').append(item);
     }
     const coverage = project?.coverage;
     $('#languages').replaceChildren(...(coverage?.languages || []).map(language => textElement('span', '解析語言 · ' + language)));
     $('#cacheState').textContent = !project?.commit ? '尚未索引' : project.head !== project.commit ? '顯示保存版本 · 待更新至 ' + project.head.slice(0, 12) : project.needs_index ? '目前版本 · 部分分析待完成' : '目前版本 · 可重用快取';
+    if (project?.preparation_version === 1 && !changedProject && oldCommit === project.commit) {
+      const complete = project.nodes.filter(node => state.explanations.has(project.commit + ':' + node.id)).length;
+      if (complete === project.nodes.length) $('#cacheState').textContent = '節點說明 ' + complete + ' / ' + complete + ' · 已完成';
+      else if (state.preparing) $('#cacheState').textContent = preparationStatus;
+    }
     $('#coverageNotice').textContent = coverage?.errors.length || coverage?.excluded.some(item => /\.(vue|py|java|[cm]?[jt]sx?)$/i.test(item.path)) ? '功能辨識不完整：部分程式未納入分析。' : project?.needs_index || coverage?.state === 'partial' || coverage?.semantic_state === 'failed' ? '分析尚未完整或版本待更新，請查看分析狀態。' : '';
     renderCoverage(); if (oldCommit !== project?.commit || !state.panelOpen) renderDetails(); showScreen(state.screen, false);
     document.title = project ? project.name + ' · 專案導覽' : '專案導覽';

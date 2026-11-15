@@ -116,12 +116,14 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     width = Math.max(600, availableWidth); height = Math.max(340, Math.min(540, innerHeight - 300));
     if (project?.commit && catalog.length) {
       const root = graphNode({ id: 'project' }, true); rendered.set('project', root); positionNode(root, 150, 56);
-      let top = 56;
-      for (const node of catalog) {
-        const item = graphNode(node); rendered.set(node.id, item); positionNode(item, 510, top); top += item.h + 28;
+      const columns = graph ? 1 : Math.max(1, Math.floor((availableWidth - 380) / 320));
+      let top = graph ? 56 : root.h + 110, rowHeight = 0;
+      for (const [index, node] of catalog.entries()) {
+        if (index && index % columns === 0) { top += rowHeight + 28; rowHeight = 0; }
+        const item = graphNode(node); rendered.set(node.id, item); positionNode(item, 510 + index % columns * 320, top); rowHeight = Math.max(rowHeight, item.h);
         navigation.push({ source: 'project', target: node.id });
       }
-      height = Math.max(height, top + 24); width = Math.max(width, 664);
+      height = Math.max(height, top + rowHeight + 24); width = Math.max(width, 664 + (columns - 1) * 320);
       for (const [name, x] of [['專案', 30], ['功能', 390], ...(graph ? [['實作與來源', 810]] : [])]) {
         const label = textElement('span', name, 'graph-lane'); Object.assign(label.style, { left: x + 'px', top: '18px' }); diagram.append(label);
       }
@@ -186,7 +188,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       }
       for (const edge of navigation) {
         const a = rendered.get(edge.source), b = rendered.get(edge.target);
-        const ax = a.x + a.w / 2, bx = b.x - b.w / 2, mid = (ax + bx) / 2;
+        const ax = a.x + a.w / 2, bx = b.x - b.w / 2, mid = graph ? (ax + bx) / 2 : bx - 24;
         edgePath(`M${ax},${a.y} H${mid} V${b.y} H${bx}`, edge);
       }
     }

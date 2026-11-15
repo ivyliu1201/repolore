@@ -139,3 +139,21 @@ def test_inflight_answer_does_not_replace_a_newer_index(repository):
         assert following["commit"] == revisions[0] and "'new'" in following["summary"]
     finally:
         session.close()
+
+
+def test_partial_same_parser_reuses_errors_and_explicit_retry_rebuilds(repository, monkeypatch):
+    repo, database, write, commit, _ = repository
+    write('broken.py', 'def broken(\n')
+    commit()
+    first = index_repository(repo, database)
+    original = indexer.parse_file
+    calls = []
+    def track(path, text):
+        calls.append(path)
+        return original(path, text)
+    monkeypatch.setattr(indexer, 'parse_file', track)
+    second = index_repository(repo, database)
+    assert calls == []
+    assert second['errors'] == first['errors'] and second['state'] == 'partial'
+    index_repository(repo, database, retry=True)
+    assert calls == ['broken.py']

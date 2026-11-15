@@ -1,5 +1,6 @@
 """Coordinate commit-scoped analysis and validated results."""
 from pathlib import Path
+import json
 import tempfile
 from app.graph import add_features
 from app.indexer import Repository, index_repository, status_summary
@@ -9,7 +10,8 @@ from app.settings import resolve_model
 from .codex_backend import CodexBackend
 from .validation import validate_answer
 from .models import validate_effort
-from .explanations import node_prompt, validate_explanations
+from .explanations import node_prompt, validate_explanations, preparation_prompt, expand_preparation
+from .telemetry import Timings
 
 
 def answer_result(answer, question, snapshot):
@@ -26,6 +28,7 @@ class AgentSession:
         self.repository = Repository(repository)
         self.database = database
         self.backend = backend
+        self.timings = Timings(database)
         self.thread_id = None
         self.on_thread = None
         self.on_model = None
@@ -67,9 +70,9 @@ class AgentSession:
         return getattr(self.backend, 'reasoning_effort', None)
 
     def ask(self, mode, question, revision=None, model=None, reasoning_effort=None, explanation_nodes=None):
-        if mode not in {"overview", "explain", "explain_batch", "analyze", "chat"}:
+        if mode not in {"overview", "explain", "explain_batch", "prepare", "analyze", "chat"}:
             raise ValueError("Unknown question mode")
-        if mode == 'explain_batch' and not explanation_nodes:
+        if mode in {'explain_batch', 'prepare'} and not explanation_nodes:
             raise ValueError('批次說明需要明確節點')
         pinned = revision is not None
         revision = revision or self.repository.head()
@@ -94,14 +97,31 @@ class AgentSession:
                 validate_effort(reasoning_effort, model, self.list_models())
             options['reasoning_effort'] = reasoning_effort
         try:
-            response = backend.run(mode, question, tools, **options)
-            if mode == 'explain_batch':
-                result = validate_explanations(response, explanation_nodes, tools)
+            if mode == 'prepare':
+                with self.timings.measure('source', commit=revision):
+                    question = preparation_prompt(explanation_nodes, tools)
+            with self.timings.measure('model', mode=mode, commit=revision, model=model,
+                                      reasoning_effort=reasoning_effort, tokens=None,
+                                      nodes=len(explanation_nodes or [])) as timing:
+                response = backend.run(mode, question, tools, **options)
+                timing['model'] = self.model
+            if mode in {'explain_batch', 'prepare'}:
+                if mode == 'prepare':
+                    response = expand_preparation(response, revision, explanation_nodes, sorted(tools.snapshot['files']))
+                with self.timings.measure('validation', commit=revision) as timing:
+                    result = validate_explanations(response, explanation_nodes, tools)
+                    timing.update(completed=len(result['answers']), failed=len(result['errors']))
                 if self.on_model and self.model:
                     self.on_model(self.model)
                 prompts = {node['id']: node_prompt(node) for node in explanation_nodes}
                 for item in result['answers']:
                     item['answer'] = answer_result(item['answer'], prompts[item['node']], tools.snapshot)
+                self.analysis_paths = {item['path'] for item in tools.read_ranges}
+                if log.exists():
+                    # The continuing model thread can use any previously read
+                    # source in this session, not only this turn's tool calls.
+                    with log.open('rb') as stream:
+                        self.analysis_paths.update(json.loads(line)['path'] for line in stream if line.strip())
                 return result
             answer = validate_answer(response, tools)
             if self.on_model and self.model:
@@ -114,7 +134,7 @@ class AgentSession:
                 store.save(snapshot, select=False)
             return answer_result(answer, question, snapshot)
         except Exception:
-            if mode == 'explain_batch':
+            if mode in {'explain_batch', 'prepare'}:
                 raise
             with Storage(self.database) as store:
                 snapshot = store.snapshot(str(self.repository.root), revision)

@@ -241,3 +241,71 @@ Windows 合成 Repository 掛載至容器 `/repository` 後，結構索引與實
 - 原生 Windows 三語言執行仍受 Smart App Control 限制；目前使用 Docker。Git worktree 外部物件目錄的掛載方式尚未驗證。
 - 每個目標專案須使用不同的索引資料 volume；目前提供 CLI，尚未提供 HTTP API 或前端介面。
 - 驗收後可由使用者關閉裝置代碼登入設定。官方未明確說明此操作是否影響既有登入，不將關閉設定當作登出；本次不自行清除認證 volume。
+
+
+## 2026-11-15 準備改善（驗收通過）
+
+- 本次 HEAD 基準為 `1a5c4bf210fc132acca7962113d1a341594b96e7`，尚未 commit／push。模型及來源資料使用具名隔離 volume，沒有清除既有登入或產品資料。
+- 最新完整離線回歸 **142 passed，46.92 秒**：`docker run --rm --network none --read-only --tmpfs /tmp --mount type=bind,source=C:/ivy/code/agent,target=/app,readonly --entrypoint python pua-mvp:local -m pytest -q -p no:cacheprovider --tb=short`。另 compileall 與新增 JS 入口語法檢查通過。
+- 覆蓋：Vue 插值、真實壞語法及行號；同 parser 的 partial 重用／明確重試；精簡映射越界及方法缺欄拒收；每節點來源驗證、局部成功／補缺、原子保存中斷恢復；新 commit blob／位置／依賴重驗；前景單問題優先、來源獨立讀取及取消隔離；既有工具／敏感資料／對話／模型契約。
+- 失敗歷程：新增量測斷言最初漏計 rules 來源，補齊來源分類計數；cache log 讀取曾漏 import json，修正後受影響回歸通過；新增檔案彙整後測試改驗「成員失敗則檔案仍待處理」，不將未完成標成成功。
+- 真實冷測與 UI 結果見 [前端串接紀錄](frontend-integration.md#最終同版本三輪結果)。必要條件已通過；保存紀錄後移除 task.md，沒有 commit／push。
+
+- 並行版完整回歸：**142 passed，33.71 秒**；新增測試觀察兩個獨立來源紀錄、無聊天回呼、主協調執行緒序列保存、另一組失敗時已保存成功組不丟失，單次最多 64 個節點／兩回合。
+
+
+### 準備改善驗收對照
+
+| 情境 | 實際證據與結果 |
+| --- | --- |
+| B01 | 最終同版本三輪 495.799／469.426／521.228 秒，245／245、245／245、244／244，全部通過；初次拒收 0／1／1 均已補齊，最終缺漏 0。 |
+| B02 | 真實 worker 重開 3.462 秒，遙測新增模型回合 0；`p2-journey-recheck/warm-verification.json`。 |
+| B03 | 真實部分快取 150／245 接續至全部完成；暫時／持續驗證失敗 UI 測試通過，最多自動重試一次。 |
+| B04 | 真實問題等待 88.021 秒、服務 19.943 秒，位於兩次準備請求之間；受控測試確認排隊問題優先。 |
+| B05 | 準備期間固定 commit 來源讀取 0.965 秒、已完成說明可閱讀；兩工作階段上限與獨立來源紀錄測試通過。 |
+| B06 | 真實準備中返回 3.482 秒，重開保留 150 份快取；取消／過期回應隔離及舊介面回歸通過。 |
+| B07 | 合法 Vue 插值、真實損壞語法、partial 重用／明確重試通過；Batch-Console 解析錯誤 0。 |
+| B08 | 跨 commit blob／節點／依賴重驗測試通過；Python 與 Spring／Vue 真實新 commit 全部完成，原始來源乾淨。 |
+| B09 | 真實批次監控功能引用 WorkbenchView.vue 與 review.js；核心關係及不改圖譜回歸通過。 |
+| B10 | 五題真實問答逐題閱讀：用途與閱讀順序、confirmUpload → completeUpload → IndexedDB、10 MB 邊界與副作用、恰三個步驟、審核／傳輸未接入均符合固定來源。 |
+| B11 | 真實來源 commit、返回說明、脈絡帶入／移除通過；既有 UI 回歸涵蓋 Esc／焦點／群組／捲動。 |
+| B12 | 真實五則對話重啟與重整還原、通知未讀、新對話保留索引通過；曾出現意外停在問答頁而未完成通知斷言，原失敗保存，加入明確切頁觀測與 trace 後完整重跑通過。 |
+| B13 | 模型／推理／舊批次與舊快取契約回歸通過；真實回合記錄 gpt-6.1-sol／環境預設，無自動降級；規則及彙整結果不假稱由模型生成。 |
+| B14 | 五 viewport 真實畫面與長回答已檢查；390px 修改清單直排、地圖可探索，桌面表格保留。原生視窗受桌面尺寸限制，未宣稱實體手機或原生 1780px 螢幕驗證。 |
+| B15 | 唯讀 Docker 來源、固定 commit、排除敏感內容、工具越界與工作樹隔離回歸通過；最終 HEAD、既有 README／audit 檔案 SHA-256 及原有截圖刪除狀態均未變，見 `source-final-verification.json`。 |
+| B16 | 模型／引用錯誤、缺項、錯誤映射、局部成功、原子保存中斷及恢復通過；持續失敗仍顯示未完成。 |
+
+產物根目錄：`artifacts/preparation/`。完整旅程為 `p2-journey-recheck/`（含 trace.zip、五題答案、畫面與 warm-verification.json）；部分快取及原失敗為 `p2-journey/`；最終窄版及桌面真實回答為 `layout-final/`。必要 UI 回歸為 `artifacts/frontend/preparation-p2-final/`（5 passed）與 `preparation-layout-final/`（T05 1 passed）；未受影響的既有 38 項結果沿用 `preparation-20261115/`，不重複加總成新的測試項目數。
+
+| 語言／階段 | 檔案／bytes／節點 | 秒數 | 模型回合／重用節點 | 結果 |
+| --- | --- | ---: | --- | --- |
+| Python 冷資料 | 4／351／9 | 65.516 | 2／0 | 9 全部完成 |
+| Python 完整快取 | 4／351／9 | 0.066 | 0／9 | 全部重用 |
+| Python 新 commit | 4／354／9 | 63.582 | 2／0 | 9 全部完成 |
+| Spring／Vue 冷資料 | 6／877／20 | 80.106 | 2／0 | 20 全部完成 |
+| Spring／Vue 完整快取 | 6／877／20 | 0.095 | 0／20 | 全部重用 |
+| Spring／Vue 新 commit | 6／880／19 | 76.773 | 2／0 | 19 全部完成 |
+
+跨語言產物為 `languages-v5/`，包含原始回答及逐階段 timings；兩種合成專案各階段工作樹均乾淨。新 commit 節點數包含實際概述功能數，沒有硬編碼固定功能目錄；小樣本的共用分析脈絡使跨 commit 重用為 0，不能據此宣稱所有專案皆有高重用率。
+
+### 五題真實問答耗時
+
+問題及人工核對條件以 spec.md §16.2 為準；下列為完整旅程重跑，單位秒。
+
+| 題號 | UI 總耗時 | 排隊 | 服務 |
+| --- | ---: | ---: | ---: |
+| Q1 | 31.858 | 0.000002 | 31.790 |
+| Q2 | 33.279 | 0.000002 | 33.200 |
+| Q3 | 44.885 | 0.000003 | 44.769 |
+| Q4 | 14.036 | 0.000004 | 13.959 |
+| Q5 | 14.086 | 0.000003 | 14.019 |
+
+一般問答 30 秒、變更分析 60 秒是調校目標；Q1／Q2 略超過 30 秒。後續窄版視覺檢查另產生一份較長的變更回答，服務耗時 68.662 秒，高於 60 秒目標；此回答用於版面驗證，不冒稱所有問答穩定達標。
+
+### 重現入口與交付核對
+
+- 冷資料：每輪選用新的具名 volume，啟動 `python -m tests.live.preparation_server C:/ivy/code/Batch-Console --volume <new-volume> --output artifacts/preparation/<run> --port <port>`；另一終端設定 `PUA_WEB_URL`、`PUA_OUTPUT` 後執行 `node tests/ui/preparation.acceptance.mjs`。三輪依序執行，不同時啟動本次其他模型測試。
+- 真實旅程使用同 server 與隔離資料區，執行 `node tests/ui/preparation-journey.acceptance.mjs`；窄版修正後執行 `node tests/ui/preparation-layout.acceptance.mjs`，`PUA_LAYOUT_REUSE=1` 可用已保存的真實回答驗版面。
+- 跨語言：`docker run --rm --read-only --tmpfs /tmp --mount type=volume,source=pua-codex,target=/home/agent/.codex --mount type=volume,source=pua-perf-20261115-languages-v5,target=/data --entrypoint python pua-mvp:local -u -m tests.live.preparation_languages`。資料為既有測試 fixture 建立的合成來源，不執行 Batch-Console 程式。
+- 最終 host 產品檔案逐一 SHA-256 與映像清單相同；`git diff --check` 通過。來源固定 HEAD 與既有兩份修改檔案 hash、原有截圖刪除狀態一致；紀錄 `artifacts/preparation/source-final-verification.json`。
+- 本次 8769～8772 的測試 worker 經正式 leave API 停止，對應測試 server 已停止；保留所有具名測試資料、原始產品 worker、原有 volume 與登入資料。沒有新增依賴、修改認證或執行 Git 提交／發布。

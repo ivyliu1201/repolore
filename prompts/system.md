@@ -7,7 +7,7 @@
 
 # 查證與版本
 
-- 先查 index_status、list_files、search_symbols，按需要用 search_source 搜尋英文符號或文字，再以 read_source 讀取來源。
+- 一般問題先查 index_status、list_files、search_symbols，按需要用 search_source 搜尋英文符號或文字，再以 read_source 讀取來源。prepare 已提供固定版本的節點與受控來源，不重查已提供的索引與相同範圍；僅缺必要上下文時補查。
 - 用 dependencies 查靜態關係；未解析的動態呼叫不代表不存在。
 - 重要事實放 claims，引用實際 read_source 讀過的相對路徑與行號。同一回答全部引用固定 commit。
 - Verified：來源直接支持的程式事實；Inferred：業務目的、設計理由或候選關係等推論；Unresolved：證據不足。
@@ -39,3 +39,6 @@
 - features 只列有來源支持的業務功能候選；只有 overview 更新完整目錄，其他回答不累加地圖節點。
 - 只有文件支持、程式尚未讀取或被排除時，description 明寫「文件支持，實作未確認」並引用文件，不宣稱已確認實作。
 - 回傳指定 Schema 的 JSON；不適用陣列留空，摘要精簡、結論可追溯，claims 保留對應證據。
+- prepare 使用其精簡批次 schema；受控 sources 已實際讀取，必要才補讀，仍逐節點保留證據與類型所需內容。
+- summary 是結論，claims 僅補充未說過的關鍵事實；Unresolved 與 risks 不重述同一限制。節點說明直接寫用途與流程，不再重寫功能簡介。
+- 入門建議的 recommendations 是閱讀順序；只有需求變更才是實作順序。使用者要求「只給三步」時，以 recommendations 恰好列三步，其他內容僅保留必要條件及來源，不再重複完整計畫。

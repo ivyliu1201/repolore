@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import threading
 import uuid
+from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 
 from app.indexer import Repository
@@ -27,6 +28,9 @@ class Workspace:
         self.state_lock = threading.Lock()
         self.switching = False
         self.session_id = None
+        self.condition = threading.Condition(self.state_lock)
+        self.active_action = None
+        self.waiting_question = False
 
     def update(self, response):
         if response.get('project') is not None:
@@ -67,6 +71,7 @@ class Workspace:
             self.switching = True
             previous, current = self.worker, self.current
             self.session_id = None
+            self.condition.notify_all()
         try:
             try:
                 if previous:
@@ -81,6 +86,8 @@ class Workspace:
             with self.state_lock:
                 self.worker = self.current = None
                 self.lock = threading.Lock()
+                self.active_action = None
+                self.waiting_question = False
             if request['action'] == 'leave':
                 return {'project': None}
             try:
@@ -108,11 +115,36 @@ class Workspace:
             if not self.worker:
                 raise ValueError('請先選擇本機資料夾')
             worker, session, operation_lock = self.worker, self.session_id, self.lock
-            if not operation_lock.acquire(blocking=False):
-                raise RuntimeError('目前操作尚未完成')
+            readonly = request['action'] == 'source' and hasattr(worker, 'read_source')
+            queued = False
+            queued_at = monotonic()
+            if not readonly:
+                if operation_lock.locked() and request['action'] == 'ask' and self.active_action in {'prepare', 'explain'}:
+                    if self.waiting_question:
+                        raise RuntimeError('已有問題等待目前分析完成')
+                    self.waiting_question = queued = True
+                if queued or request['action'] == 'prepare' and self.waiting_question:
+                    while operation_lock.locked() or not queued and self.waiting_question:
+                        self.condition.wait(timeout=1)
+                        if session != self.session_id:
+                            raise CancelledOperation('專案已切換，舊操作已取消')
+                        if monotonic() - queued_at > 240:
+                            if queued:
+                                self.waiting_question = False
+                            raise RuntimeError('等待目前模型回合逾時，可重試')
+                if not operation_lock.acquire(blocking=False):
+                    raise RuntimeError('目前操作尚未完成')
+                if queued:
+                    self.waiting_question = False
+                self.active_action = request['action']
+            waiting_seconds = monotonic() - queued_at
         try:
             try:
-                response = worker.dispatch(request)
+                service_started = monotonic()
+                response = worker.read_source(request) if readonly else worker.dispatch(request)
+                if request['action'] == 'ask':
+                    response['waiting_seconds'] = waiting_seconds
+                    response['service_seconds'] = monotonic() - service_started
             except Exception:
                 with self.state_lock:
                     if session != self.session_id:
@@ -123,7 +155,12 @@ class Workspace:
                     raise CancelledOperation('專案已切換，舊操作已取消')
                 return self.update(response)
         finally:
-            operation_lock.release()
+            if not readonly:
+                with self.state_lock:
+                    operation_lock.release()
+                    if session == self.session_id:
+                        self.active_action = None
+                    self.condition.notify_all()
 
     def close(self):
         if self.worker:
@@ -185,7 +222,7 @@ def create_server(port=8766, workspace=None):
                     or self.headers.get('Content-Type', '').split(';')[0] != 'application/json'):
                 return self.send_json(403, {'error': '不允許的來源'})
             action = {'/api/select-folder': 'select', '/api/index': 'index', '/api/ask': 'ask',
-                      '/api/explain': 'explain', '/api/leave': 'leave', '/api/conversation/new': 'conversation_new'}.get(self.path)
+                      '/api/explain': 'explain', '/api/prepare': 'prepare', '/api/leave': 'leave', '/api/conversation/new': 'conversation_new'}.get(self.path)
             if not action:
                 return self.send_json(404, {'error': '找不到此操作'})
             try:

@@ -22,3 +22,15 @@ BATCH_ANSWER_SCHEMA = object_schema({
     'answers': {'type': 'array', 'items': object_schema({'node': STRING, 'answer': ANSWER_SCHEMA})},
 })
 
+# Internal negotiated preparation format. HTTP answers keep the original shape.
+PREPARATION_SCHEMA = object_schema({
+    'answers': {'type': 'array', 'items': object_schema({
+        'node': {'type': 'integer'}, 'summary': STRING,
+        'details': {'type': 'array', 'items': STRING},
+        'status': {'type': 'string', 'enum': ['Verified', 'Inferred', 'Unresolved']},
+        'evidence': {'type': 'array', 'items': object_schema({
+            'source': {'type': 'integer'}, 'start': {'type': 'integer'}, 'end': {'type': 'integer'}})},
+        'risks': {'type': 'array', 'items': STRING},
+    })},
+})
+

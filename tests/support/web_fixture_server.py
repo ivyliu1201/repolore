@@ -21,6 +21,10 @@ class UIBackend(Backend):
     def run(self, mode, question, tools, model=None, reasoning_effort=None):
         self.model = model or 'synthetic-a'
         self.reasoning_effort = reasoning_effort
+        if mode == 'prepare':
+            from tests.test_explanation_batches import PreparationBackend
+            self.damage = None
+            return PreparationBackend.run(self, mode, question, tools)
         time.sleep(1.2)
         if '測試失敗' in question:
             raise RuntimeError('Synthetic model failure')
@@ -53,6 +57,17 @@ class UIBackend(Backend):
         return answer
 
 
+class LegacyUIProject(WebProject):
+    """Keep the established suite exercising the supported legacy transport.
+
+    The new preparation UI scenario explicitly opts into the real capability.
+    """
+    def project(self):
+        result = super().project()
+        result.pop('preparation_version', None)
+        return result
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='pua-ui-') as directory:
         root = Path(directory)
@@ -70,7 +85,7 @@ def main():
                'GIT_COMMITTER_NAME': 'Fixture', 'GIT_COMMITTER_EMAIL': 'fixture@example.invalid'}
         for args in [('init', '-q'), ('add', '--all'), ('commit', '-qm', 'Synthetic UI fixture')]:
             subprocess.run(['git', '-c', 'core.hooksPath=' + os.devnull, '-C', str(repo), *args], env=env, check=True)
-        workspace = Workspace(lambda: str(repo), lambda path: WebProject(path, root / 'index.sqlite3', UIBackend()))
+        workspace = Workspace(lambda: str(repo), lambda path: LegacyUIProject(path, root / 'index.sqlite3', UIBackend()))
         server = create_server(8767, workspace)
         original_handler = server.RequestHandlerClass
         class FixtureHandler(original_handler):

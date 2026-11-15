@@ -178,3 +178,47 @@ def test_http_leave_cancels_parallel_index_and_never_returns_old_project(reposit
         server.shutdown()
         server.server_close()
         workspace.close()
+
+
+def test_question_waits_for_current_preparation_and_precedes_next_turn(repository):
+    import time
+    workspace, workers = workspace_fixture(repository)
+    worker = workers[0]
+    entered, release, question_entered, question_release = [threading.Event() for _ in range(4)]
+    order = []
+    def dispatch(request):
+        action = request['action']
+        order.append(action)
+        if action == 'prepare' and not entered.is_set():
+            entered.set()
+            assert release.wait(5)
+        elif action == 'ask':
+            question_entered.set()
+            assert question_release.wait(5)
+        return {'answer': action}
+    worker.dispatch = dispatch
+    worker.read_source = lambda request: {'text': 'fixed commit source'}
+    outcomes = []
+    def execute(action):
+        outcomes.append(workspace.execute({'action': action}))
+    first = threading.Thread(target=execute, args=('prepare',)); first.start()
+    assert entered.wait(2)
+    question = threading.Thread(target=execute, args=('ask',)); question.start()
+    deadline = time.monotonic() + 2
+    while not workspace.waiting_question and time.monotonic() < deadline:
+        time.sleep(.001)
+    assert workspace.waiting_question
+    assert workspace.execute({'action': 'source'})['text'] == 'fixed commit source'
+    with pytest.raises(RuntimeError, match='已有問題'):
+        workspace.execute({'action': 'ask'})
+    following = threading.Thread(target=execute, args=('prepare',)); following.start()
+    release.set()
+    assert question_entered.wait(2)
+    assert order == ['prepare', 'ask']
+    question_release.set()
+    for thread in (first, question, following):
+        thread.join(3)
+        assert not thread.is_alive()
+    assert order == ['prepare', 'ask', 'prepare']
+    assert len(outcomes) == 3
+    workspace.close()

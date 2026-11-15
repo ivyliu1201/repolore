@@ -929,6 +929,14 @@ test('T05 R16 visible change plan with code tests and documentation', async ({ p
   await expect(page.locator('.agent-answer ol')).toContainText('建議新增 docs/migration.md');
   await expect(page.getByRole('heading', { name: '驗證方式', exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath('change-plan.png'), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const cells = page.locator('.candidate-table tr').nth(1).locator('td');
+  await cells.first().scrollIntoViewIfNeeded();
+  const positions = await cells.evaluateAll(items => items.map(item => { const box = item.getBoundingClientRect(); return { x: box.x, width: box.width, y: box.y }; }));
+  expect(positions.every(position => Math.abs(position.x - positions[0].x) < 1 && position.width > 190)).toBe(true);
+  expect(positions[0].y).toBeLessThan(positions[1].y);
+  expect(positions[1].y).toBeLessThan(positions[2].y);
+  await page.screenshot({ path: info.outputPath('change-plan-390.png') });
 });
 
 test('T06 R08 R17 R18 question navigation, background answer and unread notification', async ({ page }) => {
@@ -1114,4 +1122,79 @@ test('T07 R01 R02 dense maps, relations and responsive geometry', async ({ page 
     expect(dialog.x).toBeGreaterThanOrEqual(0); expect(dialog.x + dialog.width).toBeLessThanOrEqual(size.width);
     await page.screenshot({ path: info.outputPath(`dialog-${size.width}.png`), fullPage: true });
   }
+});
+
+test('B04 B05 negotiated preparation permits questions and source reading between turns', async ({ page }) => {
+  const project = await indexedProject(page);
+  project.preparation_version = 1;
+  const nodes = ['Feature', 'Symbol', 'File'].map(type => project.nodes.find(n => n.path === 'service.py' && n.type === type));
+  project.nodes = nodes;
+  const answer = id => ({ node: id, answer: { commit: project.commit, summary: '已驗證的節點用途與流程。', evidence: [{ path: 'service.py', start: 1, end: 2 }], risks: [] } });
+  await page.route('**/api/project', route => route.fulfill({ json: { project } }));
+  let releasePreparation, releaseQuestion, turns = 0, asking = false;
+  const preparationGate = new Promise(resolve => releasePreparation = resolve);
+  const questionGate = new Promise(resolve => releaseQuestion = resolve);
+  await page.route('**/api/prepare', async route => {
+    const request = route.request().postDataJSON();
+    if (request.cached_only) return route.fulfill({ json: { answers: [answer(nodes[0].id)], errors: [], pending: nodes.slice(1).map(n => n.id) } });
+    turns++;
+    expect(asking).toBe(false);
+    if (turns === 1) await preparationGate;
+    const node = nodes[turns];
+    await route.fulfill({ json: { answers: [answer(node.id)], errors: [], attempted: [node.id], pending: turns === 1 ? [nodes[2].id] : [] } });
+  });
+  await page.route('**/api/ask', async route => {
+    asking = true;
+    await preparationGate; await questionGate;
+    asking = false;
+    await route.fulfill({ json: { answer: { commit: project.commit, summary: '前景問題已優先回答。', claims: [], risks: [], recommendations: [] }, project,
+      message_id: route.request().postDataJSON().message_id, model: 'synthetic-a', status: 'complete' } });
+  });
+  await page.goto('/');
+  await expect.poll(() => turns).toBe(1);
+  await page.getByRole('button', { name: '查看 ' + nodes[0].name + ' 說明', exact: true }).click();
+  await expect(page.locator('#nodeExplanation')).toContainText('已驗證的節點用途');
+  await page.locator('#flowList .evidence-button').first().click();
+  await expect(page.locator('#sourceCode')).toContainText('batch_status');
+  await expect(page.locator('#sourceCommit')).toHaveAttribute('title', project.commit);
+  await page.locator('#closeReader').click();
+  await page.keyboard.press('Escape');
+  await page.locator('[data-screen="question"]').click();
+  await expect(page.locator('#questionInput')).toBeEnabled();
+  await page.locator('#questionInput').fill('準備中仍可詢問嗎？');
+  await page.locator('#questionInput').press('Enter');
+  await expect(page.locator('.pending-answer')).toContainText('等待目前');
+  await expect.poll(() => asking).toBe(true);
+  releasePreparation();
+  await expect(page.locator('.pending-answer')).toContainText('正在分析');
+  expect(turns).toBe(1);
+  releaseQuestion();
+  await expect(page.locator('.answer-summary').last()).toContainText('前景問題已優先回答');
+  await expect(page.locator('#cacheState')).toContainText('3 / 3 · 已完成');
+  expect(turns).toBe(2);
+  await page.locator('#questionInput').fill('已完成說明仍保持完成嗎？');
+  await page.locator('#questionInput').press('Enter');
+  await expect(page.locator('.pending-answer')).toHaveCount(0);
+  await expect(page.locator('#cacheState')).toContainText('3 / 3 · 已完成');
+});
+
+for (const persistent of [false, true]) test(`B03 preparation retries invalid nodes once (${persistent ? 'persistent' : 'transient'})`, async ({ page }) => {
+  const project = await indexedProject(page);
+  project.preparation_version = 1;
+  const node = project.nodes.find(n => n.type === 'Symbol' && n.path === 'service.py');
+  project.nodes = [node]; project.edges = [];
+  await page.route('**/api/project', route => route.fulfill({ json: { project } }));
+  let turns = 0;
+  await page.route('**/api/prepare', route => {
+    const request = route.request().postDataJSON();
+    if (request.cached_only) return route.fulfill({ json: { answers: [], errors: [], pending: [node.id], next: [node.id] } });
+    turns++;
+    expect(request.exclude).toEqual([]);
+    const invalid = persistent || turns === 1;
+    return route.fulfill({ json: { answers: invalid ? [] : [{ node: node.id, answer: { commit: project.commit, summary: '有效說明', evidence: [], risks: [] } }],
+      errors: invalid ? [{ node: node.id, error: '來源驗證失敗' }] : [], attempted: [node.id], pending: [], next: invalid ? [node.id] : [] } });
+  });
+  await page.goto('/');
+  await expect(page.locator('#cacheState')).toContainText(persistent ? '未完成，可重試' : '1 / 1 · 已完成');
+  expect(turns).toBe(2);
 });

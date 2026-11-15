@@ -116,3 +116,25 @@ def test_java_and_typescript_models_and_partial_errors(repository):
     with Storage(database) as store:
         snapshot = store.snapshot(str(repo.resolve()), sha)
     assert {n["path"] for n in snapshot["nodes"] if n["type"] == "DataModel"} == {"Status.java", "types.ts"}
+
+@pytest.mark.parametrize('expression', [
+    'items.filter(x => x.active).length', 'a && b ? "yes" : "no"',
+    'items.filter(x => { return x.name !== "}}" }).length',
+    'items.filter(x =>\n x.active /* }} */).length',
+])
+def test_vue_valid_interpolations_keep_script_offsets(expression):
+    from app.parsers.vue import parse_vue
+    text = '<template><div>{{ ' + expression + ' }}</div></template>\n<script setup>\nfunction load() { return 1; }\n</script>'
+    result = parse_vue('Valid.vue', text)
+    assert result['errors'] == []
+    assert next(n for n in result['nodes'] if n['name'] == 'load')['line'] == text[:text.index('function')].count('\n') + 1
+
+
+@pytest.mark.parametrize('text', [
+    '<template><div>{{ a && }}</div></template>',
+    '<template><div></template>',
+    '<template><div>{{ a }}</div></template>\n<script setup>\nfunction broken( {\n</script>',
+])
+def test_vue_genuine_errors_remain(text):
+    from app.parsers.vue import parse_vue
+    assert parse_vue('Broken.vue', text)['errors']

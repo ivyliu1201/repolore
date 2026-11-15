@@ -55,13 +55,13 @@ export function createChat({ state, api, runBusy, applyProject, notify, titleOf,
       if (entry.rendered === entry.status) continue;
       entry.rendered = entry.status; entry.element.replaceChildren(textElement('strong', 'AI', 'message-role'));
       if (entry.status === 'pending') {
-        const pending = textElement('div', '正在分析…', 'pending-answer');
+        const pending = textElement('div', state.preparationTurn ? '已送出，等待目前說明回合完成後優先回答…' : '正在分析…', 'pending-answer');
         pending.setAttribute('role', 'status'); pending.prepend(textElement('span', '', 'activity-indicator'));
         entry.element.append(pending);
       } else if (entry.status === 'failed' || entry.status === 'interrupted') {
         entry.element.append(textElement('p', entry.error), actionButton('重試回答', () => requestAnswer(entry), 'retry-answer folder-button'));
       } else {
-        renderAnswer(entry.answer, entry.element);
+        renderAnswer(entry.answer, entry.element, entry.question);
         if (entry.model) entry.element.append(textElement('span', '模型：' + entry.model + ' · 推理：' + effortLabel(entry.reasoningEffort), 'answer-model'));
       }
       const elapsed = textElement('span', '', 'answer-elapsed'); entry.element.append(elapsed);
@@ -80,7 +80,7 @@ export function createChat({ state, api, runBusy, applyProject, notify, titleOf,
     const epoch = state.navigationEpoch;
     entry.status = 'pending'; entry.started = performance.now(); entry.finished = null;
     renderConversation();
-    return runBusy('分析中', async () => {
+    const work = runBusy(state.preparationTurn ? '問題已送出，等待目前模型回合' : '分析中', async () => {
       let atBottom = false;
       try {
         const result = await api('/api/ask', { question: entry.question, node: entry.node, ...modelSelection(state), message_id: entry.id });
@@ -102,6 +102,9 @@ export function createChat({ state, api, runBusy, applyProject, notify, titleOf,
         }
       }
     });
+    state.foregroundWork = work;
+    work.finally(() => { if (state.foregroundWork === work) state.foregroundWork = null; });
+    return work;
   }
 
   function renderQuestionStatus() {

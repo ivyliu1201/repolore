@@ -44,11 +44,12 @@ export function uniqueEvidence(items) { return [...new Map(items.map(item => [[i
 
 export function createAnswerRenderer({ loadSource }) {
   function evidenceButton(evidence, commit) { return actionButton(evidence.path + ':' + evidence.start + '–' + evidence.end, () => loadSource(evidence.path, evidence.start, evidence.end, commit), 'evidence-button'); }
-  function renderAnswer(answer, container) {
-    const plan = ['candidates', 'recommendations', 'impact', 'verification'].some(key => answer[key]?.length);
+  function renderAnswer(answer, container, question = '') {
+    const plan = ['candidates', 'impact', 'verification'].some(key => answer[key]?.length);
     const summary = document.createElement('div'); summary.className = 'answer-summary'; markdown(summary, answer.summary); container.append(summary);
     const claims = (answer.claims || []).filter(claim => claim.text.trim() !== answer.summary.trim());
-    for (const claim of (plan ? [] : claims.slice(0, 3))) {
+    const points = claims.filter(claim => claim.status !== 'Unresolved');
+    for (const claim of (plan ? [] : points.slice(0, 3))) {
       const block = textElement('div', '', 'answer-point'); block.append(textElement('strong', statuses[claim.status], 'claim-status'));
       const body = document.createElement('div'); markdown(body, claim.text); block.append(body); container.append(block);
     }
@@ -59,7 +60,7 @@ export function createAnswerRenderer({ loadSource }) {
     if (answer.candidates?.length) {
       const section = textElement('section', '', 'answer-section wide'); sections.append(section);
       section.append(textElement('h3', '需要修改的檔案與文件'));
-      const wrapper = textElement('div', '', 'table-scroll'), table = document.createElement('table'), head = document.createElement('tr');
+      const wrapper = textElement('div', '', 'table-scroll'), table = textElement('table', '', 'candidate-table'), head = document.createElement('tr');
       for (const title of ['檔案／符號', '分類', '原因與修改內容']) head.append(textElement('th', title));
       table.append(head);
       for (const candidate of answer.candidates) {
@@ -72,7 +73,8 @@ export function createAnswerRenderer({ loadSource }) {
     for (const [key, title] of [['impact', '影響範圍'], ['recommendations', '實作順序'], ['verification', '驗證方式']]) {
       if (!answer[key]?.length) continue;
       const section = textElement('section', '', 'answer-section'); sections.append(section);
-      section.append(textElement('h3', title)); const list = document.createElement(key === 'recommendations' ? 'ol' : 'ul');
+      const orderTitle = plan || /修改|新增|刪除|變更|實作/.test(question) ? '實作順序' : /接手|閱讀|開始看|先看|入門/.test(question) ? '閱讀順序' : '建議順序';
+      section.append(textElement('h3', key === 'recommendations' ? orderTitle : title)); const list = document.createElement(key === 'recommendations' ? 'ol' : 'ul');
       answer[key].forEach(item => {
         const li = document.createElement('li'); markdown(li, item);
         if (key === 'recommendations' && li.firstElementChild?.tagName === 'OL') {
@@ -84,7 +86,7 @@ export function createAnswerRenderer({ loadSource }) {
     }
     const details = document.createElement('details'); details.append(textElement('summary', '來源與完整分析'));
     details.append(textElement('p', 'commit ' + answer.commit.slice(0, 12), 'version'));
-    for (const claim of (plan ? claims : claims.slice(3))) { const block = document.createElement('div'); markdown(block, claim.text); details.append(block); }
+    for (const claim of (plan ? points : points.slice(3))) { const block = document.createElement('div'); markdown(block, claim.text); details.append(block); }
     const evidence = uniqueEvidence([...(answer.evidence || []), ...claims.flatMap(claim => claim.evidence || []), ...(answer.candidates || []).flatMap(item => item.evidence || [])]);
     evidence.forEach(item => details.append(evidenceButton(item, answer.commit))); container.append(details);
   }

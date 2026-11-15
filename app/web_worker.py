@@ -4,12 +4,18 @@ import json
 from pathlib import Path
 import sys
 import uuid
+from copy import deepcopy
+import hashlib
 
 from app.agent import AgentSession
+from app.agent.preparation import Preparation
+from app.agent.session import answer_result
 from app.agent.prompt_loader import load_prompt
-from app.agent.explanations import MAX_BATCH_NODES, batch_prompt, explanation_batches, node_prompt
+from app.agent.explanations import (MAX_BATCH_NODES, PREPARATION_VERSION, batch_prompt,
+                                    explanation_batches, node_prompt, preparation_groups, source_ranges,
+                                    validate_explanations, structural_explanation, file_explanation)
 from app.graph import add_features
-from app.indexer import Repository, index_repository, status_summary, validate_database
+from app.indexer import Repository, index_repository, status_summary, validate_database, PARSER_VERSION
 from app.storage import Storage
 from app.tools import SourceTools
 from app.settings import resolve_model
@@ -17,11 +23,13 @@ from app.source_policy import sensitive
 
 
 class WebProject:
-    def __init__(self, repository, database, backend=None):
+    def __init__(self, repository, database, backend=None, preparation_backend_factory=None):
         self.repository = Repository(repository)
         self.database = Path(database)
         validate_database(self.repository.root, self.database)
         self.session = AgentSession(self.repository.root, self.database, backend)
+        self.preparation = Preparation(self.repository.root, self.database,
+                                       preparation_backend_factory or (lambda: backend))
         self.active_message = None
         with Storage(self.database) as store:
             self.saved_conversation = store.current_conversation(str(self.repository.root))
@@ -34,6 +42,7 @@ class WebProject:
         self.explanations = {(item['commit'], item['node']): item['answer'] for item in saved_explanations}
         self.explanation_models = {(item['commit'], item['node']): item['model'] for item in saved_explanations}
         self.explanation_efforts = {(item['commit'], item['node']): item.get('reasoning_effort') for item in saved_explanations}
+        self.explanation_metadata = {(item['commit'], item['node']): item.get('metadata') for item in saved_explanations}
         # Reconcile catalogs saved by earlier versions without another model call.
         if self.overview:
             with Storage(self.database) as store:
@@ -100,29 +109,167 @@ class WebProject:
             snapshot = store.snapshot(str(self.repository.root))
         if snapshot is None:
             return {'commit': None, 'head': head, 'needs_index': True, 'coverage': None, 'nodes': [], 'edges': [], 'files': [],
-                    'overview': None, 'explanation_batch_size': MAX_BATCH_NODES}
+                    'overview': None, 'explanation_batch_size': MAX_BATCH_NODES, 'preparation_version': 1}
         overview = self.overview if self.overview and self.overview['commit'] == snapshot['commit'] else None
         return {'commit': snapshot['commit'], 'head': head,
-                'needs_index': snapshot['commit'] != head or snapshot['state'] != 'complete' or overview is None,
+                'needs_index': snapshot['commit'] != head or snapshot.get('parser_version') != PARSER_VERSION or overview is None,
                 'coverage': status_summary(snapshot),
                 'nodes': snapshot['nodes'], 'edges': snapshot['edges'],
                 'files': [{'path': path, 'language': data['language'], 'line_count': data['line_count']} for path, data in snapshot['files'].items()],
-                'overview': overview, 'explanation_batch_size': MAX_BATCH_NODES}
+                'overview': overview, 'explanation_batch_size': MAX_BATCH_NODES, 'preparation_version': 1}
 
-    def save_explanations(self, revision, answers):
+    def cache_metadata(self, source, node, answer, context_paths=()):
+        paths = {item['path'] for claim in answer['claims'] for item in claim['evidence']}
+        paths.update(item['path'] for item in source_ranges(node, source.snapshot))
+        paths.update(context_paths)
+        # Include file-level imports/calls and their transitive dependency
+        # component. A changed caller/callee must invalidate even if the cited
+        # method's own blob is unchanged.
+        catalog = {n['id']: n for n in source.snapshot['nodes']}
+        while True:
+            related = [edge for edge in source.snapshot['edges'] if edge['type'] != 'IMPLEMENTS'
+                       and any(catalog.get(edge[key], {}).get('path') in paths for key in ('source', 'target'))]
+            before = set(paths)
+            paths.update(catalog[edge[key]]['path'] for edge in related for key in ('source', 'target') if edge[key] in catalog)
+            if paths == before:
+                break
+        return {'analysis': PREPARATION_VERSION, 'parser': PARSER_VERSION,
+                'prompt': hashlib.sha256((load_prompt('system') + '\n' + load_prompt('prepare')).encode()).hexdigest(),
+                'node': {key: value for key, value in node.items() if key != 'commit'},
+                'sources': {path: source.snapshot['files'][path]['blob'] for path in sorted(paths)},
+                'relations': [{key: value for key, value in edge.items() if key != 'commit'} for edge in related]}
+
+    def save_explanations(self, revision, answers, source=None, provenance='model', analysis_paths=None):
         saved = [{'commit': commit, 'node': node, 'answer': value, 'model': self.explanation_models[(commit, node)],
-                  'reasoning_effort': self.explanation_efforts[(commit, node)]}
+                  'reasoning_effort': self.explanation_efforts[(commit, node)], 'metadata': self.explanation_metadata.get((commit, node))}
                  for (commit, node), value in self.explanations.items()]
-        additions = [{'commit': revision, **item, 'model': self.session.model,
-                      'reasoning_effort': self.session.reasoning_effort} for item in answers]
+        additions = [{'commit': revision, **item, 'model': item.get('model', self.session.model),
+                      'reasoning_effort': item.get('reasoning_effort', self.session.reasoning_effort)} for item in answers]
+        if source:
+            catalog = {node['id']: node for node in source.snapshot['nodes']}
+            for item in additions:
+                item['metadata'] = item.get('metadata') or self.cache_metadata(source, catalog[item['node']], item['answer'],
+                                                       (getattr(self.session, 'analysis_paths', ()) if analysis_paths is None else analysis_paths)
+                                                       if provenance == 'model' else ())
+                item['metadata']['provenance'] = provenance
+                if provenance in {'rules', 'derived'}:
+                    item['model'] = None
+                    item['reasoning_effort'] = None
         pending = self.explanations_path.with_suffix('.pending.json')
-        pending.write_text(json.dumps(saved + additions, ensure_ascii=False), encoding='utf-8')
-        pending.replace(self.explanations_path)
+        replaced = {(item['commit'], item['node']) for item in additions}
+        with self.session.timings.measure('save', commit=revision, nodes=len(additions)):
+            pending.write_text(json.dumps([item for item in saved if (item['commit'], item['node']) not in replaced] + additions, ensure_ascii=False), encoding='utf-8')
+            pending.replace(self.explanations_path)
         for item in additions:
             key = (revision, item['node'])
             self.explanations[key] = item['answer']
             self.explanation_models[key] = item['model']
             self.explanation_efforts[key] = item['reasoning_effort']
+            self.explanation_metadata[key] = item.get('metadata')
+
+    def cached_answers(self, revision):
+        return [{'node': node, 'answer': answer, 'model': self.explanation_models[(commit, node)],
+                 'reasoning_effort': self.explanation_efforts[(commit, node)],
+                 'provenance': (self.explanation_metadata.get((commit, node)) or {}).get('provenance', 'model')}
+                for (commit, node), answer in self.explanations.items() if commit == revision]
+
+    def reuse_explanations(self, source):
+        from app.agent.schema import ANSWER_SCHEMA
+        reused = []
+        for node in source.snapshot['nodes']:
+            if (source.revision, node['id']) in self.explanations:
+                continue
+            # Feature grouping is an overview decision. Never infer unchanged
+            # semantics from an unchanged display name alone.
+            if node['type'] in {'Feature', 'Module'}:
+                continue
+            for (commit, node_id), previous in list(self.explanations.items()):
+                metadata = self.explanation_metadata.get((commit, node_id))
+                if node_id != node['id'] or not metadata or commit == source.revision:
+                    continue
+                try:
+                    expected = self.cache_metadata(source, node, previous, metadata['sources'])
+                    if any(metadata.get(key) != value for key, value in expected.items()):
+                        continue
+                    answer = {key: deepcopy(previous[key]) for key in ANSWER_SCHEMA['properties']}
+                    answer['commit'] = source.revision
+                    for claim in answer['claims']:
+                        for span in claim['evidence']:
+                            start = span['start']
+                            while start <= span['end']:
+                                part = source.read_source(span['path'], start, span['end'])
+                                start = part['end'] + 1
+                    checked = validate_explanations({'answers': [{'node': node_id, 'answer': answer}]}, [node], source)
+                    if checked['errors']:
+                        continue
+                    result = answer_result(checked['answers'][0]['answer'], node_prompt(node), source.snapshot)
+                    reused.append({'node': node_id, 'answer': result, 'model': self.explanation_models[(commit, node_id)],
+                                   'reasoning_effort': self.explanation_efforts[(commit, node_id)], 'metadata': expected})
+                    break
+                except (ValueError, KeyError):
+                    continue
+        if reused:
+            self.save_explanations(source.revision, reused, source, provenance='revalidated')
+        return reused
+
+    def prepare(self, request):
+        source = SourceTools(self.repository.root, self.database, request['commit'])
+        catalog = source.snapshot['nodes']
+        # Cache-only load avoids a round trip per file on complete reopen.
+        if request.get('cached_only'):
+            with self.session.timings.measure('cache', commit=source.revision) as timing:
+                reused = self.reuse_explanations(source)
+                timing.update(reused=len(reused), hits=len(self.cached_answers(source.revision)),
+                              total=len(catalog), files=len(source.snapshot['files']),
+                              bytes=sum(entry['size'] for entry in source.snapshot['files'].values()))
+            return {'answers': self.cached_answers(source.revision), 'errors': [],
+                    'total': len(catalog), 'pending': [n['id'] for n in catalog if (source.revision, n['id']) not in self.explanations],
+                    'next': [n['id'] for group in preparation_groups([n for n in catalog if (source.revision, n['id']) not in self.explanations], source.snapshot) for n in group]}
+        excluded = request.get('exclude', [])
+        if not isinstance(excluded, list) or any(not isinstance(n, str) for n in excluded):
+            raise ValueError('無效的排除節點清單')
+        missing = [n for n in catalog if (source.revision, n['id']) not in self.explanations and n['id'] not in excluded]
+        generated = []
+        with self.session.timings.measure('validation', commit=source.revision, provenance='rules') as timing:
+            for node in missing:
+                structural = structural_explanation(node, source)
+                if structural and structural['answers']:
+                    item = structural['answers'][0]
+                    item['answer'] = answer_result(item['answer'], node_prompt(node), source.snapshot)
+                    generated.append(item)
+            timing.update(completed=len(generated), failed=0)
+        if generated:
+            self.save_explanations(source.revision, generated, source, provenance='rules')
+            missing = [n for n in missing if (source.revision, n['id']) not in self.explanations]
+        groups = preparation_groups(missing, source.snapshot)
+        nodes = [node for group in groups for node in group]
+        result = {'answers': [], 'errors': []}
+        if nodes:
+            for part, paths in self.preparation.run(groups, source.revision, request.get('model'), request.get('reasoning_effort')):
+                if part['answers']:
+                    self.save_explanations(source.revision, part['answers'], source, analysis_paths=paths)
+                result['answers'].extend(part['answers'])
+                result['errors'].extend(part['errors'])
+        derived = []
+        with self.session.timings.measure('validation', commit=source.revision, provenance='derived') as timing:
+            for node in catalog:
+                if (source.revision, node['id']) in self.explanations or node['id'] in excluded:
+                    continue
+                explanation = file_explanation(node, source, self.explanations)
+                if explanation and explanation['answers']:
+                    item = explanation['answers'][0]
+                    item['answer'] = answer_result(item['answer'], node_prompt(node), source.snapshot)
+                    derived.append(item)
+            timing.update(completed=len(derived), failed=0)
+        if derived:
+            self.save_explanations(source.revision, derived, source, provenance='derived')
+        pending = [n for n in missing if n not in nodes and (source.revision, n['id']) not in self.explanations]
+        if not nodes and not generated and not derived:
+            result['errors'].extend({'node': n['id'], 'error': '所需的成員說明尚未通過驗證，請重試未完成說明。'} for n in pending)
+        return {**result, 'answers': generated + result['answers'] + derived, 'total': len(catalog),
+                'attempted': [item['node'] for item in generated + derived] + [n['id'] for n in nodes],
+                'pending': [n['id'] for n in pending],
+                'next': [n['id'] for group in preparation_groups([n for n in missing if (source.revision, n['id']) not in self.explanations], source.snapshot) for n in group]}
 
     def explain_batch(self, request, source):
         ids = request['nodes']
@@ -163,6 +310,8 @@ class WebProject:
             raise ValueError('推理程度必須是支援的文字選項')
         if action == 'project':
             return {'project': self.project()}
+        if action == 'prepare':
+            return self.prepare(request)
         if action == 'conversation':
             return {'conversation': self.conversation()}
         if action == 'conversation_new':
@@ -176,15 +325,16 @@ class WebProject:
         if action == 'index':
             current = self.project()
             refresh = request.get('refresh_overview') is True
-            if not current['needs_index'] and not refresh:
+            if not current['needs_index'] and not refresh and not request.get('retry_parser'):
                 return {'project': current}
             revision = current['head']
             with Storage(self.database) as store:
                 previous = store.snapshot(str(self.repository.root))
                 cached = store.snapshot(str(self.repository.root), revision)
             try:
-                if not cached or cached['state'] != 'complete':
-                    index_repository(self.repository.root, self.database, revision)
+                if not cached or cached.get('parser_version') != PARSER_VERSION or request.get('retry_parser'):
+                    with self.session.timings.measure('index', commit=revision):
+                        index_repository(self.repository.root, self.database, revision, retry=request.get('retry_parser') is True)
                 else:
                     with Storage(self.database) as store:
                         store.save(cached)
@@ -223,22 +373,38 @@ class WebProject:
                 self.save_explanations(revision, [{'node': selected['id'], 'answer': answer}])
             return {'answer': self.explanations[key], 'model': self.explanation_models[key], 'reasoning_effort': self.explanation_efforts[key]}
         if action == 'source':
-            source = SourceTools(self.repository.root, self.database, request['commit'])
-            result = source.read_source(request['path'], int(request.get('start', 1)), int(request.get('end', 100)))
-            return {**result, 'total_lines': source.snapshot['files'][request['path']]['line_count']}
+            return self.read_source(request)
         if action == 'ask':
             return self.ask(request)
         raise ValueError('不支援的操作')
 
     def close(self):
+        self.preparation.close()
         self.session.close()
+
+    def read_source(self, request):
+        return read_source(self.repository.root, self.database, request)
+
+
+def read_source(repository, database, request):
+    source = SourceTools(repository, database, request['commit'])
+    result = source.read_source(request['path'], int(request.get('start', 1)), int(request.get('end', 100)))
+    return {**result, 'total_lines': source.snapshot['files'][request['path']]['line_count']}
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('repository')
     parser.add_argument('--database', default='/data/project.sqlite3')
+    parser.add_argument('--source', action='store_true')
     args = parser.parse_args()
+    if args.source:
+        try:
+            result = {'ok': True, **read_source(args.repository, args.database, json.loads(sys.stdin.readline()))}
+        except (ValueError, KeyError, OSError, RuntimeError):
+            result = {'ok': False, 'error': '無法讀取指定 commit 來源'}
+        print(json.dumps(result, ensure_ascii=False), flush=True)
+        return
     project = WebProject(args.repository, args.database)
     try:
         for line in sys.stdin:

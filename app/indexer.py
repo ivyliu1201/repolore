@@ -6,15 +6,16 @@ from app.repository import Repository, database_path, validate_database
 from app.source_policy import MAX_FILE_BYTES, EXCLUDED_DIRS, SECRET_CONTENT, excluded_path, sensitive
 from app.parsers import parse_file, parse_python, parse_tree_sitter
 
+PARSER_VERSION = 'vue-interpolation-2'
 
-def index_repository(repo, database, revision=None):
+def index_repository(repo, database, revision=None, retry=False):
     repository = Repository(repo)
     validate_database(repository.root, database)
     revision = revision or repository.head()
     with Storage(database) as store:
         previous = store.snapshot(str(repository.root))
         cached = store.snapshot(str(repository.root), revision)
-        if cached and cached["state"] == "complete":
+        if cached and cached.get('parser_version') == PARSER_VERSION and not retry:
             store.save(cached)
             return status_summary({**cached, "parsed_files": 0})
     tree = repository.tree(revision)
@@ -26,8 +27,10 @@ def index_repository(repo, database, revision=None):
             excluded.append({"path": path, "reason": "Excluded path"})
             continue
         old = old_files.get(path)
-        if old and old["blob"] == entry["blob"] and not old["errors"]:
+        if (old and old["blob"] == entry["blob"] and previous.get('parser_version') == PARSER_VERSION
+                and not (retry and old['errors'])):
             files[path] = old
+            errors.extend(old['errors'])
             continue
         try:
             text = repository.read_entry(path, entry)
@@ -51,7 +54,7 @@ def index_repository(repo, database, revision=None):
     snapshot = {"root": str(repository.root), "commit": revision, "state": "partial" if errors else "complete",
                 "files": files, "nodes": nodes, "edges": edges, "errors": errors, "excluded": excluded,
                 "indexed_at": datetime.now(timezone.utc).isoformat(), "parsed_files": parsed,
-                "semantic_state": "pending"}
+                "semantic_state": "pending", "parser_version": PARSER_VERSION}
     with Storage(database) as store:
         store.save(snapshot)
     return status_summary(snapshot)

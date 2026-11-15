@@ -1,17 +1,19 @@
 # 架構與維護入口
 
-- 正式行為：[spec.md §15](../spec.md#15-架構整理模型與對話延續)。既有圖譜及問答規格沿用 §14。
-- 產品保持單一 Agent、序列 worker、原生前端與 SQLite；沒有新增依賴、背景佇列或長期記憶框架。
+- 正式行為：[spec.md §15](../spec.md#15-架構整理模型與對話延續)。既有圖譜及問答規格沿用 §14；全量準備、兩個說明工作階段與驗收以 §16 為準。
+- 產品保持單一協調 worker、原生前端與 SQLite；說明準備依規格 §16 最多兩個獨立模型工作階段；沒有新增依賴、背景佇列或長期記憶框架。
 
 ## 責任
 
 | 位置 | 責任 |
 | --- | --- |
-| `app/main.py`、`app/web.py`、`app/tools.py` | CLI、loopback HTTP、六個 MCP 查詢入口。HTTP 保留同源檢查；分析序列執行，返回／更換獨立停止工作。短狀態鎖與 session_id 隔離過期請求及回應。 |
+| `app/main.py`、`app/web.py`、`app/tools.py` | CLI、loopback HTTP、六個 MCP 查詢入口。HTTP 保留同源檢查；問答序列執行，允許一個前景問題在已開始的最多兩個說明回合結束後優先執行；來源獨立唯讀。返回／更換獨立停止工作，短狀態鎖與 session_id 隔離過期請求及回應。 |
 | `app/web_bridge.py` | 原生選檔、每個正規化路徑的獨立資料 volume、Docker 傳輸及停止；停止不等待模型回合、不刪除 volume；來源為獨立唯讀掛載。 |
-| `app/web_worker.py` | 概述／說明快取、模型及對話操作協調；來源與索引保持 commit 一致。 |
+| `app/web_worker.py` | 概述／說明快取、prepare 能力協商、來源與依賴指紋重驗、模型及對話協調；來源與索引保持 commit 一致。 |
+| `app/agent/preparation.py` | 最多兩個隔離說明 session，無對話回呼；每組重新建立脈絡，逐組交回協調層保存。 |
 | `app/agent/session.py` | 索引版本、模型呼叫、來源驗證與結果保存的順序。 |
-| `app/agent/explanations.py` | 同檔節點批次、來源範圍預算、單節點／批次 Prompt 組裝及逐節點驗證；不負責 HTTP 或快取寫入。 |
+| `app/agent/explanations.py` | 有界來源群組、單節點／舊批次／精簡準備 Prompt、來源索引還原、受控結構說明及已驗證成員的檔案責任彙整；逐節點驗證，不負責 HTTP 或快取寫入。 |
+| `app/agent/telemetry.py` | 本機 JSONL monotonic 階段耗時、數量及模型資訊；不保存 secret、完整原始碼或臆測 token。 |
 | `app/agent/codex_backend.py` | SDK start／resume、模型切換、180 秒逾時與關閉；模型回合前通知會話 ID／實際模型。 |
 | `app/agent/runtime_policy.py` | 唯讀、拒絕升權、外部指令停用、六工具範圍及啟動回應檢查。 |
 | `app/agent/schema.py`、`validation.py` | 原回答與批次外層契約、commit、引用範圍、候選符號及敏感內容驗證；批次內每個 answer 沿用原驗證。 |
@@ -50,3 +52,13 @@
 
 - 完成結果及環境限制見 [驗證紀錄](verification.md) 與 [前端串接紀錄](frontend-integration.md)；本次重整及舊 UI 任務已移交，臨時任務檔依約刪除。
 - 本次未初始化 Git、commit、push、發布、變更依賴或 Windows 安全政策；登入與產品資料 volume 保留。
+
+## 全量準備與操作協調
+
+- 行為與門檻以 [spec.md §16](../spec.md#16-全量準備效能與操作可用性2026-11-15) 為準；測量結果不等於效能保證。
+- `project.preparation_version=1` 協商 `POST /api/prepare`：先集中取有效快取，後續一次最多一個模型回合。舊 worker 按 `explanation_batch_size` 走原單節點或 1～5 節點 API。
+- 準備工作依有界來源共讀與輸出預算選擇節點；內部以整數映射節點／來源，方法欄位還原固定標題，再經既有驗證。對外回答 schema 不變，沒有擴大六工具權限。
+- 可直接確認的目錄成員、空檔及限定設定以 rules 標示；檔案只在必要成員均驗證後由其責任與流程彙整（derived），不以未完成成員湊完整答案，兩者 model 為空。其餘仍由所選模型生成。
+- 快取原子替換，保存原生成模型／推理選擇、prompt／parser／分析版本及來源 blob、節點位置與依賴。新 commit 對相容結果重新讀證據及驗證後才保存；無法證明有效者重算。舊格式同 commit 保持可讀。
+- UI 分開準備、前景問題與來源狀態，前景最多一個等待問題；Workspace 條件鎖保證當前準備回合後先問答。來源由同容器內不載入 SDK 的受控 SourceTools 入口讀固定 commit；不啟動另一個 Agent。
+- 部分解析依 parser 版本保留有效索引與錯誤，明確 retry_parser 可重解析。prepared、failed、pending 狀態不混為完成；關頁不承諾繼續發送下一批。

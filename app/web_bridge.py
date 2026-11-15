@@ -32,10 +32,10 @@ def mount(*parts):
 
 
 class DockerProject:
-    def __init__(self, repository):
+    def __init__(self, repository, *, volume=None):
         self.root = Path(repository).resolve()
         digest = hashlib.sha256(os.path.normcase(str(self.root)).encode('utf-8')).hexdigest()[:24]
-        self.volume = 'pua-web-' + digest
+        self.volume = volume or 'pua-web-' + digest
         self.name = 'pua-web-session-' + uuid.uuid4().hex[:12]
         model = resolve_model()
         command = ['docker', 'run', '--rm', '-i', '--name', self.name, '--read-only', '--tmpfs', '/tmp',
@@ -95,3 +95,13 @@ class DockerProject:
                     self.process.wait(timeout=5)
                 except (subprocess.SubprocessError, OSError):
                     raise RuntimeError('無法停止舊專案，請確認 Docker 狀態後重試返回或更換專案') from None
+
+    def read_source(self, request):
+        if self.stopping.is_set():
+            raise RuntimeError('專案已停止')
+        result = subprocess.run(['docker', 'exec', '-i', self.name, 'python', '-m', 'app.web_worker',
+                                 '/repository', '--source'], input=json.dumps(request), capture_output=True,
+                                text=True, encoding='utf-8', creationflags=CREATE_FLAGS, timeout=30)
+        if result.returncode:
+            raise RuntimeError('來源讀取失敗，請重試')
+        return json.loads(result.stdout)
