@@ -59,12 +59,13 @@ def test_literal_source_search_uses_committed_text(repository):
 
 def test_mcp_stdio_reads_source_through_real_transport(repository):
     import asyncio
+    import json
     import sys
     from mcp import ClientSession
     from mcp.client.stdio import StdioServerParameters, stdio_client
 
     repo, database, write, commit, _ = repository
-    write("source.py", "def answer():\n    return 42\n")
+    write("source.py", "def answer():\n\n    return 42\n")
     sha = commit()
     index_repository(repo, database)
 
@@ -74,9 +75,19 @@ def test_mcp_stdio_reads_source_through_real_transport(repository):
         async with stdio_client(params) as (read, write_stream):
             async with ClientSession(read, write_stream) as session:
                 await session.initialize()
-                result = await session.call_tool("read_source", {"path": "source.py", "start": 1, "end": 2})
+                result = await session.call_tool("read_source", {"path": "source.py", "start": 1, "end": 3})
                 assert not result.is_error
                 assert "42" in str(result)
                 assert sha in str(result)
+                plain = json.loads(result.content[0].text)
+                assert plain['text'] == "def answer():\n\n    return 42"
+                assert 'numbered_text' not in plain
+                numbered = await session.call_tool("read_source", {
+                    "path": "source.py", "start": 2, "end": 200, "numbered": True})
+                assert not numbered.is_error
+                excerpt = json.loads(numbered.content[0].text)
+                assert excerpt['start'] == 2 and excerpt['end'] == 3
+                assert excerpt['text'] == "\n    return 42"
+                assert excerpt['numbered_text'] == "2: \n3:     return 42"
 
     asyncio.run(exercise())

@@ -13,6 +13,20 @@ from tests.support.fake_backend import Backend
 from tests.test_web import prepare
 
 
+def test_core_features_are_small_turns_without_low_priority_methods():
+    from app.agent.explanations import preparation_groups
+    features = [{'id': f'f{i}', 'type': 'Feature', 'path': 'service.py', 'line': 1, 'end_line': 2,
+                 'evidence': [{'path': 'service.py', 'start': 1, 'end': 2}]} for i in range(9)]
+    methods = [{'id': f'm{i}', 'type': 'Symbol', 'path': 'service.py', 'line': 1, 'end_line': 2} for i in range(40)]
+    snapshot = {'nodes': features + methods, 'files': {'service.py': {'line_count': 2, 'size': 50}}, 'edges': []}
+    groups = preparation_groups(snapshot['nodes'], snapshot)
+    assert len(groups) <= 2
+    assert all(len(group) <= 4 and all(n['type'] == 'Feature' for n in group) for group in groups)
+    selected = preparation_groups(snapshot['nodes'], snapshot, 'm39')
+    assert selected[0][0]['id'] == 'm39'
+    assert all(n['type'] == 'Feature' for n in selected[1])
+
+
 class BatchBackend(Backend):
     model = 'batch-model'
     reasoning_effort = None
@@ -316,13 +330,95 @@ class PreparationBackend(BatchBackend):
         return {'answers': items}
 
 
+@pytest.mark.parametrize('invalid', [False, True])
+def test_preparation_validates_summary_sources_when_explicit_claims_exist(repository, invalid):
+    backend = PreparationBackend()
+    project, sha = prepare(repository, backend)
+    project.dispatch({'action': 'index'})
+    def pair(items):
+        for item in items:
+            item['claims'] = [{'text': '逐項結論', 'status': 'Verified', 'evidence': deepcopy(item['evidence'])}]
+            if invalid:
+                item['evidence'][0]['end'] = 999
+    backend.damage = pair
+    try:
+        result = project.dispatch({'action': 'prepare', 'commit': sha})
+        answers = [x['answer'] for x in result['answers'] if any(c['text'] == '逐項結論' for c in x['answer']['claims'])]
+        if invalid:
+            assert result['errors'] and not answers
+        else:
+            assert answers
+            assert all(any(c['text'] == answer['summary'] and c['evidence'] for c in answer['claims']) for answer in answers)
+    finally:
+        project.close()
+
+
+@pytest.mark.parametrize('invalid', [False, True])
+def test_preparation_preserves_explicit_step_evidence_and_rejects_wrong_pair(repository, invalid):
+    backend = PreparationBackend()
+    project, sha = prepare(repository, backend)
+    project.dispatch({'action': 'index'})
+    def pair(items):
+        for item in items:
+            item['claims'] = [{'text': '流程／讀取狀態', 'status': 'Verified', 'evidence': deepcopy(item['evidence'])}]
+            if invalid:
+                item['claims'][0]['evidence'][0]['end'] = 999
+    backend.damage = pair
+    try:
+        result = project.dispatch({'action': 'prepare', 'commit': sha})
+        model_answers = [x['answer'] for x in result['answers'] if '流程／讀取狀態' in str(x['answer']['claims'])]
+        if invalid:
+            assert result['errors'] and not model_answers
+        else:
+            assert model_answers and all(x['reading']['claims'][0]['flow'] for x in model_answers)
+    finally:
+        project.close()
+
+
+def test_selected_node_is_dispatched_before_other_features_without_losing_work(repository, monkeypatch):
+    import app.agent.explanations as explanations
+    backend = PreparationBackend()
+    project, sha = prepare(repository, backend)
+    repository[2]('z_selected.py', 'def selected():\n    return 42\n')
+    sha = repository[3]()
+    current = project.dispatch({'action': 'index'})['project']
+    target = next(n for n in current['nodes'] if n['type'] == 'Symbol' and n['name'] == 'selected')
+    monkeypatch.setattr(explanations, 'MAX_PREPARATION_NODES', 1)
+    dispatched = []
+    original = project.preparation.run
+    def record(groups, *args):
+        dispatched.extend(n['id'] for group in groups for n in group)
+        yield from original(groups, *args)
+    monkeypatch.setattr(project.preparation, 'run', record)
+    try:
+        assert current.get('preparation_priority') is True
+        project.dispatch({'action': 'prepare', 'commit': sha, 'priority_node': target['id']})
+        assert dispatched[0] == target['id']
+        while len(project.cached_answers(sha)) < len(current['nodes']):
+            result = project.dispatch({'action': 'prepare', 'commit': sha, 'priority_node': target['id']})
+            assert result['attempted'] and not result['errors']
+        assert len(dispatched) == len(set(dispatched))
+        with pytest.raises(ValueError, match='優先'):
+            project.prepare({'commit': sha, 'priority_node': 'foreign-node'})
+    finally:
+        project.close()
+
+
 def test_negotiated_preparation_loads_cache_in_one_call_and_keeps_old_api(repository):
     backend = PreparationBackend()
     project, sha = prepare(repository, backend)
     current = project.dispatch({'action': 'index'})['project']
     assert current['preparation_version'] == 1
     result = project.dispatch({'action': 'prepare', 'commit': sha})
-    assert len(result['answers']) == len(current['nodes'])
+    first = {item['node'] for item in result['answers']}
+    assert all(n['id'] in first for n in current['nodes'] if n['type'] == 'Feature')
+    while result['pending']:
+        assert not result['errors']
+        result = project.dispatch({'action': 'prepare', 'commit': sha})
+        assert result['attempted']
+        assert not first.intersection(item['node'] for item in result['answers'])
+        first.update(item['node'] for item in result['answers'])
+    assert len(first) == len(current['nodes'])
     assert not result['errors'] and not result['pending']
     before = len(backend.calls)
     cached = project.dispatch({'action': 'prepare', 'commit': sha, 'cached_only': True})
@@ -343,11 +439,12 @@ def test_preparation_rejects_wrong_evidence_and_retries_only_missing(repository)
     backend = PreparationBackend()
     project, sha = prepare(repository, backend)
     nodes = project.dispatch({'action': 'index'})['project']['nodes']
+    initial = project.dispatch({'action': 'prepare', 'commit': sha})
     backend.damage = lambda items: items[-1]['evidence'][0].update(end=999)
     result = project.dispatch({'action': 'prepare', 'commit': sha})
     # The file depends on this member and must remain pending, not fabricate a
     # complete responsibility summary from the other successful nodes.
-    assert len(result['answers']) == len(nodes) - 2 and len(result['errors']) == 1
+    assert len(initial['answers']) + len(result['answers']) == len(nodes) - 2 and len(result['errors']) == 1
     assert result['pending'] == [n['id'] for n in nodes if n['type'] == 'File']
     backend.damage = None
     retry = project.dispatch({'action': 'prepare', 'commit': sha})
@@ -388,6 +485,7 @@ def test_compact_preparation_rejects_invalid_mapping_and_incomplete_method(repos
     backend = PreparationBackend()
     project, sha = prepare(repository, backend)
     project.dispatch({'action': 'index'})
+    project.dispatch({'action': 'prepare', 'commit': sha})  # Publish the separate core feature turn first.
     def corrupt(items):
         if damage == 'index':
             items[-1]['node'] = -1
@@ -427,7 +525,10 @@ def test_preparation_save_interruption_keeps_published_cache_and_reopens(reposit
     reopened = WebProject(repository[0], repository[1], backend)
     result = reopened.dispatch({'action': 'prepare', 'commit': sha})
     assert not result['errors']
-    assert len(result['answers']) == len(reopened.project()['nodes'])
+    while result['pending']:
+        result = reopened.dispatch({'action': 'prepare', 'commit': sha})
+        assert result['attempted'] and not result['errors']
+    assert len(reopened.cached_answers(sha)) == len(reopened.project()['nodes'])
     reopened.close()
 
 

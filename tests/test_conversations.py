@@ -1,4 +1,5 @@
 import sqlite3
+import threading
 
 import pytest
 
@@ -6,6 +7,113 @@ from app.storage import Storage
 from app.web_worker import WebProject
 from tests.test_models import ModelBackend
 from tests.test_web import prepare
+
+
+def test_live_conversation_read_does_not_wait_or_repeat_running_message(repository):
+    from app.web import Workspace
+    entered, release = threading.Event(), threading.Event()
+    class SlowBackend(ModelBackend):
+        def run(self, mode, question, tools, model=None):
+            if mode == 'chat' and question == 'Slow question':
+                entered.set()
+                assert release.wait(10)
+            return super().run(mode, question, tools, model)
+    backend = SlowBackend()
+    project, sha = prepare(repository, backend)
+    project.dispatch({'action': 'index'})
+    project.dispatch({'action': 'ask', 'question': 'History', 'message_id': 'history'})
+    workspace = Workspace(factory=lambda _: project)
+    workspace.open_project(repository[0])
+    request = {'action': 'ask', 'question': 'Slow question', 'message_id': 'live'}
+    results = []
+    thread = threading.Thread(target=lambda: results.append(workspace.execute(request)))
+    thread.start()
+    try:
+        assert entered.wait(3)
+        result = workspace.execute({'action': 'conversation'})
+        assert [m['status'] for m in result['conversation']['messages']] == ['complete', 'pending']
+        assert result['work']['message_id'] == 'live'
+        assert result['work']['alive'] is True
+        repeated = workspace.execute(request)
+        assert repeated['status'] == 'pending'
+        assert repeated['message_id'] == 'live'
+        with pytest.raises(ValueError, match='訊息'):
+            workspace.execute({**request, 'question': 'Different question'})
+    finally:
+        release.set()
+        thread.join(5)
+        workspace.close()
+    assert len(results) == 1
+    assert len([c for c in backend.calls if c[0] == 'chat']) == 2
+
+
+def test_legacy_conversation_read_does_not_report_itself_as_active_work(repository):
+    from app.web import Workspace
+    project, _ = prepare(repository, ModelBackend())
+    project.conversation_readonly = False
+    workspace = Workspace(factory=lambda _: project)
+    workspace.open_project(repository[0])
+    try:
+        result = workspace.execute({'action': 'conversation'})
+        assert result['conversation']['messages'] == []
+        assert result['work']['action'] is None
+        assert result['work']['queued'] is False
+    finally:
+        workspace.close()
+
+
+def test_explicit_refresh_replaces_only_one_cached_explanation_and_keeps_old_on_failure(repository):
+    backend = ModelBackend()
+    project, sha = prepare(repository, backend)
+    try:
+        project.dispatch({'action': 'index'})
+        nodes = project.project()['nodes'][:2]
+        for node in nodes:
+            project.dispatch({'action': 'explain', 'commit': sha, 'node': node['id']})
+        old = dict(project.explanations)
+        before = len(backend.calls)
+        target = nodes[0]['id']
+        # Simulate a valid same-version cache saved before reading metadata.
+        project.explanations[(sha, target)].pop('reading', None)
+        project.dispatch({'action': 'explain', 'commit': sha, 'node': target})
+        assert len(backend.calls) == before
+        result = project.dispatch({'action': 'explain', 'commit': sha, 'node': target, 'refresh': True})
+        assert len(backend.calls) == before + 1
+        assert result['answer']['reading']
+        assert project.explanations[(sha, nodes[1]['id'])] == old[(sha, nodes[1]['id'])]
+        saved = project.explanations[(sha, target)]
+        with pytest.raises(ValueError):
+            project.dispatch({'action': 'explain', 'commit': sha, 'node': target, 'refresh': True, 'model': 'missing-model'})
+        assert project.explanations[(sha, target)] == saved
+        repository[2]('extra.txt', 'new version\n')
+        repository[3]()
+        with pytest.raises(ValueError, match='版本'):
+            project.dispatch({'action': 'explain', 'commit': sha, 'node': target, 'refresh': True})
+    finally:
+        project.close()
+
+
+def test_dead_worker_reports_interrupted_without_restarting_or_mutating_pending(repository):
+    from app.web import Workspace
+    backend = ModelBackend()
+    project, sha = prepare(repository, backend)
+    workspace = Workspace(factory=lambda _: project)
+    workspace.open_project(repository[0])
+    conversation = project.conversation()
+    with Storage(repository[1]) as store:
+        store.begin_message(conversation['id'], 'stopped', 'Original question', None, sha, None)
+    project.is_alive = lambda: False
+    try:
+        result = workspace.execute({'action': 'conversation'})
+        assert result['work']['alive'] is False
+        assert result['work']['action'] is None
+        assert result['conversation']['messages'][0]['status'] == 'interrupted'
+        assert 'thread_id' not in result['conversation']
+        with Storage(repository[1]) as store:
+            assert store.messages(conversation['id'])[0]['status'] == 'pending'
+        assert not backend.calls
+    finally:
+        workspace.close()
 
 
 def test_reopen_restores_messages_model_and_thread_without_repeating_answers(repository):

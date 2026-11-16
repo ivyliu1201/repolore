@@ -8,7 +8,7 @@ from .validation import validate_answer
 MAX_BATCH_NODES = 5
 MAX_BATCH_LINES = 400
 MAX_BATCH_BYTES = 24000
-PREPARATION_VERSION = 'source-groups-5'
+PREPARATION_VERSION = 'source-groups-6-reading'
 MAX_PREPARATION_NODES = 32
 
 
@@ -54,12 +54,15 @@ def within_budget(nodes, snapshot, max_lines=MAX_BATCH_LINES, max_bytes=MAX_BATC
     return lines <= max_lines and size <= max_bytes
 
 
-def preparation_batch(nodes, snapshot):
+def preparation_batch(nodes, snapshot, priority_node=None):
     # Related symbols share a source read; small unrelated support files can
     # share a bounded turn without forcing one call per file.
+    selected = next((n for n in snapshot['nodes'] if n['id'] == priority_node), None)
+    prerequisites = {n['id'] for n in derived_file_members(selected, snapshot)} if selected else set()
     def priority(node):
         support = any(part in node['path'].lower() for part in ('test', 'lock.', 'docs/', '.md'))
-        return (node['type'] == 'Module', support, node['type'] != 'Feature', node['path'], node['line'])
+        return (node['id'] != priority_node and node['id'] not in prerequisites,
+                node['type'] != 'Feature', node['type'] == 'Module', support, node['path'], node['line'])
     batch = []
     for node in sorted(nodes, key=priority):
         if derived_file_members(node, snapshot):
@@ -70,10 +73,28 @@ def preparation_batch(nodes, snapshot):
     return batch
 
 
-def preparation_groups(nodes, snapshot):
+def preparation_groups(nodes, snapshot, priority_node=None):
     groups, selected = [], set()
-    for _ in range(2):
-        group = preparation_batch([node for node in nodes if node['id'] not in selected], snapshot)
+    target = next((n for n in nodes if n['id'] == priority_node), None)
+    if target and target['type'] != 'Feature':
+        required = {n['id'] for n in derived_file_members(target, snapshot)} or {target['id']}
+        group = preparation_batch([n for n in nodes if n['id'] in required], snapshot, priority_node)
+        if group:
+            groups.append(group)
+            selected.update(n['id'] for n in group)
+    features = [n for n in nodes if n['type'] == 'Feature']
+    if features:
+        # Publish core reading before starting long low-priority method output.
+        # A foreground question can take the worker after this bounded request.
+        for _ in range(2 - len(groups)):
+            group = preparation_batch([n for n in features if n['id'] not in selected], snapshot, priority_node)[:4]
+            if not group:
+                break
+            groups.append(group)
+            selected.update(n['id'] for n in group)
+        return groups
+    for _ in range(2 - len(groups)):
+        group = preparation_batch([node for node in nodes if node['id'] not in selected], snapshot, priority_node)
         if not group:
             break
         groups.append(group)
@@ -146,7 +167,7 @@ def expand_preparation(response, revision, nodes, paths):
         raise ValueError('批次說明回覆格式錯誤')
     answers = []
     for item in response['answers']:
-        if not isinstance(item, dict) or set(item) != {'node', 'summary', 'details', 'status', 'evidence', 'risks'}:
+        if not isinstance(item, dict) or set(item) not in ({'node', 'summary', 'details', 'status', 'evidence', 'risks'}, {'node', 'summary', 'details', 'status', 'evidence', 'risks', 'claims'}):
             continue
         index = item['node']
         if (type(index) is not int or not 0 <= index < len(nodes) or not isinstance(item['evidence'], list)
@@ -172,9 +193,25 @@ def expand_preparation(response, revision, nodes, paths):
                 break
             evidence.append({'path': paths[span['source']], 'start': span['start'], 'end': span['end']})
         else:
+            claims = []
+            try:
+                for claim in item.get('claims', []):
+                    paired = []
+                    for span in claim['evidence']:
+                        if type(span['source']) is not int or not 0 <= span['source'] < len(paths):
+                            raise ValueError('無效來源索引')
+                        paired.append({'path': paths[span['source']], 'start': span['start'], 'end': span['end']})
+                    claims.append({'text': claim['text'], 'status': claim['status'], 'evidence': paired})
+            except (KeyError, TypeError, ValueError):
+                continue
+            # Both compact fields carry evidence. Explicit step claims must
+            # not discard the summary's own source or skip its validation.
+            summary_claim = {'text': summary, 'status': item['status'], 'evidence': evidence}
+            if summary_claim not in claims:
+                claims.append(summary_claim)
             answers.append({'node': nodes[index]['id'], 'answer': {
             'commit': revision, 'summary': summary,
-            'claims': [{'text': summary, 'status': item['status'], 'evidence': evidence}],
+            'claims': claims,
             'risks': item['risks'], 'candidates': [], 'impact': [], 'recommendations': [], 'verification': [], 'features': []}})
     return {'answers': answers}
 

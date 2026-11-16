@@ -6,10 +6,12 @@ from pathlib import Path
 import threading
 import uuid
 from time import monotonic
+from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlsplit
 
 from app.indexer import Repository
 from app.web_bridge import DockerProject, select_folder
+from app.source_policy import sensitive
 
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / 'web'
@@ -31,6 +33,7 @@ class Workspace:
         self.condition = threading.Condition(self.state_lock)
         self.active_action = None
         self.waiting_question = False
+        self.question = None
 
     def update(self, response):
         if response.get('project') is not None:
@@ -88,6 +91,7 @@ class Workspace:
                 self.lock = threading.Lock()
                 self.active_action = None
                 self.waiting_question = False
+                self.question = None
             if request['action'] == 'leave':
                 return {'project': None}
             try:
@@ -115,14 +119,29 @@ class Workspace:
             if not self.worker:
                 raise ValueError('請先選擇本機資料夾')
             worker, session, operation_lock = self.worker, self.session_id, self.lock
-            readonly = request['action'] == 'source' and hasattr(worker, 'read_source')
+            reader = getattr(worker, {'source': 'read_source', 'conversation': 'read_conversation'}.get(request['action'], ''), None)
+            if request['action'] == 'conversation' and not getattr(worker, 'conversation_readonly', True):
+                reader = None
+            readonly = reader is not None
             queued = False
             queued_at = monotonic()
             if not readonly:
+                if request['action'] == 'ask':
+                    question = request.get('question')
+                    if not isinstance(question, str) or not question.strip() or sensitive(question):
+                        raise ValueError('問題無效或包含疑似敏感內容，未保存或傳送')
+                    message_id = request.setdefault('message_id', uuid.uuid4().hex)
+                    if not isinstance(message_id, str) or not message_id or len(message_id) > 128:
+                        raise ValueError('無效的訊息 ID')
+                    if self.question and self.question['id'] == message_id:
+                        if self.question['question'] != question.strip():
+                            raise ValueError('同一訊息 ID 不能用於不同問題')
+                        return {'message_id': message_id, 'status': 'pending'}
                 if operation_lock.locked() and request['action'] == 'ask' and self.active_action in {'prepare', 'explain'}:
                     if self.waiting_question:
                         raise RuntimeError('已有問題等待目前分析完成')
                     self.waiting_question = queued = True
+                    self.remember_question(request)
                 if queued or request['action'] == 'prepare' and self.waiting_question:
                     while operation_lock.locked() or not queued and self.waiting_question:
                         self.condition.wait(timeout=1)
@@ -131,17 +150,21 @@ class Workspace:
                         if monotonic() - queued_at > 240:
                             if queued:
                                 self.waiting_question = False
+                                self.question = None
+                                self.condition.notify_all()
                             raise RuntimeError('等待目前模型回合逾時，可重試')
                 if not operation_lock.acquire(blocking=False):
                     raise RuntimeError('目前操作尚未完成')
                 if queued:
                     self.waiting_question = False
                 self.active_action = request['action']
+                if request['action'] == 'ask':
+                    self.remember_question(request)
             waiting_seconds = monotonic() - queued_at
         try:
             try:
                 service_started = monotonic()
-                response = worker.read_source(request) if readonly else worker.dispatch(request)
+                response = reader(request) if readonly else worker.dispatch(request)
                 if request['action'] == 'ask':
                     response['waiting_seconds'] = waiting_seconds
                     response['service_seconds'] = monotonic() - service_started
@@ -153,6 +176,24 @@ class Workspace:
             with self.state_lock:
                 if session != self.session_id:
                     raise CancelledOperation('專案已切換，舊操作已取消')
+                if request['action'] == 'conversation':
+                    alive = worker.is_alive() if hasattr(worker, 'is_alive') else True
+                    response['work'] = {'action': self.active_action if alive and readonly else None,
+                                        'message_id': self.question['id'] if self.question else None,
+                                        'queued': self.waiting_question, 'alive': alive}
+                    conversation = response.get('conversation')
+                    if conversation:
+                        messages = conversation['messages']
+                        if self.question and not any(m['id'] == self.question['id'] for m in messages):
+                            messages.append(dict(self.question))
+                        if alive and not response['work']['action'] and any(m['status'] == 'pending' for m in messages):
+                            # The read may precede completion by a few milliseconds.
+                            # Poll once more instead of stranding that snapshot.
+                            response['work']['action'] = 'ask'
+                        if not alive:
+                            for message in messages:
+                                if message['status'] == 'pending':
+                                    message.update(status='interrupted', error='後端已停止；請重新選取專案後手動重試')
                 return self.update(response)
         finally:
             if not readonly:
@@ -160,7 +201,17 @@ class Workspace:
                     operation_lock.release()
                     if session == self.session_id:
                         self.active_action = None
+                        if request['action'] == 'ask':
+                            self.question = None
                     self.condition.notify_all()
+
+    def remember_question(self, request):
+        selected = next((n for n in self.current.get('nodes', []) if n['id'] == request.get('node')), None)
+        now = datetime.now(timezone.utc).isoformat()
+        self.question = {'id': request['message_id'], 'question': request['question'].strip(),
+                         'context': selected, 'commit': self.current.get('commit'), 'status': 'pending',
+                         'answer': None, 'error': None, 'model': request.get('model'),
+                         'reasoning_effort': request.get('reasoning_effort'), 'created_at': now, 'updated_at': now}
 
     def close(self):
         if self.worker:

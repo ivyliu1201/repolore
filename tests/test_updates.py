@@ -7,6 +7,30 @@ from app.storage import Storage
 from app.tools import SourceTools
 
 
+def test_committed_safe_document_does_not_release_excluded_source(repository):
+    from app.agent.validation import reading_context
+    repo, database, write, commit, _ = repository
+    write('service.py', 'def save():\n    return True\n')
+    # Synthetic value deliberately matches the existing policy, never a real secret.
+    write('.env', 'PASSWORD=synthetic-test-value\n')
+    first = commit()
+    before = index_repository(repo, database)
+    write('flow.md', '使用者先確認，再保存。畫面實作尚待查證。\n')
+    assert index_repository(repo, database)['excluded'] == before['excluded']
+    with pytest.raises(ValueError):
+        SourceTools(repo, database, first).read_source('flow.md')
+    second = commit()
+    after = index_repository(repo, database)
+    assert after['excluded'] == before['excluded']
+    tools = SourceTools(repo, database, second)
+    tools.read_source('flow.md', 1, 1)
+    answer = {'claims': [{'text': '流程／先確認再保存（文件記載）', 'status': 'Verified',
+                          'evidence': [{'path': 'flow.md', 'start': 1, 'end': 1}]}]}
+    assert reading_context(answer, tools.snapshot)['claims'][0]['kind'] == 'document'
+    with pytest.raises(ValueError):
+        tools.read_source('.env')
+
+
 def test_unchanged_commit_does_not_reparse(repository, monkeypatch):
     repo, database, write, commit, _ = repository
     write("one.py", "def one():\n    return 1\n")

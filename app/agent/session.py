@@ -8,7 +8,7 @@ from app.storage import Storage
 from app.tools import SourceTools
 from app.settings import resolve_model
 from .codex_backend import CodexBackend
-from .validation import validate_answer
+from .validation import validate_answer, reading_context
 from .models import validate_effort
 from .explanations import node_prompt, validate_explanations, preparation_prompt, expand_preparation
 from .telemetry import Timings
@@ -20,7 +20,7 @@ def answer_result(answer, question, snapshot):
     evidence.extend({**item, 'status': 'Inferred', 'symbol': candidate['symbol'], 'claim': candidate['reason']}
                     for candidate in answer['candidates'] for item in candidate['evidence'])
     return {'root': snapshot['root'], 'request': question, **answer,
-            'evidence': evidence, 'coverage': status_summary(snapshot)}
+            'evidence': evidence, 'coverage': status_summary(snapshot), 'reading': reading_context(answer, snapshot)}
 
 
 class AgentSession:

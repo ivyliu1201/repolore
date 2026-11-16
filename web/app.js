@@ -17,26 +17,43 @@ state.switching = false;
 
 const { api, cancelPending } = createApi({ applyProject: project => applyProject(project), getSession: () => state.project?.session_id });
 const { loadModels, resetModels } = createModels({ state, api });
-const { evidenceButton, renderAnswer } = createAnswerRenderer({ loadSource: (...args) => loadSource(...args) });
+const { evidenceButton, renderAnswer, renderClaim } = createAnswerRenderer({ loadSource: (...args) => loadSource(...args),
+  readExcerpt: (e, commit) => api('/api/source?' + new URLSearchParams({ commit, path: e.path, start: e.start, end: Math.min(e.end, e.start + 39) })) });
 const { applyProject, allNodes, features, fileNode, titleOf, featureFiles } = createProject({ state, viewport, resetModels,
   renderConversation: () => renderConversation(), renderDetails: () => renderDetails(), showScreen, evidenceButton });
-const { renderDetails, explainNode, prepareExplanations, hasMissingExplanations, updateExplanationStatus } = createDetails({ state, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode,
-  allNodes, evidenceButton, loadNodeSource: node => loadNodeSource(node), chooseNode: openDetails });
+const { renderDetails, explainNode, refreshExplanation, prepareExplanations, hasMissingExplanations, updateExplanationStatus } = createDetails({ state, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode,
+  allNodes, evidenceButton, renderClaim, refreshFlow: () => refreshFlow(), loadNodeSource: node => loadNodeSource(node), chooseNode: openDetails });
 const { loadNodeSource, loadSource, appendSource, renderSource } = createSource({ state, api, runBusy: runSource, notify, showScreen });
-const { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, newConversation } = createChat({ state, api,
-  runBusy, applyProject, notify, titleOf, renderAnswer });
-const { renderGraph, focusNode, revealSelection, rememberMap } = createGraph({ state, diagram, viewport,
-  features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton });
+const { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, resumeConversation, newConversation } = createChat({ state, api,
+  runBusy, applyProject, notify, titleOf, renderAnswer, showImpact: entry => showImpact(entry) });
+const { renderGraph, refreshFlow, focusNode, revealSelection, rememberMap, locateNode } = createGraph({ state, diagram, viewport,
+  features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, returnToAnswer });
+
+function showImpact(entry) {
+  if (state.screen === 'map') rememberMap();
+  state.impact = { entry, chatScroll: $('#conversation').scrollTop, trigger: document.activeElement,
+    previous: Object.fromEntries(['feature','selected','located','zoom','autoFit','mapScroll','mapPageScroll','mapKey'].map(key => [key,state[key]])) };
+  state.feature = state.selected = state.located = null; state.panelOpen = false; state.mapKey = null;
+  state.mapScroll = [0,0]; state.mapPageScroll = 0;
+  showScreen('map', false); $('#impactScope').scrollIntoView({block:'start'});
+}
+function returnToAnswer() {
+  const impact = state.impact; if (!impact) return;
+  state.impact = null; Object.assign(state, impact.previous); state.panelOpen = false;
+  showScreen('question', false);
+  requestAnimationFrame(() => { $('#conversation').scrollTop = impact.chatScroll; if (impact.trigger?.isConnected) impact.trigger.focus({preventScroll:true}); });
+}
 
 function notify(text, error = false) { $('#statusMessage').textContent = text; $('#statusLine').classList.toggle('error', error); }
 function setBusy(busy) {
   state.busy = busy; $('#statusLine').classList.toggle('busy', busy);
-  for (const button of $$('#folderButton,#leaveButton')) button.disabled = state.switching;
-  for (const button of $$('#indexButton,#newConversation,#retryExplanation')) button.disabled = busy || state.preparing;
+  for (const button of $$('#folderButton,#leaveButton,#projectSwitchButton')) button.disabled = state.switching;
+  for (const button of $$('#indexButton,#newConversation')) button.disabled = busy || state.preparing;
+  $('#retryExplanation').disabled = busy;
   const unavailable = busy || !state.project?.overview;
   for (const button of $$('.send-button,.retry-answer')) button.disabled = unavailable;
   for (const button of $$('#nextSource,#viewSource,.evidence-button,.source-row')) button.disabled = state.switching || state.sourceBusy;
-  $('#questionInput').disabled = unavailable; $('#relationsButton').disabled = !state.selected;
+  $('#questionInput').disabled = !state.project?.overview || state.switching; $('#relationsButton').disabled = !state.selected;
   const selected = state.nodes.get(state.selected);
   if (busy && selected?.path === state.source?.path && state.project?.commit === state.source?.commit) $('#viewSource').disabled = false;
   renderQuestionStatus();
@@ -91,6 +108,7 @@ async function changeProject(action) {
 }
 // Repository HTML is text; supported Markdown is built exclusively with DOM nodes.
 function showScreen(screen, remember = true) {
+  const returningFromSource = state.screen === 'reader' && screen !== 'reader';
   if (remember && state.screen === 'map') { state.mapScroll = [viewport.scrollLeft, 0]; state.mapPageScroll = window.scrollY; }
   if (panel.open) { state.detailScroll = $('.detail-body').scrollTop; panel.close(); }
   state.screen = screen; $('#emptyPage').hidden = Boolean(state.project); $('#appLayout').hidden = !state.project; $('#mainNavigation').hidden = !state.project; $('#appShell').hidden = !state.project;
@@ -105,7 +123,9 @@ function showScreen(screen, remember = true) {
     if (state.panelOpen) { panel.showModal(); requestAnimationFrame(() => $('.detail-body').scrollTop = state.detailScroll); }
   }
   if (screen === 'question') { state.unread = false; clearTimeout(state.notificationTimer); $('#answerNotification').hidden = true; renderContext(); renderConversation(); resizeInput(); }
+  if (screen !== 'map') requestAnimationFrame(() => { if (state.screen !== 'map') window.scrollTo(0, 0); });
   renderQuestionStatus();
+  if (returningFromSource) requestAnimationFrame(() => state.sourceReturnFocus?.isConnected && state.sourceReturnFocus.focus({ preventScroll: true }));
 }
 function chooseNode(id) {
   const node = state.nodes.get(id); if (!node) { overview(); return; }
@@ -118,6 +138,7 @@ function chooseNode(id) {
 function openDetails(id) {
   const node = state.nodes.get(id); if (id && !node) return;
   if (!panel.open) {
+    state.detailReturnFocus = document.activeElement;
     state.mapScroll = [viewport.scrollLeft, 0]; state.mapPageScroll = window.scrollY;
     state.detailTrigger = id || 'project';
     state.detailFromSupplementary = document.activeElement?.classList.contains('supplementary-node');
@@ -133,10 +154,11 @@ function closePanel() {
   state.panelOpen = false; panel.close(); panel.hidden = true;
   requestAnimationFrame(() => {
     viewport.scrollTo(...state.mapScroll); window.scrollTo(0, state.mapPageScroll);
+    if (state.detailReturnFocus?.isConnected) { state.detailReturnFocus.focus({ preventScroll: true }); return; }
     $$(state.detailFromSupplementary ? '.supplementary-node' : '.node-explain').find(button => button.dataset.explain === state.detailTrigger)?.focus({ preventScroll: true });
   });
 }
-function overview() { rememberMap(); const feature = state.feature; state.selected = state.feature = state.file = null; state.view = 'mindmap'; state.panelOpen = false; showScreen('map', false); if (feature) requestAnimationFrame(() => focusNode(feature)); }
+function overview() { rememberMap(); const feature = state.feature; state.selected = state.feature = state.file = state.located = null; state.view = 'mindmap'; state.panelOpen = false; showScreen('map', false); if (feature) requestAnimationFrame(() => focusNode(feature)); }
 async function ensureIndex() {
   if (!state.project?.needs_index) { notify('已載入保存的索引與概述'); return; }
   notify(state.project.commit ? '更新中 · 顯示保存版本 ' + state.project.commit.slice(0, 12) : '建立索引與分析概述中');
@@ -144,7 +166,8 @@ async function ensureIndex() {
 }
 function openQuestion() { state.context = state.selected; state.panelOpen = false; showScreen('question'); $('#questionInput').focus(); }
 async function restoreProject() {
-  const conversation = await loadConversation();
+  const conversation = await resumeConversation();
+  if (state.remoteWork?.alive === false) { notify('後端已停止；請重新選取專案後重試', true); return; }
   await loadModels(conversation.model, conversation.reasoning_effort);
   await ensureIndex();
   await prepareProject();
@@ -162,6 +185,9 @@ $('#questionGraph').addEventListener('click', () => { state.panelOpen = false; s
 $('#answerNotification button').addEventListener('click', () => { showScreen('question'); $('#questionInput').focus(); });
 $('#folderButton').addEventListener('click', () => changeProject('select'));
 $('#leaveButton').addEventListener('click', () => changeProject('leave'));
+$('#projectSwitchButton').addEventListener('click', () => { const menu=$('#projectSwitchMenu'); menu.hidden=!menu.hidden; $('#projectSwitchButton').setAttribute('aria-expanded',String(!menu.hidden)); });
+document.addEventListener('click', event => { if (!event.target.closest('#projectSwitch')) { $('#projectSwitchMenu').hidden=true; $('#projectSwitchButton').setAttribute('aria-expanded','false'); } });
+$('#projectSwitch').addEventListener('keydown', event => { if(event.key==='Escape') { $('#projectSwitchMenu').hidden=true; $('#projectSwitchButton').setAttribute('aria-expanded','false'); $('#projectSwitchButton').focus(); event.stopPropagation(); } });
 $('#indexButton').addEventListener('click', () => runBusy('準備專案說明中', async () => {
   if (state.project.needs_index || !hasMissingExplanations()) {
     const retryParser = state.project.coverage?.state === 'partial';
@@ -197,10 +223,58 @@ setNavigation(true);
 compactNavigation.addEventListener('change', event => { if (event.matches) setNavigation(true); });
 $('#questionContext').addEventListener('click', () => { state.context = null; renderContext(); if (!state.chats.length) renderConversation(); });
 $('#viewSource').addEventListener('click', () => { const node = state.nodes.get(state.selected); if (node) loadNodeSource(node); });
-$('#retryExplanation').addEventListener('click', () => { const node = state.nodes.get(state.selected); if (node) explainNode(node); });
+$('#retryExplanation').addEventListener('click', () => { const node = state.nodes.get(state.selected); if (node) state.explanations.has(state.project.commit + ':' + node.id) ? refreshExplanation(node) : explainNode(node); });
 $('#nextSource').addEventListener('click', () => runSource('讀取後續內容中', async () => { const scroll = $('.reader-scroll').scrollTop; await appendSource(); renderSource(); $('.reader-scroll').scrollTop = scroll; notify('來源已載入'); }));
 $('#closeReader').addEventListener('click', () => showScreen(state.source?.returnScreen || 'map'));
 $('#readerMode').addEventListener('click', () => { state.source.raw = !state.source.raw; renderSource(); });
 $('#wrapSource').addEventListener('click', () => { state.source.wrapped = !state.source.wrapped; renderSource(); });
 document.addEventListener('keydown', event => { if (event.key !== 'Escape') return; if (state.screen === 'reader') showScreen(state.source.returnScreen); else if (state.screen === 'map' && state.panelOpen) closePanel(); });
-api('/api/project').then(result => { applyProject(result.project); if (result.project) runBusy('載入專案中', restoreProject); }).catch(error => { if (error.name !== 'AbortError') notify(error.message, true); });
+function saveReadingPosition() {
+  if (!state.project || state.switching) return;
+  if (state.screen === 'map') rememberMap();
+  const source = state.source && Object.fromEntries(['path', 'commit', 'anchor', 'end', 'raw', 'wrapped', 'returnScreen'].map(key => [key, state.source[key]]));
+  try {
+    sessionStorage.setItem('pua-reading', JSON.stringify({ path: state.project.path, commit: state.project.commit,
+      screen: state.screen, selected: state.selected, feature: state.feature, located: state.located, context: state.context,
+      zoom: state.zoom, autoFit: state.autoFit, mapViews: [...state.mapViews], expandedGroups: [...state.expandedGroups],
+      mapScroll: [viewport.scrollLeft, 0], mapPageScroll: state.screen === 'map' ? window.scrollY : state.mapPageScroll,
+      panelOpen: state.panelOpen, detailScroll: $('.detail-body').scrollTop, draft: $('#questionInput').value,
+      chatScroll: $('#conversation').scrollTop, source, readerScroll: $('.reader-scroll').scrollTop }));
+  } catch { /* Optional browser storage must not block normal usage. */ }
+}
+async function restoreReadingPosition() {
+  let saved;
+  try { saved = JSON.parse(sessionStorage.getItem('pua-reading')); } catch { return; }
+  if (!saved || saved.path !== state.project?.path) return;
+  if (saved.commit !== state.project.commit) { notify('專案版本已改變，已返回目前版本總覽'); return; }
+  for (const key of ['selected', 'feature', 'located', 'context']) state[key] = state.nodes.has(saved[key]) ? saved[key] : null;
+  Object.assign(state, { zoom: Math.max(.5, Math.min(2, Number(saved.zoom) || 1)), autoFit: Boolean(saved.autoFit),
+    mapViews: new Map(saved.mapViews || []), expandedGroups: new Set(saved.expandedGroups || []),
+    mapScroll: saved.mapScroll || [0, 0], mapPageScroll: saved.mapPageScroll || 0,
+    panelOpen: Boolean(saved.panelOpen && state.selected), detailScroll: saved.detailScroll || 0 });
+  $('#questionInput').value = saved.draft || '';
+  showScreen(saved.screen === 'question' ? 'question' : 'map', false);
+  state.restoreChatScroll = saved.chatScroll || 0;
+  if (saved.screen === 'reader' && saved.source) {
+    const source = saved.source;
+    showScreen(source.returnScreen === 'question' ? 'question' : 'map', false);
+    await loadSource(source.path, source.anchor, source.anchor, source.commit);
+    if (state.source) {
+      while (state.source.end < source.end && state.source.end < state.source.total_lines) await appendSource();
+      Object.assign(state.source, { raw: source.raw, wrapped: source.wrapped }); renderSource();
+      requestAnimationFrame(() => $('.reader-scroll').scrollTop = saved.readerScroll || 0);
+    }
+  }
+}
+window.addEventListener('pagehide', saveReadingPosition);
+api('/api/project').then(async result => {
+  applyProject(result.project);
+  if (result.project) {
+    await restoreReadingPosition();
+    runBusy('載入專案中', async () => {
+      const work = restoreProject();
+      await work;
+      if (state.restoreChatScroll !== undefined) { $('#conversation').scrollTop = state.restoreChatScroll; delete state.restoreChatScroll; }
+    });
+  }
+}).catch(error => { if (error.name !== 'AbortError') notify(error.message, true); });

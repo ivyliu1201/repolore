@@ -139,7 +139,11 @@ def test_reopen_same_commit_reuses_overview_without_indexing(repository, monkeyp
     project, sha = prepare(repository, backend)
     project.dispatch({'action': 'index'})
     project.close()
-    reopened = WebProject(repository[0], repository[1], backend)
+    with monkeypatch.context() as patch:
+        def unexpected_save(*args, **kwargs):
+            pytest.fail('An unchanged catalog must not rewrite the snapshot and search index on reopen')
+        patch.setattr('app.web_worker.Storage.save', unexpected_save)
+        reopened = WebProject(repository[0], repository[1], backend)
     try:
         def unexpected_index(*args, **kwargs):
             pytest.fail('A complete current cache must not invoke the indexer')

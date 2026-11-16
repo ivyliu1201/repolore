@@ -10,6 +10,34 @@ from app.storage import Storage
 from tests.support.fake_backend import Backend
 
 
+def test_reading_separates_document_support_from_static_code_and_project_gaps(repository):
+    from app.agent.session import answer_result
+    repo, database, write, commit, _ = repository
+    write('service.py', 'def save():\n    return True\n')
+    write('README.md', '畫面提供確認後存檔。\n')
+    sha = commit()
+    index_repository(repo, database)
+    with Storage(database) as store:
+        snapshot = store.snapshot(str(repo.resolve()), sha)
+    snapshot['excluded'] = [{'path': 'private.vue', 'reason': 'sensitive content'}]
+    code = {'path': 'service.py', 'start': 1, 'end': 2}
+    doc = {'path': 'README.md', 'start': 1, 'end': 1}
+    answer = dict(commit=sha, summary='保存資料', claims=[
+        {'text': '流程／確認資料', 'status': 'Verified', 'evidence': [doc]},
+        {'text': '保存方法回傳 True', 'status': 'Verified', 'evidence': [code]},
+        {'text': '可能用於記帳', 'status': 'Inferred', 'evidence': [code]},
+        {'text': '畫面是否呼叫此方法待確認', 'status': 'Unresolved', 'evidence': []},
+    ], candidates=[], risks=[], impact=[], recommendations=[], verification=[], features=[])
+    reading = answer_result(answer, '', snapshot)['reading']
+    assert [c['kind'] for c in reading['claims']] == ['document', 'code', 'inferred', 'unresolved']
+    assert reading['claims'][0]['flow'] is True
+    assert reading['claims'][1]['flow'] is False
+    assert '靜態' in reading['claims'][1]['label']
+    assert reading['gaps'] and '特定功能' in reading['gaps'][0]
+    assert '提交' in reading['next_step']
+    assert 'private.vue' not in str(reading)  # no guessed per-feature mapping
+
+
 def setup_project(repository):
     repo, database, write, commit, _ = repository
     write("service.py", "def batch_status():\n    return 'ready'\n")

@@ -6,6 +6,7 @@ import sys
 import uuid
 from copy import deepcopy
 import hashlib
+import sqlite3
 
 from app.agent import AgentSession
 from app.agent.preparation import Preparation
@@ -38,7 +39,9 @@ class WebProject:
         self.overview_path = self.database.with_suffix('.overview.json')
         self.overview = json.loads(self.overview_path.read_text(encoding='utf-8')) if self.overview_path.exists() else None
         self.explanations_path = self.database.with_suffix('.explanations.json')
-        saved_explanations = json.loads(self.explanations_path.read_text(encoding='utf-8')) if self.explanations_path.exists() else []
+        # JSON escapes embedded newlines; avoid scanning the large cache for
+        # universal-newline conversion while keeping strict UTF-8 decoding.
+        saved_explanations = json.loads(self.explanations_path.read_bytes().decode('utf-8')) if self.explanations_path.exists() else []
         self.explanations = {(item['commit'], item['node']): item['answer'] for item in saved_explanations}
         self.explanation_models = {(item['commit'], item['node']): item['model'] for item in saved_explanations}
         self.explanation_efforts = {(item['commit'], item['node']): item.get('reasoning_effort') for item in saved_explanations}
@@ -48,8 +51,10 @@ class WebProject:
             with Storage(self.database) as store:
                 saved = store.snapshot(str(self.repository.root), self.overview['commit'])
                 if saved:
+                    previous_catalog = (saved['nodes'], saved['edges'])
                     add_features(saved, self.overview['features'])
-                    store.save(saved, select=False)
+                    if previous_catalog != (saved['nodes'], saved['edges']):
+                        store.save(saved, select=False)
 
     def save_thread(self, thread_id):
         with Storage(self.database) as store:
@@ -60,10 +65,12 @@ class WebProject:
             store.save_model(self.saved_conversation['id'], model, self.active_message, self.session.reasoning_effort)
 
     def conversation(self):
-        with Storage(self.database) as store:
-            saved = store.current_conversation(str(self.repository.root))
-            return {'id': saved['id'], 'model': saved['model'], 'reasoning_effort': saved['reasoning_effort'], 'messages': store.messages(saved['id']),
-                    'resume_error': getattr(self.session.backend, 'resume_error', None)}
+        result = read_conversation(self.repository.root, self.database)['conversation']
+        result['resume_error'] = getattr(self.session.backend, 'resume_error', None)
+        return result
+
+    def read_conversation(self, request):
+        return {'conversation': self.conversation()}
 
     def ask(self, request):
         question = request.get('question', '')
@@ -109,14 +116,14 @@ class WebProject:
             snapshot = store.snapshot(str(self.repository.root))
         if snapshot is None:
             return {'commit': None, 'head': head, 'needs_index': True, 'coverage': None, 'nodes': [], 'edges': [], 'files': [],
-                    'overview': None, 'explanation_batch_size': MAX_BATCH_NODES, 'preparation_version': 1}
+                    'overview': None, 'explanation_batch_size': MAX_BATCH_NODES, 'preparation_version': 1, 'preparation_priority': True, 'explanation_refresh': True, 'conversation_readonly': True}
         overview = self.overview if self.overview and self.overview['commit'] == snapshot['commit'] else None
         return {'commit': snapshot['commit'], 'head': head,
                 'needs_index': snapshot['commit'] != head or snapshot.get('parser_version') != PARSER_VERSION or overview is None,
                 'coverage': status_summary(snapshot),
                 'nodes': snapshot['nodes'], 'edges': snapshot['edges'],
                 'files': [{'path': path, 'language': data['language'], 'line_count': data['line_count']} for path, data in snapshot['files'].items()],
-                'overview': overview, 'explanation_batch_size': MAX_BATCH_NODES, 'preparation_version': 1}
+                'overview': overview, 'explanation_batch_size': MAX_BATCH_NODES, 'preparation_version': 1, 'preparation_priority': True, 'explanation_refresh': True, 'conversation_readonly': True}
 
     def cache_metadata(self, source, node, answer, context_paths=()):
         paths = {item['path'] for claim in answer['claims'] for item in claim['evidence']}
@@ -215,6 +222,9 @@ class WebProject:
     def prepare(self, request):
         source = SourceTools(self.repository.root, self.database, request['commit'])
         catalog = source.snapshot['nodes']
+        priority = request.get('priority_node')
+        if priority is not None and (not isinstance(priority, str) or not any(n['id'] == priority for n in catalog)):
+            raise ValueError('無效的優先節點')
         # Cache-only load avoids a round trip per file on complete reopen.
         if request.get('cached_only'):
             with self.session.timings.measure('cache', commit=source.revision) as timing:
@@ -241,7 +251,7 @@ class WebProject:
         if generated:
             self.save_explanations(source.revision, generated, source, provenance='rules')
             missing = [n for n in missing if (source.revision, n['id']) not in self.explanations]
-        groups = preparation_groups(missing, source.snapshot)
+        groups = preparation_groups(missing, source.snapshot, priority)
         nodes = [node for group in groups for node in group]
         result = {'answers': [], 'errors': []}
         if nodes:
@@ -360,6 +370,11 @@ class WebProject:
             return {'project': self.project()}
         if action == 'explain':
             revision = request['commit']
+            if 'refresh' in request and not isinstance(request['refresh'], bool):
+                raise ValueError('更新旗標必須是布林值')
+            refresh = request.get('refresh') is True
+            if refresh and (revision != self.repository.head() or 'nodes' in request):
+                raise ValueError('僅可更新目前版本的單一節點')
             source = SourceTools(self.repository.root, self.database, revision)
             if 'nodes' in request:
                 return self.explain_batch(request, source)
@@ -367,10 +382,10 @@ class WebProject:
             if selected is None:
                 raise ValueError('指定節點不在此版本中')
             key = (revision, selected['id'])
-            if key not in self.explanations:
+            if refresh or key not in self.explanations:
                 question = node_prompt(selected)
                 answer = self.session.ask('explain', question, revision=revision, model=request.get('model'), reasoning_effort=effort)
-                self.save_explanations(revision, [{'node': selected['id'], 'answer': answer}])
+                self.save_explanations(revision, [{'node': selected['id'], 'answer': answer}], source)
             return {'answer': self.explanations[key], 'model': self.explanation_models[key], 'reasoning_effort': self.explanation_efforts[key]}
         if action == 'source':
             return self.read_source(request)
@@ -392,17 +407,43 @@ def read_source(repository, database, request):
     return {**result, 'total_lines': source.snapshot['files'][request['path']]['line_count']}
 
 
+def read_conversation(repository, database):
+    # A separate read-only connection never instantiates an Agent or interrupts
+    # pending messages. Do not expose the SDK thread or authentication state.
+    connection = sqlite3.connect(Path(database).resolve().as_uri() + '?mode=ro', uri=True)
+    connection.row_factory = sqlite3.Row
+    try:
+        connection.execute('BEGIN')
+        row = connection.execute('SELECT id,model,reasoning_effort FROM conversations WHERE root=? AND current=1',
+                                 (str(Path(repository).resolve()),)).fetchone()
+        if row is None:
+            raise ValueError('目前會話尚未建立，請重試')
+        conversation = dict(row)
+        messages = []
+        for row in connection.execute('SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at,rowid', (row['id'],)):
+            message = dict(row)
+            message['commit'] = message.pop('revision')
+            for field in ('context', 'answer'):
+                message[field] = json.loads(message[field]) if message[field] else None
+            messages.append(message)
+        return {'conversation': {**conversation, 'messages': messages, 'resume_error': None}}
+    finally:
+        connection.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('repository')
     parser.add_argument('--database', default='/data/project.sqlite3')
     parser.add_argument('--source', action='store_true')
+    parser.add_argument('--conversation', action='store_true')
     args = parser.parse_args()
-    if args.source:
+    if args.source or args.conversation:
         try:
-            result = {'ok': True, **read_source(args.repository, args.database, json.loads(sys.stdin.readline()))}
+            result = {'ok': True, **(read_conversation(args.repository, args.database) if args.conversation
+                                     else read_source(args.repository, args.database, json.loads(sys.stdin.readline())))}
         except (ValueError, KeyError, OSError, RuntimeError):
-            result = {'ok': False, 'error': '無法讀取指定 commit 來源'}
+            result = {'ok': False, 'error': '無法讀取已保存對話' if args.conversation else '無法讀取指定 commit 來源'}
         print(json.dumps(result, ensure_ascii=False), flush=True)
         return
     project = WebProject(args.repository, args.database)

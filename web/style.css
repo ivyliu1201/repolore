@@ -352,6 +352,18 @@ details[open]>summary {
 #overviewContent {
   min-width:0
 }
+.feature-flow { padding:12px 20px; border-bottom:1px solid var(--border,#e1e6ef); overflow-wrap:anywhere; }
+.feature-flow h3 { margin:0 0 6px; font-size:15px; }
+.feature-flow p { margin:6px 0; color:#51607b; font-size:13px; }
+.feature-flow ol { margin:12px 0; padding-left:24px; }
+.feature-flow li { margin:12px 0; line-height:1.7; }
+.feature-flow .claim-status { display:block; font-size:12px; color:#51607b; }
+.claim-evidence { margin:8px 0; font-size:13px; overflow-wrap:anywhere; }
+.claim-evidence summary { cursor:pointer; color:#3158a6; }
+.evidence-preview { padding:10px 12px; background:#f5f7fb; border-radius:6px; }
+.evidence-excerpt { white-space:pre-wrap; overflow-wrap:anywhere; max-height:240px; overflow:auto; font-size:12px; line-height:1.65; }
+#coverageNotice p { margin:5px 0; line-height:1.6; }
+#nodeStatus { font-size:13px; color:#51607b; margin:0 0 12px; }
 .project-description {
   font-size:14px;
   line-height:1.6;
@@ -362,16 +374,13 @@ details[open]>summary {
   margin:0
 }
 .project-overview:not(.expanded) .project-description {
-  display:-webkit-box;
-  -webkit-line-clamp:1;
-  -webkit-box-orient:vertical;
-  overflow:hidden
+  display:block
 }
 .project-overview.expanded #overviewContent {
   background:#fff;padding-top:8px
 }
 #techStack {
-  display:flex;
+  display:none;
   gap:6px;
   flex-wrap:wrap;
   max-height:29px;
@@ -379,6 +388,7 @@ details[open]>summary {
   align-items:start
 }
 .expanded #techStack {
+  display:flex;
   max-height:none;
   overflow:visible
 }
@@ -1284,3 +1294,20 @@ body:has(dialog[open]) { overflow:hidden }
     background:#6879c2
   }
 }
+/* Local navigation stays in the existing map toolbar. */
+.quick-locate { position: relative; min-width: 180px; }
+.map-actions { display: flex; align-items: center; gap: 8px; }
+#quickLocate { width: 100%; max-width: 260px; padding: 8px 10px; border: 1px solid #d5dce5; border-radius: 7px; background: #fff; color: inherit; }
+#locateResults { position: absolute; z-index: 8; top: 100%; right: 0; width: min(450px, 82vw); max-height: 320px; overflow: auto; padding: 8px; background: #fff; border: 1px solid #d5dce5; border-radius: 8px; box-shadow: 0 8px 24px #172d4820; }
+.shared-citation { color: #2858d9; font-size: 12px; }
+.impact-scope { padding: 16px 24px; }
+.project-switch { position: relative; }
+#projectSwitchMenu { position: absolute; z-index: 20; right: 0; top: calc(100% + 6px); min-width: 190px; padding: 8px; background: white; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px #172d4820; }
+#projectSwitchMenu button { display: block; width: 100%; margin: 4px 0; }
+.empty-page p { max-width: 620px; margin: 8px 16px; line-height: 1.7; color: var(--muted); }
+.empty-page .folder-button { margin-top: 24px; }
+.impact-item { padding: 12px 0; border-bottom: 1px solid #d5dce5; overflow-wrap: anywhere; }
+.impact-item p { margin: 6px 0; }
+.impact-classification { display: block; padding: 5px 12px; color: #904d12; font-size: 12px; }
+.graph-node.impact-node { border-color: #b46d27; }
+@media (max-width: 600px) { .map-heading, .map-actions { flex-wrap: wrap; } .quick-locate { flex: 1; } }

@@ -31,6 +31,11 @@ PREPARATION_SCHEMA = object_schema({
         'evidence': {'type': 'array', 'items': object_schema({
             'source': {'type': 'integer'}, 'start': {'type': 'integer'}, 'end': {'type': 'integer'}})},
         'risks': {'type': 'array', 'items': STRING},
+        'claims': {'type': 'array', 'items': object_schema({
+            'text': STRING, 'status': {'type': 'string', 'enum': ['Verified', 'Inferred', 'Unresolved']},
+            'evidence': {'type': 'array', 'items': object_schema({
+                'source': {'type': 'integer'}, 'start': {'type': 'integer'}, 'end': {'type': 'integer'}})},
+        })},
     })},
 })
 

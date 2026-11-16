@@ -1,5 +1,344 @@
 import { test, expect } from './runtime.mjs';
 
+async function projectAction(page, selector) {
+  if (!await page.locator(selector).isVisible()) await page.locator('#projectSwitchButton').click();
+  await page.locator(selector).click();
+}
+
+test('A01 A03 busy reload reconnects history once and preserves editable draft', async ({ page }) => {
+  await page.goto('/');
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
+  await page.locator('[data-screen="question"]').click();
+  await page.locator('#newConversation').click();
+  await expect(page.locator('.send-button')).toBeEnabled();
+  await page.locator('#questionInput').fill('先讀歷史');
+  await page.locator('#questionInput').press('Enter');
+  await expect(page.locator('.send-button')).toBeEnabled();
+  await page.locator('#questionInput').fill('重整等待並讀取來源');
+  await page.locator('#questionInput').press('Enter');
+  await expect(page.locator('.pending-answer')).toBeVisible();
+  await expect(page.locator('#questionInput')).toBeEnabled();
+  await page.locator('#questionInput').fill('下一題草稿');
+  await page.reload();
+  await expect(page.locator('#questionPage')).toBeVisible();
+  await expect(page.locator('.user-question')).toHaveCount(2);
+  await expect(page.locator('.pending-answer')).toHaveCount(1);
+  await expect(page.locator('#questionInput')).toHaveValue('下一題草稿');
+  await expect(page.locator('.send-button')).toBeDisabled();
+  await expect(page.locator('.pending-answer')).toHaveCount(0, { timeout: 20000 });
+  await expect(page.locator('.user-question')).toHaveCount(2);
+  await expect(page.locator('.agent-answer .answer-summary')).toHaveCount(2);
+  await expect(page.locator('#questionInput')).toHaveValue('下一題草稿');
+  await expect(page.locator('.send-button')).toBeEnabled();
+  await page.locator('#newConversation').click();
+  await expect(page.locator('.user-question')).toHaveCount(0);
+});
+
+test('A09 cold project does not report empty preparation as completed', async ({ page }) => {
+  const project = await indexedProject(page);
+  const empty = { ...project, commit: null, overview: null, nodes: [], edges: [], needs_index: true, preparation_version: 1 };
+  let release, indexed = false;
+  const gate = new Promise(resolve => release = resolve);
+  await page.route('**/api/project', route => route.fulfill({json:{project:indexed ? project : empty}}));
+  await page.route('**/api/index', async route => {
+    await gate; indexed = true; await route.fulfill({json:{project}});
+  });
+  await page.goto('/');
+  await expect(page.locator('#statusLine')).toContainText('建立索引');
+  await expect(page.locator('#cacheState')).toHaveText('尚未索引');
+  await expect(page.locator('#cacheState')).not.toContainText('已完成');
+  release();
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, {timeout:90000});
+  await expect(page.locator('.graph-node.feature')).toHaveCount(project.nodes.filter(n => n.type === 'Feature').length);
+});
+
+test('A07 A08 feature focus and exact local lookup reveal methods without model requests', async ({ page }) => {
+  const project = await indexedProject(page);
+  await page.goto('/');
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, {timeout:90000});
+  await page.getByRole('button', {name:'Batch status',exact:true}).click();
+  await expect(page.locator('.graph-node.feature')).toHaveCount(1);
+  const calls=[];
+  page.on('request', r => { if (/\/api\/(ask|explain|prepare|index)$/.test(r.url())) calls.push(r.url()); });
+  await page.locator('#quickLocate').fill('batch_status');
+  await expect(page.locator('#locateResults')).toContainText('service.py');
+  await page.locator('#quickLocate').press('ArrowDown');
+  await page.keyboard.press('Enter');
+  const node=page.locator('.graph-node.selected');
+  await expect(node).toContainText('batch_status');
+  await expect(node.locator('.node-select')).toBeFocused();
+  expect(await node.evaluate(el => {const r=el.getBoundingClientRect();return r.right>0 && r.left<innerWidth && r.bottom>0 && r.top<innerHeight;})).toBe(true);
+  await page.locator('#quickLocate').fill('不存在的能力');
+  await expect(page.locator('#locateResults')).toContainText('不代表專案沒有此能力');
+  expect(calls).toEqual([]);
+  expect((await (await page.request.get('/api/project')).json()).project.edges).toEqual(project.edges);
+});
+
+test('A11 explicit single-node refresh keeps old prose after failure and replaces it after retry', async ({ page }) => {
+  const project = await indexedProject(page), feature = project.nodes.find(n => n.type === 'Feature');
+  project.explanation_refresh = true;
+  await page.route('**/api/project', route => route.fulfill({json:{project}}));
+  let updates=0;
+  await mockNodeExplanations(page, route => {
+    const request=route.request().postDataJSON();
+    if (request.refresh && ++updates === 1) return route.fulfill({status:503,json:{error:'受控更新失敗'}});
+    const claim={text:'流程／新的查證流程',status:'Verified',flow:true,label:'程式來源已查證',evidence:[{path:'service.py',start:1,end:2}]};
+    return route.fulfill({json:{answer:{commit:project.commit,summary:request.refresh?'新版說明':'舊版可讀說明',evidence:[],risks:[],...(request.refresh?{reading:{claims:[claim]}}:{})},model:'synthetic-a'}});
+  });
+  await page.goto('/');
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
+  await page.getByRole('button',{name:'查看 '+feature.name+' 說明',exact:true}).click();
+  await expect(page.locator('#nodeStatus')).toContainText('舊說明可讀');
+  await page.locator('#retryExplanation').click();
+  await expect(page.locator('#nodeStatus')).toContainText('更新失敗');
+  await expect(page.locator('#nodeExplanation')).toContainText('舊版可讀說明');
+  await page.locator('#retryExplanation').click();
+  await expect(page.locator('#nodeStatus')).toContainText('目前格式已驗證');
+  await expect(page.locator('#nodeExplanation')).toContainText('新的查證流程');
+  expect(updates).toBe(2);
+});
+
+test('A12 A13 impact belongs to the chosen answer and historical candidates stay off current graph', async ({ page }) => {
+  const project=await indexedProject(page);
+  await page.route('**/api/ask', route => {
+    const request=route.request().postDataJSON(), old=request.question.includes('歷史');
+    return route.fulfill({json:{project,message_id:request.message_id,status:'complete',answer:{commit:old?'a'.repeat(40):project.commit,
+      summary:'調整查詢',claims:[],risks:[],candidates:[
+        {path:'service.py',symbol:'batch_status',classification:'必須修改',reason:'對齊查詢輸出',evidence:[{path:'service.py',start:1,end:2}]},
+        {path:'new-export.js',symbol:'',classification:'需要確認',reason:'建議新增匯出入口',evidence:[]}
+      ],impact:['保留既有歷史資料'],recommendations:['先檢查來源']}}});
+  });
+  await page.goto('/');
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/,{timeout:90000});
+  await page.locator('[data-screen="question"]').click();
+  for (const question of ['新增 CSV','歷史版本的修改']) {
+    await page.locator('#questionInput').fill(question);
+    await page.locator('#questionInput').press('Enter');
+    await expect(page.locator('.pending-answer')).toHaveCount(0);
+  }
+  const answers=page.locator('.agent-answer');
+  await answers.nth(0).getByRole('button',{name:'在圖中查看影響範圍'}).click();
+  await expect(page.locator('#impactScope')).toContainText('新增 CSV');
+  await expect(page.locator('.impact-node')).toHaveCount(1);
+  await expect(page.locator('#impactScope')).toContainText('計畫項');
+  await expect(page.locator('.connections .confirmed')).toHaveCount(0);
+  await page.locator('#impactScope').getByRole('button',{name:'返回原回答'}).click();
+  await answers.nth(1).getByRole('button',{name:'在圖中查看影響範圍'}).click();
+  await expect(page.locator('#impactScope')).toContainText('與目前版本不同');
+  await expect(page.locator('.impact-node')).toHaveCount(0);
+  expect((await (await page.request.get('/api/project')).json()).project.edges).toEqual(project.edges);
+});
+
+test('A08 A13 orphan lookup stays reachable and ambiguous symbols fall back to file', async ({ page }) => {
+  const project=await indexedProject(page);
+  const method=project.nodes.find(n=>n.name==='batch_status');
+  project.nodes=project.nodes.filter(n=>n.type!=='Feature');
+  project.nodes.push({...method,id:'controlled-overload',qualified:'Other.batch_status'});
+  await page.route('**/api/project',route=>route.fulfill({json:{project}}));
+  await mockNodeExplanations(page,route=>route.fulfill({json:{answer:{commit:project.commit,summary:'受控說明',evidence:[],risks:[]}}}));
+  await page.route('**/api/ask',route=>route.fulfill({json:{project,status:'complete',message_id:route.request().postDataJSON().message_id,
+    answer:{commit:project.commit,summary:'受控候選',claims:[],risks:[],candidates:[
+      {path:method.path,symbol:'batch_status',classification:'需要確認',reason:'重名，不能猜測',evidence:[{path:method.path,start:1,end:2}]},
+      {path:method.path,symbol:'Other.batch_status',classification:'可能修改',reason:'精確限定名稱',evidence:[{path:method.path,start:1,end:2}]}
+    ]}}}));
+  await page.goto('/');
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
+  await page.locator('#quickLocate').fill('batch_status');
+  await expect(page.locator('#locateResults button')).toHaveCount(2);
+  await page.locator('#locateResults button').first().click();
+  await expect(page.locator('.graph-node.selected')).toContainText('batch_status');
+  await page.locator('[data-screen="question"]').click();
+  await page.locator('#questionInput').fill('分析修改');
+  await page.locator('#questionInput').press('Enter');
+  await page.locator('.impact-button').last().click();
+  await expect(page.locator('#impactScope')).toContainText('符號未唯一定位');
+  await expect(page.locator('.impact-node.file')).toHaveCount(1);
+  await expect(page.locator('.impact-node[data-node="controlled-overload"]')).toHaveCount(1);
+  await expect(page.locator('.impact-node')).toHaveCount(2);
+});
+
+test('A04 A14 reading restoration and single switch entry work at five viewport sizes', async ({ page }, info) => {
+  await indexedProject(page);
+  await page.goto('/');
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/,{timeout:90000});
+  await page.locator('#quickLocate').fill('batch_status');
+  await page.locator('#locateResults button').first().click();
+  await page.locator('.graph-node.selected .node-explain').click();
+  await page.locator('#technicalDetails summary').click();
+  await page.locator('#viewSource').click();
+  await expect(page.locator('#sourceCode')).toContainText('batch_status');
+  await page.reload();
+  await expect(page.locator('#readerPage')).toBeVisible();
+  await expect(page.locator('#sourceCode')).toContainText('batch_status');
+  await page.locator('#closeReader').click();
+  await expect(page.locator('#detailPanel')).toBeVisible();
+  await expect(page.locator('#detailTitle')).toHaveText('batch_status');
+  await page.keyboard.press('Escape');
+  await projectAction(page,'#leaveButton');
+  for (const [width,height] of [[1366,768],[1600,900],[1780,900],[1100,760],[390,844]]) {
+    await page.setViewportSize({width,height});
+    await expect(page.locator('#emptyPage')).toContainText('唯讀分析已提交內容');
+    const button=await page.locator('#folderButton').boundingBox();
+    expect(button.y+button.height).toBeLessThanOrEqual(height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.screenshot({path:info.outputPath('empty-'+width+'.png')});
+  }
+  await projectAction(page,'#folderButton');
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/,{timeout:90000});
+  await expect(page.locator('#projectSwitchButton')).toBeVisible();
+  await expect(page.locator('#folderButton')).toBeHidden();
+  await expect(page.locator('#leaveButton')).toBeHidden();
+});
+
+test('P17 product overview keeps purpose and gaps visible while technology starts collapsed', async ({ page }) => {
+  await page.goto('/');
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
+  await expect(page.locator('.project-description')).toBeVisible();
+  await expect(page.locator('#techStack')).toBeHidden();
+  await page.locator('#toggleOverview').click();
+  await expect(page.locator('#techStack')).toBeVisible();
+  await page.locator('[data-screen="question"]').click();
+  await expect(page.locator('.suggested-question')).toHaveCount(3);
+  await expect(page.locator('.suggested-question').first()).toContainText('服務誰');
+  await page.locator('.suggested-question').first().click();
+  await expect(page.locator('#questionInput')).not.toHaveValue('');
+  await expect(page.locator('.user-question')).toHaveCount(0);
+});
+
+test('P18 explicit supported flow leads to implementation without inventing graph edges', async ({ page }) => {
+  const project = await indexedProject(page);
+  const feature = project.nodes.find(n => n.type === 'Feature' && n.path === 'service.py');
+  const claim = { text: '流程／取得目前狀態', status: 'Verified', kind: 'code', label: '程式來源已查證 · 靜態閱讀', flow: true, evidence: [{ path: 'service.py', start: 1, end: 2 }] };
+  await page.route('**/api/project', route => route.fulfill({ json: { project } }));
+  await mockNodeExplanations(page, route => route.fulfill({ json: { answer: { commit: project.commit, summary: '提供目前的批次狀態。', claims: [claim], evidence: claim.evidence, risks: [], reading: { claims: [claim], gaps: [] } } } }));
+  await page.goto('/');
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
+  await page.getByRole('button', { name: feature.name, exact: true }).click();
+  await expect(page.locator('#featureFlow')).toContainText('取得目前狀態');
+  await expect(page.locator('#featureFlow')).toContainText('不代表函式呼叫');
+  const implementation = page.locator('#featureFlow').getByRole('button', { name: '查看實作 · batch_status', exact: true });
+  await implementation.click();
+  await expect(page.locator('#detailTitle')).toHaveText('batch_status');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#featureFlow')).toBeVisible();
+  await expect(implementation).toBeFocused();
+  expect((await (await page.request.get('/api/project')).json()).project.edges).toEqual(project.edges);
+});
+
+test('P19 paired claim previews exact committed lines and returns from full source', async ({ page }) => {
+  await page.goto('/');
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
+  await page.getByRole('button', { name: '查看 Batch status 說明', exact: true }).click();
+  const citation = page.locator('#nodeExplanation .claim-evidence').first();
+  await citation.locator('summary').click();
+  await expect(citation.locator('.evidence-excerpt')).toContainText('return');
+  await expect(citation).toContainText('支持的結論');
+  await expect(citation).toContainText('commit');
+  const full = citation.getByRole('button', { name: '開啟完整來源', exact: true });
+  await full.click();
+  await expect(page.locator('#sourceCode')).toContainText('return');
+  await page.locator('#closeReader').click();
+  await expect(page.locator('#detailPanel')).toBeVisible();
+  await expect(full).toBeFocused();
+});
+
+test('P20 mismatched excerpt stays unreadable and technology versions remain distinct', async ({ page }) => {
+  const project = await indexedProject(page);
+  project.overview.claims = [{ text: '技術棧／前端：Vue 2、vue 3、VUE 3、Postgres 15、PostgreSQL 15、PostgreSQL 16、TypeScript、typescript', status: 'Verified', evidence: [{ path:'README.md',start:1,end:2 }] }];
+  await page.route('**/api/project', route => route.fulfill({ json:{ project } }));
+  await page.goto('/');
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout:90000 });
+  await page.locator('#toggleOverview').click();
+  await expect(page.locator('#techStack .badge-name')).toHaveText(['Vue 2','Vue 3','PostgreSQL 15','PostgreSQL 16','typescript']);
+  await page.getByRole('button', { name:'查看 Batch status 說明',exact:true }).click();
+  await page.route('**/api/source?*', route => route.fulfill({ json:{ commit:'wrong',path:'service.py',start:1,end:2,text:'WRONG VERSION' } }));
+  const citation = page.locator('#nodeExplanation .claim-evidence').first();
+  await citation.locator('summary').click();
+  await expect(citation).toContainText('來源版本或位置不符');
+  await expect(citation.locator('.evidence-excerpt')).toHaveCount(0);
+  await expect(citation).not.toContainText('WRONG VERSION');
+});
+
+test('P21 ordinary answers keep their flow and citations visible despite verification notes', async ({ page }) => {
+  const project = await indexedProject(page);
+  const claim = { text:'流程／先確認，再存檔',status:'Verified',label:'程式來源已查證 · 靜態閱讀',evidence:[{path:'service.py',start:1,end:2}] };
+  await page.route('**/api/ask', route => route.fulfill({ json:{
+    answer:{ commit:project.commit,summary:'提供使用者確認後的操作。',claims:[claim],reading:{claims:[claim]},verification:['本輪靜態閱讀，未執行。'],recommendations:['從產品說明開始了解。'] },
+    project,message_id:route.request().postDataJSON().message_id,status:'complete',model:'synthetic-a',
+  } }));
+  await page.goto('/');
+  await page.locator('[data-screen="question"]').click();
+  await page.locator('#questionInput').fill('應該從哪裡開始了解？');
+  await expect(page.locator('.send-button')).toBeEnabled({timeout:90000});
+  await page.locator('#questionInput').press('Enter');
+  await expect(page.locator('.agent-answer .answer-point').filter({hasText:'先確認，再存檔'})).toBeVisible();
+  await expect(page.locator('.agent-answer .claim-evidence summary')).toBeVisible();
+  await expect(page.locator('.agent-answer')).toContainText('閱讀順序');
+  await expect(page.locator('.agent-answer')).not.toContainText('實作順序');
+});
+
+test('A05 A06 all five flow steps are visible and repeated citations share a preview', async ({ page }) => {
+  const project = await indexedProject(page);
+  const claims = ['選檔', '檢查', '轉換', '保存', '回饋'].map(text => ({ text: '流程／' + text, status: 'Verified',
+    label: '程式來源已查證', evidence: [{ path: 'service.py', start: 1, end: 2 }] }));
+  await page.route('**/api/ask', route => route.fulfill({ json: { answer: { commit: project.commit,
+    summary: '完整資料流程。', reading: { claims }, claims, risks: [] }, project,
+    message_id: route.request().postDataJSON().message_id, status: 'complete' } }));
+  await page.goto('/');
+  await expect(page.locator('.send-button')).toBeEnabled({timeout:90000});
+  await page.locator('[data-screen="question"]').click();
+  await page.locator('#questionInput').fill('從上傳到保存的完整流程');
+  await page.locator('#questionInput').press('Enter');
+  const answer = page.locator('.agent-answer').last();
+  for (const claim of claims) await expect(answer.getByText(claim.text, {exact:true})).toBeVisible();
+  await expect(answer.locator('.claim-evidence')).toHaveCount(1);
+  await answer.locator('.claim-evidence summary').click();
+  await expect(answer.locator('.evidence-excerpt')).toContainText('return');
+  await expect(answer.locator('.evidence-preview')).toContainText('流程／保存');
+});
+
+test('P22 three-step follow-up keeps three actions and risk visible with supporting material collapsed', async ({ page }) => {
+  const project = await indexedProject(page);
+  const claim={text:'查證依據：先確認再存檔。',status:'Verified',evidence:[{path:'service.py',start:1,end:2}]};
+  await page.route('**/api/ask', route => route.fulfill({json:{
+    answer:{commit:project.commit,summary:'優先做以下三步。',claims:[claim],reading:{claims:[claim],gaps:['專案級缺口'],next_step:'自行補充去敏文件'},risks:['失敗時可能部分存檔。'],recommendations:['定義確認規則。','對齊前後端。','驗證取消與重試。']},
+    project,message_id:route.request().postDataJSON().message_id,status:'complete',model:'synthetic-a',
+  }}));
+  await page.goto('/');
+  await page.locator('[data-screen="question"]').click();
+  await page.locator('#questionInput').fill('那請只給我三個最重要的步驟。');
+  await expect(page.locator('.send-button')).toBeEnabled({timeout:90000});
+  await page.locator('#questionInput').press('Enter');
+  const answer=page.locator('.agent-answer').last();
+  await expect(answer.locator('ol > li')).toHaveCount(3);
+  await expect(answer.getByText('失敗時可能部分存檔。',{exact:true})).toBeVisible();
+  await expect(answer.locator('.answer-point')).toBeHidden();
+  await expect(answer.getByText('自行補充去敏文件',{exact:true})).toBeHidden();
+  await answer.locator('summary').filter({hasText:/^來源與完整分析$/}).click();
+  await expect(answer.locator('.answer-point')).toBeVisible();
+  await expect(answer.getByText('自行補充去敏文件',{exact:true})).toBeVisible();
+});
+
+test('P23 deep narrow map switches to a bounded chat without carrying page scroll', async ({ page }) => {
+  await indexedProject(page);
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/');
+  await expect(page.locator('#questionInput')).toBeEnabled({timeout:90000});
+  await page.evaluate(() => scrollTo(0,document.documentElement.scrollHeight));
+  expect(await page.evaluate(() => scrollY)).toBeGreaterThan(0);
+  const mapScroll=await page.evaluate(() => scrollY);
+  await page.locator('[data-screen="question"]').click();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  const form=await page.locator('#questionForm').boundingBox();
+  expect(form.y+form.height).toBeLessThanOrEqual(845);
+  expect(form.y+form.height).toBeGreaterThanOrEqual(840);
+  await page.locator('[data-screen="map"]').click();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeCloseTo(mapScroll,0);
+});
+
 // Existing rendering scenarios specify per-node answers. Adapt those explicit
 // doubles to the additive batch transport; real batching is exercised by P01.
 async function mockNodeExplanations(page, handler) {
@@ -32,7 +371,7 @@ test('P01 real batch HTTP prepares all nodes with fewer requests and reuses save
     failures.push(...(result.errors || []).map(item => item.error));
   });
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   const { project } = await (await page.request.get('/api/project')).json();
   expect([...completed].sort()).toEqual(project.nodes.map(node => node.id).sort());
@@ -45,8 +384,8 @@ test('P01 real batch HTTP prepares all nodes with fewer requests and reuses save
   await expect(page.locator('#nodeExplanation')).toContainText('處理流程');
   expect(batches.length).toBe(count);
   await page.keyboard.press('Escape');
-  await page.locator('#leaveButton').click();
-  await page.locator('#folderButton').click();
+  await projectAction(page, '#leaveButton');
+  await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await expect(page.locator('#statusMessage')).toContainText(`${project.nodes.length} / ${project.nodes.length}`);
   expect(failures).toEqual([]);
@@ -77,7 +416,7 @@ async function selectModel(page, model, effort = '預設') {
 
 test('E01 cascading selection commits atomically, cancels, and supports keyboard and narrow layouts', async ({ page }, info) => {
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await selectModel(page, '測試模型 A', '低');
   const trigger = page.locator('#modelSelect');
@@ -128,7 +467,7 @@ test('E02 automatic explanations keep their initial model and effort throughout 
     await route.fulfill({ json: { answer: { commit: body.commit, summary: '批次固定設定', evidence: [], risks: [] } } });
   });
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect.poll(() => requests.length).toBe(1);
   try { await selectModel(page, '測試模型 B', '高'); } finally { release(); }
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
@@ -144,7 +483,7 @@ test('E03 missing model capabilities only offers default and unsent selection is
     await route.fulfill({ json: result });
   });
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   const before = (await (await page.request.get('/api/conversation')).json()).conversation;
   await page.locator('#modelSelect').click();
@@ -171,7 +510,7 @@ test('U01 prepares every explanation automatically and opens prepared content wi
     active--;
   });
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   try {
     await expect(page.locator('#projectCommit')).toHaveText(/[a-f0-9]{12}/, { timeout: 90000 });
     await expect.poll(() => requests.length).toBe(1);
@@ -197,7 +536,7 @@ test('U01 partial failure keeps completed explanations and retries only missing 
     return route.fulfill({ json: { answer: { commit: body.commit, summary: '已準備的說明。', evidence: [], risks: [] } } });
   });
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect.poll(() => requests.length).toBeGreaterThan(0);
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   const { project } = await (await page.request.get('/api/project')).json();
@@ -252,7 +591,7 @@ for (const stage of ['index', 'explain', 'ask']) {
       const nextEntered = new Promise(resolve => newLoad = resolve);
       const nextGate = new Promise(resolve => finishLoad = resolve);
       if (action === 'select') await page.route('**/api/conversation', async route => { newLoad(); await nextGate; await route.continue(); });
-      await page.locator(action === 'leave' ? '#leaveButton' : '#folderButton').click();
+      await projectAction(page, action === 'leave' ? '#leaveButton' : '#folderButton');
       if (action === 'leave') await expect(page.locator('#emptyPage')).toBeVisible();
       else await nextEntered;
       release();
@@ -260,8 +599,9 @@ for (const stage of ['index', 'explain', 'ask']) {
       if (action === 'select') {
         await expect(page.locator('#statusLine')).toHaveClass(/busy/);
         await expect(page.locator('#folderButton')).toBeEnabled();
-        await expect(page.locator('#questionInput')).toBeDisabled();
-        await page.locator('#leaveButton').click();
+        await expect(page.locator('#questionInput')).toBeEnabled();
+        await expect(page.locator('.send-button')).toBeDisabled();
+        await projectAction(page, '#leaveButton');
         await expect(page.locator('#emptyPage')).toBeVisible();
         finishLoad();
       }
@@ -349,7 +689,7 @@ test('U04 numbered recommendations render one continuous sequence and retain sub
 
 test('D01 D02 D05 D10 plus opens a wide dialog without losing the extended map or source position', async ({ page }, info) => {
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   let explanations = 0;
   page.on('request', request => { if (request.url().endsWith('/api/explain')) explanations++; });
@@ -389,7 +729,7 @@ test('D01 D02 D05 D10 plus opens a wide dialog without losing the extended map o
 
 test('D08 D12 D13 compact chat retains assistant, context, notifications and existing controls', async ({ page }) => {
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
   await page.getByRole('button', { name: '小助理', exact: true }).click();
@@ -421,7 +761,7 @@ test.describe('R04 R19 actual window layout', () => {
     const { windowId } = await cdp.send('Browser.getWindowForTarget');
     await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal', width: 1280, height: 720 } });
     await page.goto('/');
-    if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+    if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
     await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
     await page.getByRole('button', { name: '問答', exact: true }).click();
     const nav = await page.locator('#mainNavigation').boundingBox();
@@ -462,7 +802,7 @@ test.beforeEach(async ({ request }) => {
 
 test('C-B07 C-B12 saved conversation survives reload and starting new keeps the project', async ({ page }, info) => {
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: '問答', exact: true }).click();
   await selectModel(page, '測試模型 B', '高');
@@ -496,7 +836,7 @@ test('C-B07 C-B12 saved conversation survives reload and starting new keeps the 
 
 test('C-B05 model changes apply to the next request while the current answer keeps its model', async ({ page }) => {
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await expect(page.locator('#modelSelect')).toBeVisible();
   await selectModel(page, '測試模型 A', '低');
@@ -528,7 +868,7 @@ async function expandGroups(page) {
 
 test('D06 D07 D10 direct feature expansion keeps evidence-backed edges and supplementary relations', async ({ page }, info) => {
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   const { project } = await (await page.request.get('/api/project')).json();
   const data = structuredClone(project), feature = data.nodes.find(n => n.name === 'Batch status');
@@ -548,7 +888,7 @@ test('D06 D07 D10 direct feature expansion keeps evidence-backed edges and suppl
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
   await expect(page.locator('.graph-node.root')).toHaveCount(1);
-  await expect(page.locator('.graph-node.feature')).toHaveCount(9);
+  await expect(page.locator('.graph-node.feature')).toHaveCount(1);
   await expect(page.locator('#detailPanel')).toBeHidden();
   await expandGroups(page);
   await expect(page.locator('.graph-node[data-node="shared"]')).toHaveCount(1);
@@ -601,11 +941,11 @@ test('D06 D07 D10 direct feature expansion keeps evidence-backed edges and suppl
 
 test('D03 D04 D11 long explanations keep flow, limits and exact source references readable', async ({ page }, info) => {
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   const { project } = await (await page.request.get('/api/project')).json();
   const evidence = { path: 'service.py', start: 1, end: 2 };
-  await mockNodeExplanations(page, route => route.fulfill({ json: { answer: route.request().postDataJSON().node === project.nodes.find(n => n.type === 'File' && n.path === 'service.py').id ? { ...project.overview, summary: '既有檔案說明。', evidence: [], risks: [] } : { ...project.overview,
+  await mockNodeExplanations(page, route => route.fulfill({ json: { answer: route.request().postDataJSON().node === project.nodes.find(n => n.type === 'File' && n.path === 'service.py').id ? { ...project.overview, claims: [], reading: undefined, summary: '既有檔案說明。', evidence: [], risks: [] } : { ...project.overview, claims: [], reading: undefined,
     summary: '**這個方法是什麼**\n取得固定批次狀態。\n\n**資料輸入**\n無輸入參數。\n\n**資料輸出**\n回傳 ready 字串。\n\n**處理流程**\n1. 進入方法。\n2. 回傳固定狀態，來源 `service.py:1–2`。\n3. 再確認（service.py:1-2）；未查證的 other/service.py:1-2 保留原文。\n\n' + '完整說明內容，不截斷來源與條件。'.repeat(120),
     evidence: [evidence, evidence], risks: ['未確認外部服務；此限制必須直接可見。'] } } }));
   await page.reload();
@@ -637,7 +977,7 @@ test('D03 D04 D11 long explanations keep flow, limits and exact source reference
 test('UX01 compact first viewport and meaningful overview edges', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(768);
   const graph = await page.locator('#graphViewport').boundingBox();
@@ -650,7 +990,7 @@ test('UX01 compact first viewport and meaningful overview edges', async ({ page 
 test('UX02 UX03 dense relationships collapse and preserve readable nodes', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
   await expect(page.locator('.graph-node.method')).toHaveCount(0);
@@ -679,7 +1019,7 @@ test('UX02 UX03 dense relationships collapse and preserve readable nodes', async
 test('UX05 contextual questions and shared floating assistant', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
   await page.getByRole('button', { name: '問答', exact: true }).click();
@@ -695,13 +1035,13 @@ test('UX05 contextual questions and shared floating assistant', async ({ page })
 
 test('T02 R03 two pages, integrated overview and evidence-backed badges', async ({ page }) => {
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#projectCommit')).toHaveText(/[a-f0-9]{12}/, { timeout: 90000 });
   await expect(page.locator('#mainNavigation [data-screen]')).toHaveText(['功能地圖', '問答']);
   await expect(page.locator('#mapPage')).toBeVisible();
   await expect(page.locator('#mapPage .project-description')).toContainText('Batch status');
   await expect(page.locator('#techStack .tech-badge')).toContainText(['Python']);
-  await expect(page.getByRole('searchbox')).toHaveCount(0);
+  await expect(page.getByRole('searchbox', {name:'快速定位功能或方法'})).toHaveCount(1);
   await expect(page.locator('#overviewPage')).toHaveCount(0);
   const { project } = await (await page.request.get('/api/project')).json();
   project.overview.claims = [{ text: '技術棧／前端：Vue 3、TypeScript、Vite；文件指定部署於 Cloudflare Pages。', status: 'Verified', evidence: [{ path: 'README.md', start: 1, end: 2 }] }];
@@ -711,25 +1051,24 @@ test('T02 R03 two pages, integrated overview and evidence-backed badges', async 
   await expect(page.locator('#techStack .badge-category')).toHaveText(['前端', '前端', '前端', '前端']);
   await expect(page.locator('#coverageNotice')).toContainText('部分程式未納入分析');
   await expect(page.locator('#coverageNotice')).toBeVisible();
-  // A long real-shape claim must remain one row until explicitly expanded.
+  // §17 replaces the former one-row technology preview with default collapse.
   project.overview.claims.push({ text: '技術棧／後端：Python、Java、Spring Boot、FastAPI、PostgreSQL、SQLite、Docker。', status: 'Verified', evidence: [{ path: 'README.md', start: 1, end: 2 }] });
   project.overview.claims.push({ text: '技術棧／儲存與執行環境：Firebase Authentication、Supabase、Cloudflare Workers、Node.js、Wrangler。', status: 'Verified', evidence: [{ path: 'README.md', start: 1, end: 2 }] });
   await page.setViewportSize({ width: 1366, height: 768 }); await page.reload();
-  const compact = await page.locator('#techStack').boundingBox();
-  expect(compact.height).toBeLessThanOrEqual(30);
+  await expect(page.locator('#techStack')).toBeHidden();
   const area = await page.locator('#graphViewport').boundingBox();
   await page.locator('#toggleOverview').click();
   await expect(page.locator('#toggleOverview')).toHaveAttribute('aria-expanded', 'true');
-  expect((await page.locator('#techStack').boundingBox()).height).toBeGreaterThan(compact.height);
+  expect((await page.locator('#techStack').boundingBox()).height).toBeGreaterThan(30);
   expect((await page.locator('#graphViewport').boundingBox()).height).toBeCloseTo(area.height, 0);
   await expect(page.locator('#techStack .badge-name').last()).toBeVisible();
   await page.locator('#toggleOverview').click();
-  expect((await page.locator('#techStack').boundingBox()).height).toBeLessThanOrEqual(30);
+  await expect(page.locator('#techStack')).toBeHidden();
 });
 
 test('S01 S02 S03 S04 progressive graph and explanation dialog', async ({ page }, info) => {
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   const { project } = await (await page.request.get('/api/project')).json();
   const features = project.nodes.filter(n => n.type === 'Feature');
@@ -813,7 +1152,7 @@ test('S03 changing selection during automatic explanation preserves the current 
 test('S04 narrow dialog stays reachable and graph can be dragged', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
   await expandGroups(page);
@@ -842,7 +1181,7 @@ test('S04 narrow dialog stays reachable and graph can be dragged', async ({ page
 
 test('U01 S06 S07 S09 collapsible overview, left navigation and zoom scale', async ({ page }) => {
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await expect(page.locator('#toggleOverview')).toHaveText('');
   await expect(page.locator('#toggleOverview svg')).toBeVisible();
@@ -877,7 +1216,7 @@ test('U01 S06 S07 S09 collapsible overview, left navigation and zoom scale', asy
 
 test('U02 S08 grouped core relations preserve all supplementary evidence', async ({ page }) => {
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
   await expect(page.locator('.connections path[data-type="CALLS"]')).toHaveCount(0);
@@ -897,7 +1236,7 @@ test('U02 S08 grouped core relations preserve all supplementary evidence', async
 
 test('T04 R14 R15 R19 immediate keyboard submission and growing composer', async ({ page }) => {
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: '問答', exact: true }).click();
   const input = page.getByRole('textbox', { name: '專案問題', exact: true });
@@ -918,7 +1257,7 @@ test('T04 R14 R15 R19 immediate keyboard submission and growing composer', async
 
 test('T05 R16 visible change plan with code tests and documentation', async ({ page }, info) => {
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: '問答', exact: true }).click();
   await page.locator('#questionInput').fill('新增狀態欄位'); await page.locator('#questionInput').press('Enter');
@@ -941,7 +1280,7 @@ test('T05 R16 visible change plan with code tests and documentation', async ({ p
 
 test('T06 R08 R17 R18 question navigation, background answer and unread notification', async ({ page }) => {
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
   await expandGroups(page);
@@ -975,7 +1314,7 @@ test('T06 R08 R17 R18 question navigation, background answer and unread notifica
 test('T07 R05 R10 R11 R12 R13 source, cache, cancellation and timing regression', async ({ page }, info) => {
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: '分類圖表', exact: true }).click();
   await expect(page.locator('#featureDescription')).toContainText('文件支持，實作未確認');
@@ -1001,10 +1340,10 @@ test('T07 R05 R10 R11 R12 R13 source, cache, cancellation and timing regression'
   await expect(page.locator('#technicalDetails')).toHaveAttribute('open', '');
   await page.keyboard.press('Escape');
   const commit = await page.locator('#projectCommit').textContent();
-  await page.locator('#leaveButton').click();
-  await expect(page.getByRole('heading', { name: '尚未選擇專案', exact: true })).toBeVisible();
+  await projectAction(page, '#leaveButton');
+  await expect(page.getByRole('heading', { name: '從用途到程式碼，理解陌生專案', exact: true })).toBeVisible();
   let indexes = 0; page.on('request', request => { if (request.url().endsWith('/api/index')) indexes++; });
-  await page.locator('#folderButton').click();
+  await projectAction(page, '#folderButton');
   await expect(page.locator('#projectCommit')).toHaveText(commit);
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
   expect(indexes).toBe(0); await expect(page.locator('.agent-answer')).toHaveCount(0);
@@ -1012,16 +1351,16 @@ test('T07 R05 R10 R11 R12 R13 source, cache, cancellation and timing regression'
   await page.locator('#indexButton').click(); await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   expect(indexes).toBe(1); await expect(page.locator('.graph-node.feature')).toHaveCount(9);
   await page.route('**/api/select-folder', route => route.fulfill({ json: { cancelled: true } }));
-  await page.locator('#folderButton').click(); await expect(page.locator('#projectCommit')).toHaveText(commit);
+  await projectAction(page, '#folderButton'); await expect(page.locator('#projectCommit')).toHaveText(commit);
   await page.unroute('**/api/select-folder');
   await page.route('**/api/select-folder', route => route.fulfill({ status: 400, json: { error: '無有效 Git commit' } }));
-  await page.locator('#folderButton').click(); await expect(page.locator('#projectCommit')).toHaveText(commit);
+  await projectAction(page, '#folderButton'); await expect(page.locator('#projectCommit')).toHaveText(commit);
   await expect(page.locator('#statusLine')).toHaveClass(/error/); expect(errors).toEqual([]);
 });
 
 test('T07 R14 R15 R19 composition, duplicate prevention, retry and reading position', async ({ page }, info) => {
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: '問答', exact: true }).click();
   const input = page.locator('#questionInput'); let asks = 0;
@@ -1042,10 +1381,12 @@ test('T07 R14 R15 R19 composition, duplicate prevention, retry and reading posit
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
   const elapsed = await page.locator('#elapsed').textContent();
   await page.waitForTimeout(1100); await expect(page.locator('#elapsed')).toHaveText(elapsed);
+  const retryResponse = page.waitForResponse(r => r.url().endsWith('/api/ask'));
   await page.getByRole('button', { name: '重試回答' }).dblclick();
+  await retryResponse;
   await expect(page.locator('.agent-answer')).toContainText('Batch status returns ready.');
   expect(asks).toBe(2); await expect(page.locator('.user-question')).toHaveCount(1);
-  await page.locator('.agent-answer summary').click();
+  await page.locator('.agent-answer summary').filter({ hasText: /^來源與完整分析$/ }).click();
   await expect(page.locator('.agent-answer').getByRole('button', { name: 'service.py:1–2', exact: true })).toHaveCount(1);
   for (let i = 0; i < 4; i++) {
     await input.fill('請繼續說明批次狀態 ' + i); await input.press('Enter');
@@ -1067,7 +1408,7 @@ test('T07 R14 R15 R19 composition, duplicate prevention, retry and reading posit
 
 test('T07 R01 R02 dense maps, relations and responsive geometry', async ({ page }, info) => {
   await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
+  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   const { project } = await (await page.request.get('/api/project')).json();
   const assertGeometry = async () => {
@@ -1103,7 +1444,8 @@ test('T07 R01 R02 dense maps, relations and responsive geometry', async ({ page 
   const calls = project.edges.filter(e => e.type === 'CALLS' && e.status === 'Verified' && e.path && e.line &&
     (seeds.includes(e.source) || seeds.includes(e.target)) && !project.nodes.some(n => n.type === 'Test' && [e.source, e.target].includes(n.id)));
   await expect(page.locator('.connections path[data-type="CALLS"]')).toHaveCount(calls.length);
-  await expect(page.locator('.connections path[data-type="navigation"]')).toHaveCount(25);
+  await expect(page.locator('.graph-node.feature')).toHaveCount(1);
+  await expect(page.locator('.connections path[data-type="navigation"]')).toHaveCount(17);
   for (const edge of calls) {
     const found = await page.locator('.connections path[data-source]').evaluateAll((paths, edge) => paths.some(p => p.dataset.source === edge.source && p.dataset.target === edge.target && p.dataset.type === edge.type && p.hasAttribute('marker-end')), edge);
     expect(found).toBe(true);

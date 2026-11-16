@@ -37,6 +37,7 @@ class DockerProject:
         digest = hashlib.sha256(os.path.normcase(str(self.root)).encode('utf-8')).hexdigest()[:24]
         self.volume = volume or 'pua-web-' + digest
         self.name = 'pua-web-session-' + uuid.uuid4().hex[:12]
+        self.conversation_readonly = False
         model = resolve_model()
         command = ['docker', 'run', '--rm', '-i', '--name', self.name, '--read-only', '--tmpfs', '/tmp',
                    *(['--env', 'PUA_MODEL=' + model] if model else []),
@@ -75,6 +76,8 @@ class DockerProject:
                 raise RuntimeError('Docker 後端未回應，請檢查 Docker 與登入狀態後重新選取專案') from None
             if result is None:
                 raise RuntimeError('Docker 後端無法啟動，請確認 Docker 已啟動且 pua-mvp:local 映像已建置')
+            if result.get('project') is not None:
+                self.conversation_readonly = result['project'].get('conversation_readonly', False)
             return result
 
     def close(self):
@@ -104,4 +107,22 @@ class DockerProject:
                                 text=True, encoding='utf-8', creationflags=CREATE_FLAGS, timeout=30)
         if result.returncode:
             raise RuntimeError('來源讀取失敗，請重試')
+        return json.loads(result.stdout)
+
+    def is_alive(self):
+        return not self.stopping.is_set() and self.process.poll() is None
+
+    def read_conversation(self, request):
+        if self.is_alive():
+            command = ['docker', 'exec', self.name, 'python', '-m', 'app.web_worker', '/repository', '--conversation']
+        else:
+            # A stopped worker has no exec endpoint. Read only the product's
+            # saved conversation, with no repository or login volume mounted.
+            command = ['docker', 'run', '--rm', '--network', 'none', '--read-only',
+                       '--mount', mount('type=volume', f'source={self.volume}', 'target=/data', 'readonly'),
+                       '--entrypoint', 'python', 'pua-mvp:local', '-m', 'app.web_worker', '/repository', '--conversation']
+        result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8',
+                                creationflags=CREATE_FLAGS, timeout=30)
+        if result.returncode:
+            raise RuntimeError('對話載入失敗，請重試；已保存內容仍保留')
         return json.loads(result.stdout)

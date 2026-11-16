@@ -19,15 +19,26 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     const oldCommit = state.project?.commit;
     if (state.screen === 'map') state.mapScroll = [viewport.scrollLeft, viewport.scrollTop];
     if (project?.path !== state.project?.path) {
-      Object.assign(state, { selected: null, feature: null, file: null, chats: [], context: null, zoom: 1, autoFit: true, panelOpen: false, source: null, screen: 'map', view: 'mindmap', mapScroll: [0, 0], mapPageScroll: 0, detailScroll: 0 });
+      Object.assign(state, { selected: null, feature: null, file: null, located: null, impact: null, chats: [], context: null, zoom: 1, autoFit: true, panelOpen: false, source: null, screen: 'map', view: 'mindmap', mapScroll: [0, 0], mapPageScroll: 0, detailScroll: 0 });
       state.explanations.clear(); $('#questionInput').value = ''; renderConversation();
       clearTimeout(state.notificationTimer); state.unread = false; $('#answerNotification').hidden = true;
       state.mapKey = null; state.mapViews.clear(); state.expandedGroups.clear();
     }
     state.project = project; state.nodes = new Map((project?.nodes || []).map(node => [node.id, node]));
+    const changedVersion = !changedProject && oldCommit && oldCommit !== project?.commit;
+    if (changedVersion) {
+      Object.assign(state, { selected:null, feature:null, file:null, located:null, impact:null, source:null,
+        panelOpen:false, screen:state.screen === 'question' ? 'question' : 'map', mapScroll:[0,0], mapPageScroll:0,
+        zoom:1, autoFit:true, mapKey:null });
+      state.mapViews.clear(); state.expandedGroups.clear();
+    }
     if (changedProject || !project) resetModels();
     for (const key of ['selected', 'feature', 'file', 'context']) if (!state.nodes.has(state[key])) state[key] = null;
     $('#currentProject').textContent = project?.name || '尚未選擇專案'; $('#projectTitle').textContent = project?.name || '';
+    $('.project-identity').hidden = !project;
+    $('#projectSwitch').hidden = !project;
+    (project ? $('#projectSwitchMenu') : $('#emptyPage')).append($('#folderButton'));
+    $('#projectSwitchMenu').hidden = true; $('#projectSwitchButton').setAttribute('aria-expanded','false');
     $('#projectPath').textContent = project?.path || ''; $('#projectPath').title = project?.path || '';
     $('#folderButton').innerHTML = icon('folder') + (project ? '更換專案' : '選擇本機資料夾');
     $('#leaveButton').hidden = !project; $('#indexButton').hidden = !project;
@@ -37,13 +48,13 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     $('#techStack').replaceChildren();
     const tech = (project?.overview?.claims || []).filter(claim => /^技術棧[／/]/.test(claim.text) && claim.evidence?.length && claim.status !== 'Unresolved');
     const colors = { python: '#326b96', java: '#a54f11', javascript: '#665900', typescript: '#2666a0', vue: '#237753', 'vue 3': '#237753', spring: '#427b22', sqlite: '#176086', postgresql: '#355f83', fastapi: '#007d70', docker: '#166ba0' };
-    const technologies = /\b(?:Vue(?:\s+3)?|TypeScript|JavaScript|Python|Java|Spring(?:\s+Boot)?|Vite|React|Angular|Node\.js|Cloudflare\s+(?:Pages|Workers)|Wrangler|Supabase|PostgreSQL|Postgres|SQLite|MySQL|Firebase(?:\s+(?:Authentication|Admin))?|jose|FastAPI|PyTorch|Web\s+MVC|JPA|Flyway|H2|Docker)\b/gi;
-    const seenTech = new Set(), hasVue3 = tech.some(claim => /\bVue\s+3\b/i.test(claim.text));
-    const canonical = name => /^vue(?:\s+3)?$/i.test(name) ? hasVue3 ? 'Vue 3' : 'Vue' : /^postgres(?:ql)?$/i.test(name) ? 'PostgreSQL' : name;
+    const technologies = /\b(?:Vue|TypeScript|JavaScript|Python|Java|Spring(?:\s+Boot)?|Vite|React|Angular|Node\.js|Cloudflare\s+(?:Pages|Workers)|Wrangler|Supabase|PostgreSQL|Postgres|SQLite|MySQL|Firebase(?:\s+(?:Authentication|Admin))?|jose|FastAPI|PyTorch|Web\s+MVC|JPA|Flyway|H2|Docker)\b(?:\s+v?\d+(?:\.\d+)*)?/gi;
+    const seenTech = new Set();
+    const canonical = name => name.replace(/^vue\b/i, 'Vue').replace(/^postgres(?:ql)?\b/i, 'PostgreSQL').replace(/\s+/g, ' ');
     for (const claim of tech) {
       const text = claim.text.replace(/^技術棧[／/][^：:]*[：:]\s*/, '');
       const item = document.createElement('details'); item.className = 'tech-evidence';
-      const names = [...new Set((text.match(technologies) || []).map(canonical))].filter(name => !seenTech.has(name.toLowerCase())), summary = textElement('summary', '', 'tech-group');
+      const names = [...new Map((text.match(technologies) || []).map(canonical).map(name => [name.toLowerCase(), name])).values()].filter(name => !seenTech.has(name.toLowerCase())), summary = textElement('summary', '', 'tech-group');
       if (!names.length) continue;
       for (const name of names) {
         seenTech.add(name.toLowerCase());
@@ -58,12 +69,17 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     const coverage = project?.coverage;
     $('#languages').replaceChildren(...(coverage?.languages || []).map(language => textElement('span', '解析語言 · ' + language)));
     $('#cacheState').textContent = !project?.commit ? '尚未索引' : project.head !== project.commit ? '顯示保存版本 · 待更新至 ' + project.head.slice(0, 12) : project.needs_index ? '目前版本 · 部分分析待完成' : '目前版本 · 可重用快取';
-    if (project?.preparation_version === 1 && !changedProject && oldCommit === project.commit) {
+    if (project?.preparation_version === 1 && project.commit && !project.needs_index && !changedProject && oldCommit === project.commit) {
       const complete = project.nodes.filter(node => state.explanations.has(project.commit + ':' + node.id)).length;
       if (complete === project.nodes.length) $('#cacheState').textContent = '節點說明 ' + complete + ' / ' + complete + ' · 已完成';
       else if (state.preparing) $('#cacheState').textContent = preparationStatus;
     }
     $('#coverageNotice').textContent = coverage?.errors.length || coverage?.excluded.some(item => /\.(vue|py|java|[cm]?[jt]sx?)$/i.test(item.path)) ? '功能辨識不完整：部分程式未納入分析。' : project?.needs_index || coverage?.state === 'partial' || coverage?.semantic_state === 'failed' ? '分析尚未完整或版本待更新，請查看分析狀態。' : '';
+    const notice = $('#coverageNotice');
+    if (changedVersion) notice.append(textElement('p', '專案版本已更新，舊圖譜與來源定位已清除；歷史回答仍保留原版本。'));
+    for (const risk of project?.overview?.risks || []) notice.append(textElement('p', risk));
+    // Global coverage details and supplementation instructions live in the
+    // existing analysis panel; local overview risks remain visible here.
     renderCoverage(); if (oldCommit !== project?.commit || !state.panelOpen) renderDetails(); showScreen(state.screen, false);
     document.title = project ? project.name + ' · 專案導覽' : '專案導覽';
   }
@@ -77,6 +93,8 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     for (const item of [...coverage.errors, ...coverage.excluded]) list.append(textElement('li', item.path + ' — ' + item.reason));
     for (const limitation of coverage.limitations) list.append(textElement('li', limitation));
     details.append(list); container.append(details);
+    container.append(textElement('p', '索引與語意查詢完成不代表全部功能、畫面或執行結果已確認。'));
+    if (coverage.errors.length || coverage.excluded.length) container.append(textElement('p', '專案級缺口：不能僅憑排除檔名判定特定功能的影響。可自行新增不含機密的說明文件並提交，再檢查更新；文件支持不代表實作已確認。'));
   }
   return { applyProject, renderCoverage, allNodes, features, fileNode, titleOf, featureFiles };
 }

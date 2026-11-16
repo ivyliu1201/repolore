@@ -198,9 +198,10 @@ def test_question_waits_for_current_preparation_and_precedes_next_turn(repositor
         return {'answer': action}
     worker.dispatch = dispatch
     worker.read_source = lambda request: {'text': 'fixed commit source'}
+    worker.read_conversation = lambda request: {'conversation': {'id': 'current', 'messages': []}}
     outcomes = []
     def execute(action):
-        outcomes.append(workspace.execute({'action': action}))
+        outcomes.append(workspace.execute({'action': action, 'question': 'Explain current source'}))
     first = threading.Thread(target=execute, args=('prepare',)); first.start()
     assert entered.wait(2)
     question = threading.Thread(target=execute, args=('ask',)); question.start()
@@ -208,9 +209,14 @@ def test_question_waits_for_current_preparation_and_precedes_next_turn(repositor
     while not workspace.waiting_question and time.monotonic() < deadline:
         time.sleep(.001)
     assert workspace.waiting_question
+    queued = workspace.execute({'action': 'conversation'})
+    assert queued['work']['queued'] is True
+    message = queued['conversation']['messages'][0]
+    assert message['question'] == 'Explain current source'
+    assert workspace.execute({'action': 'ask', 'message_id': message['id'], 'question': message['question']})['status'] == 'pending'
     assert workspace.execute({'action': 'source'})['text'] == 'fixed commit source'
     with pytest.raises(RuntimeError, match='已有問題'):
-        workspace.execute({'action': 'ask'})
+        workspace.execute({'action': 'ask', 'question': 'Another question'})
     following = threading.Thread(target=execute, args=('prepare',)); following.start()
     release.set()
     assert question_entered.wait(2)

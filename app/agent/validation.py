@@ -4,6 +4,32 @@ from app.indexer import sensitive
 from .schema import ANSWER_SCHEMA
 
 
+def reading_context(answer, snapshot):
+    """Presentation metadata for validated claims; never infer missing functionality."""
+    claims = []
+    for claim in answer['claims']:
+        languages = {snapshot['files'].get(e['path'], {}).get('language') for e in claim['evidence']}
+        code = bool(languages & {'Python', 'Java', 'JavaScript', 'TypeScript', 'Vue 3'})
+        other = bool(languages - {'Python', 'Java', 'JavaScript', 'TypeScript', 'Vue 3'})
+        if claim['status'] == 'Unresolved' or not languages:
+            kind, label = 'unresolved', '待確認'
+        elif claim['status'] == 'Inferred':
+            kind, label = 'inferred', '推論 · 尚未直接確認'
+        elif code:
+            kind, label = ('mixed', '程式與文件來源 · 靜態查證') if other else ('code', '程式來源已查證 · 靜態閱讀')
+        else:
+            kind, label = 'document', '文件／設定記載 · 實作仍需查證'
+        claims.append({**claim, 'kind': kind, 'label': label,
+                       'flow': claim['text'].startswith('流程／') and bool(claim['evidence'])
+                               and claim['status'] != 'Unresolved'})
+    gaps = []
+    if snapshot.get('excluded') or snapshot.get('errors'):
+        gaps.append('專案有未納入或未解析的來源；無法僅憑排除清單判定特定功能或畫面是否完整。')
+    return {'claims': claims, 'gaps': gaps,
+            'next_step': '可自行新增不含機密的說明文件並提交到專案，再檢查更新；文件支持不代表程式或畫面已確認。'
+                         if gaps else ''}
+
+
 def validate_answer(answer, tools):
     if not isinstance(answer, dict) or set(answer) != set(ANSWER_SCHEMA["properties"]):
         raise ValueError("模型回覆缺少必要欄位或包含未定義欄位")

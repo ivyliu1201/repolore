@@ -10,6 +10,7 @@ export function createSource({ state, api, runBusy, notify, showScreen }) {
     });
   }
   async function loadSource(path, start, end, commit) {
+    if (state.screen !== 'reader') state.sourceReturnFocus = document.activeElement;
     if (state.source?.path === path && state.source.commit === commit && state.source.start <= start && state.source.end >= Math.min(end, state.source.total_lines)) {
       const changed = state.source.anchor !== start;
       if (state.screen !== 'reader') state.source.returnScreen = state.screen;

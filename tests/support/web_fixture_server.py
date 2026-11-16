@@ -21,6 +21,8 @@ class UIBackend(Backend):
     def run(self, mode, question, tools, model=None, reasoning_effort=None):
         self.model = model or 'synthetic-a'
         self.reasoning_effort = reasoning_effort
+        if mode == 'chat' and '重整等待' in question:
+            time.sleep(5)
         if mode == 'prepare':
             from tests.test_explanation_batches import PreparationBackend
             self.damage = None

@@ -1,13 +1,45 @@
 import { $, $$, icon, types, edgeNames, textElement, actionButton } from './dom.js';
 
-export function createGraph({ state, diagram, viewport, features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton }) {
+export function createGraph({ state, diagram, viewport, features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, returnToAnswer }) {
   let width = 1000, height = 530;
+  let flowKey = null, flowAnswer = null;
+  function renderFlow(feature) {
+    const key = state.project?.commit + ':' + (feature?.id || '');
+    const answer = feature && state.explanations.get(key);
+    if (flowKey === key && flowAnswer === answer) return;
+    flowKey = key; flowAnswer = answer;
+    const container = $('#featureFlow'); container.replaceChildren(); container.hidden = !feature;
+    if (!feature) return;
+    const steps = answer?.commit === state.project.commit ? (answer.reading?.claims || []).filter(c => c.flow) : [];
+    container.append(textElement('h3', '如何運作'));
+    if (!steps.length) {
+      container.append(textElement('p', '目前尚無逐步配對來源的流程。可先依下方實作與來源了解已知內容，或開啟「＋」閱讀說明。'));
+      return;
+    }
+    container.append(textElement('p', '以下是有來源支持的閱讀順序，不代表函式呼叫；直接關係仍以圖中箭頭為準。'));
+    const list = document.createElement('ol');
+    for (const step of steps) {
+      const item = document.createElement('li');
+      item.append(textElement('strong', step.text.replace(/^流程／/, '')), textElement('span', step.label, 'claim-status'));
+      for (const evidence of step.evidence) item.append(evidenceButton(evidence, answer.commit));
+      const nodes = [...state.nodes.values()].filter(n => ['Symbol', 'API', 'DataModel'].includes(n.type) && step.evidence.some(e => e.path === n.path && n.line <= e.end && n.end_line >= e.start));
+      const related = document.createElement('details'); related.append(textElement('summary', '對應實作 · ' + nodes.length));
+      for (const node of nodes) related.append(actionButton('查看實作 · ' + titleOf(node), () => openDetails(node.id), 'source-row'));
+      if (nodes.length) { related.open = nodes.length <= 3; item.append(related); }
+      else item.append(textElement('p', '此步驟尚無可定位的實作符號，可查閱來源。'));
+      list.append(item);
+    }
+    container.append(list);
+  }
   function featureGraph(feature) {
     const files = featureFiles(feature), seeds = new Set(files.map(node => node.id));
     const actual = state.project.edges || [];
-    for (const edge of actual) if (edge.type === 'IMPLEMENTS' && edge.target === feature.id) seeds.add(edge.source);
+    const flow = state.explanations.get(state.project.commit + ':' + feature.id)?.reading?.claims?.filter(c => c.flow) || [];
+    if (!flow.length) for (const edge of actual) if (edge.type === 'IMPLEMENTS' && edge.target === feature.id) seeds.add(edge.source);
+    const spans = flow.length ? flow.flatMap(c => c.evidence) : feature.evidence || [];
     for (const node of state.nodes.values()) if (['Symbol', 'API', 'DataModel'].includes(node.type) &&
-      (feature.evidence || []).some(e => e.path === node.path && node.line <= e.end && node.end_line >= e.start)) seeds.add(node.id);
+      spans.some(e => e.path === node.path && node.line <= e.end && node.end_line >= e.start)) seeds.add(node.id);
+    if (state.located && state.nodes.has(state.located)) seeds.add(state.located);
     const related = actual.filter(edge => !['CONTAINS', 'IMPLEMENTS'].includes(edge.type) && (seeds.has(edge.source) || seeds.has(edge.target)));
     const reason = edge => {
       if (edge.type === 'TESTS' || [edge.source, edge.target].some(id => state.nodes.get(id)?.type === 'Test')) return '測試關係';
@@ -28,8 +60,44 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       if (!groups.has(name)) groups.set(name, { id: '@group:' + feature.id + ':' + name, name, members: [] });
       groups.get(name).members.push(node);
     }
-    return { children, edges, extra, reason, seeds, groups: [...groups.values()], dense: children.length > 10 };
+    // The full file-supported set remains reachable in collapsed groups even
+    // when a narrower, explicitly supported flow drives the default reading.
+    for (const node of state.nodes.values()) if (flow.length && !ids.has(node.id) && ['Symbol', 'API', 'DataModel'].includes(node.type) &&
+      (feature.evidence || []).some(e => e.path === node.path && node.line <= e.end && node.end_line >= e.start)) {
+      if (!groups.has('其他來源實作')) groups.set('其他來源實作', { id: '@group:' + feature.id + ':其他來源實作', name: '其他來源實作', members: [] });
+      groups.get('其他來源實作').members.push(node);
+    }
+    const fullIds = new Set([...groups.values()].flatMap(g => g.members.map(n => n.id)));
+    const fullEdges = actual.filter(edge => !['CONTAINS', 'IMPLEMENTS'].includes(edge.type) && fullIds.has(edge.source) && fullIds.has(edge.target));
+    const supplementary = [...new Set([...extra, ...fullEdges.filter(edge => reason(edge))])];
+    return { children, edges: fullEdges.filter(edge => !reason(edge)), extra: supplementary, reason, seeds, groups: [...groups.values()], dense: children.length > 10 };
   }
+  function groupOpen(graph, group) { return !graph.dense && !['直接關係', '其他來源實作'].includes(group.name) || state.expandedGroups.has(group.id); }
+  function locateNode(id) {
+    const node = state.nodes.get(id); if (!node) return;
+    rememberMap();
+    if (node.type === 'Feature') { state.located = null; chooseNode(id); return; }
+    const matches = features().filter(feature => (feature.evidence || []).some(e => e.path === node.path && node.line <= e.end && node.end_line >= e.start)
+      || (state.project.edges || []).some(e => e.type === 'IMPLEMENTS' && e.source === id && e.target === feature.id));
+    const feature = matches.find(n => n.id === state.feature) || matches[0];
+    state.feature = feature?.id || null; state.located = id;
+    if (feature) for (const group of featureGraph(feature).groups) if (group.members.some(n => n.id === id)) state.expandedGroups.add(group.id);
+    chooseNode(id);
+  }
+  $('#quickLocate').addEventListener('input', () => {
+    const query = $('#quickLocate').value.trim().toLocaleLowerCase(), results = $('#locateResults');
+    results.replaceChildren(); results.hidden = !query;
+    if (!query) return;
+    const matches = [...state.nodes.values()].filter(n => ['Feature', 'Symbol'].includes(n.type) && (n.name + ' ' + n.path).toLocaleLowerCase().includes(query));
+    if (!matches.length) results.append(textElement('p', '目前已載入的功能／方法名稱與路徑無相符項目；不代表專案沒有此能力。'));
+    for (const node of matches) results.append(actionButton(node.name + ' · ' + (node.path || '功能') + (node.line ? ':' + node.line : ''), () => {
+      results.hidden = true; $('#quickLocate').value = ''; locateNode(node.id);
+    }, 'source-row'));
+  });
+  $('#quickLocate').addEventListener('keydown', event => {
+    if (event.key === 'Escape') { $('#locateResults').hidden = true; event.stopPropagation(); }
+    if (event.key === 'ArrowDown') { event.preventDefault(); $('#locateResults button')?.focus(); }
+  });
   function renderSupplementary(graph) {
     const section = $('#supplementaryRelations');
     const wasOpen = section.open; section.replaceChildren(); section.hidden = !graph?.extra.length;
@@ -61,6 +129,42 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       else nav.append(actionButton(item.name, () => item.id ? chooseNode(item.id) : overview()));
     });
   }
+  function impactItems(answer) {
+    const sameVersion = answer.commit === state.project.commit;
+    return (answer.candidates || []).map(candidate => {
+      const file = state.project.files.find(f => f.path === candidate.path);
+      const supported = file && candidate.evidence?.some(e => e.path === candidate.path && e.start >= 1 && e.end >= e.start && e.end <= file.line_count);
+      const matches = sameVersion && supported ? [...state.nodes.values()].filter(n => n.path === candidate.path && n.type === 'Symbol' &&
+        (n.name === candidate.symbol || n.qualified === candidate.symbol) && candidate.evidence.some(e => e.path === n.path && n.line <= e.end && n.end_line >= e.start)) : [];
+      const node = !sameVersion || !supported ? null : candidate.symbol && matches.length === 1 ? matches[0] : [...state.nodes.values()].find(n => n.type === 'File' && n.path === candidate.path);
+      const location = !sameVersion ? '歷史版本 · 不套用目前圖譜' : !file ? '計畫項 · 尚無既有節點' : !supported ? '未定位 · 缺少可靠位置證據' : candidate.symbol && matches.length !== 1 ? '符號未唯一定位 · 改以檔案定位' : node ? '已定位' : '未定位';
+      return { ...candidate, node: node?.id, location };
+    });
+  }
+  function renderImpact() {
+    const section = $('#impactScope'), impact = state.impact;
+    section.hidden = !impact; section.replaceChildren();
+    if (!impact) return;
+    const answer = impact.entry.answer;
+    impact.items = impactItems(answer);
+    section.append(textElement('h3', '這則回答的影響範圍'), textElement('p', impact.entry.question),
+      actionButton('返回原回答', returnToAnswer, 'return-button'));
+    if (answer.commit !== state.project.commit) section.append(textElement('p', '回答版本 ' + answer.commit.slice(0,12) + ' 與目前版本不同；只保留原證據，不疊加舊位置。', 'coverage-warning'));
+    for (const item of impact.items) {
+      const row = textElement('article', '', 'impact-item');
+      row.append(textElement('strong', item.classification), textElement('p', item.path + (item.symbol ? ' · ' + item.symbol : '')),
+        textElement('p', item.reason), textElement('p', item.location, 'claim-status'));
+      if (item.node) row.append(actionButton('定位 · ' + item.path, () => { state.selected = item.node; renderGraph(); focusNode(item.node); }, 'source-row'));
+      for (const e of item.evidence || []) row.append(evidenceButton(e, answer.commit));
+      section.append(row);
+    }
+    for (const text of answer.impact || []) section.append(textElement('p', '文字影響（未建立關係）：' + text));
+    if (answer.recommendations?.length) {
+      const plan = document.createElement('details'); plan.append(textElement('summary','原回答的計畫項目'));
+      for (const text of answer.recommendations) plan.append(textElement('p',text));
+      section.append(plan);
+    }
+  }
   function focusNode(id) {
     const node = $$('.graph-node').find(node => node.dataset.node === id);
     node?.querySelector('.node-select')?.focus({ preventScroll: true }); revealSelection();
@@ -78,12 +182,15 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     button.dataset.node = root ? 'project' : node.id; select.setAttribute('aria-label', root ? state.project.name : titleOf(node));
     button.title = root ? state.project.name : node.name + (node.path ? '\n' + node.path : '');
     const core = document.createElement('span'); core.className = 'node-core'; core.innerHTML = icon(root || kind === 'feature' ? 'map' : kind === 'file' ? 'file' : 'code');
-    select.append(core, textElement('span', root ? state.project.name : titleOf(node), 'node-label'), textElement('span', root ? '專案' : types[node.type] || node.type, 'node-caption'));
+    select.append(core, textElement('span', root ? state.project.name : titleOf(node), 'node-label'));
+    if (root || node.type !== 'Feature') select.append(textElement('span', root ? '專案' : types[node.type] || node.type, 'node-caption'));
     if (!root && node.type !== 'Feature' && node.path) select.append(textElement('span', node.path, 'node-path'));
     if (!root && node.description) select.append(textElement('span', node.description, 'node-description'));
     const explain = actionButton('', () => openDetails(root ? null : node.id), 'node-explain'); explain.innerHTML = icon('plus');
     explain.dataset.explain = root ? 'project' : node.id; explain.setAttribute('aria-label', '查看 ' + (root ? state.project.name : titleOf(node)) + ' 說明');
     button.append(select, explain); button.classList.toggle('selected', node?.id === state.selected); select.setAttribute('aria-pressed', String(node?.id === state.selected)); diagram.append(button);
+    const impact = state.impact?.items?.filter(item => item.node === node.id) || [];
+    if (impact.length) { button.classList.add('impact-node'); button.append(textElement('span', [...new Set(impact.map(item => item.classification))].join('／'), 'impact-classification')); }
     return { element: button, node, w: button.offsetWidth, h: button.offsetHeight, x: 0, y: 0 };
   }
   function positionNode(item, x, top) {
@@ -101,34 +208,39 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     const scroll = savedScroll || [viewport.scrollLeft, 0], project = state.project;
     const availableWidth = $('#mapWorkspace').clientWidth - 2;
     diagram.replaceChildren();
-    const catalog = features(), feature = state.nodes.get(state.feature);
+    renderImpact();
+    $('#quickLocate').disabled = Boolean(state.impact);
+    const catalog = features(), feature = state.impact ? null : state.nodes.get(state.feature);
     const graph = feature ? featureGraph(feature) : null;
-    $('#graphEmpty').hidden = Boolean(project?.commit && catalog.length);
+    const displayable = catalog.length || state.located || state.impact?.items?.some(item => item.node);
+    $('#graphEmpty').hidden = Boolean(project?.commit && displayable);
     $('#graphEmpty strong').textContent = !project ? '尚未選擇專案' : !project.commit ? '尚未建立索引' : '尚無功能分組';
     $('#relationsButton').disabled = !state.selected;
-    $('#graphLegend').textContent = feature ? '虛線：功能來源對照　箭頭：已查證直接關係' : '專案總覽';
+    $('#graphLegend').textContent = feature ? '虛線：功能來源對照　箭頭：已查證直接關係' : '';
     $('#featureSummary').hidden = !feature;
     $('#featureDescription').textContent = feature?.description || '';
+    renderFlow(feature);
     renderSupplementary(graph);
-    const key = [project?.commit, feature?.id || 'project'].join(':'), newLayer = state.mapKey !== key;
+    const key = [project?.commit, state.impact ? 'impact:' + state.impact.entry.id : feature?.id || 'project'].join(':'), newLayer = state.mapKey !== key;
     state.mapKey = key; state.graphHub = feature?.id || 'project';
     const rendered = new Map(), navigation = [];
     width = Math.max(600, availableWidth); height = Math.max(340, Math.min(540, innerHeight - 300));
-    if (project?.commit && catalog.length) {
+    if (project?.commit && displayable) {
       const root = graphNode({ id: 'project' }, true); rendered.set('project', root); positionNode(root, 150, 56);
       const columns = graph ? 1 : Math.max(1, Math.floor((availableWidth - 380) / 320));
       let top = graph ? 56 : root.h + 110, rowHeight = 0;
-      for (const [index, node] of catalog.entries()) {
+      const shown = state.impact ? [...new Set(state.impact.items.map(item => item.node).filter(Boolean))].map(id => state.nodes.get(id)) : graph ? [feature] : state.located && state.nodes.has(state.located) ? [state.nodes.get(state.located), ...catalog] : catalog;
+      for (const [index, node] of shown.entries()) {
         if (index && index % columns === 0) { top += rowHeight + 28; rowHeight = 0; }
         const item = graphNode(node); rendered.set(node.id, item); positionNode(item, 510 + index % columns * 320, top); rowHeight = Math.max(rowHeight, item.h);
-        navigation.push({ source: 'project', target: node.id });
+        if (!state.impact) navigation.push({ source: 'project', target: node.id });
       }
       height = Math.max(height, top + rowHeight + 24); width = Math.max(width, 664 + (columns - 1) * 320);
-      for (const [name, x] of [['專案', 30], ['功能', 390], ...(graph ? [['實作與來源', 810]] : [])]) {
+      for (const [name, x] of [['專案', 30], [state.impact ? '候選位置' : '功能', 390], ...(graph ? [['實作與來源', 810]] : [])]) {
         const label = textElement('span', name, 'graph-lane'); Object.assign(label.style, { left: x + 'px', top: '18px' }); diagram.append(label);
       }
       if (graph) {
-        const visible = graph.groups.flatMap(group => !graph.dense || state.expandedGroups.has(group.id) ? group.members : []);
+        const visible = graph.groups.flatMap(group => groupOpen(graph, group) ? group.members : []);
         const visibleIds = new Set(visible.map(node => node.id));
         const edges = graph.edges.filter(edge => visibleIds.has(edge.source) && visibleIds.has(edge.target));
         // Each semantic endpoint has its own port. Labels occupy only outgoing ports;
@@ -137,7 +249,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
         edges.forEach((edge, index) => { ports.get(edge.source).push(index + ':out'); ports.get(edge.target).push(index + ':in'); });
         let row = Math.max(56, rendered.get(feature.id).y - rendered.get(feature.id).h / 2);
         for (const group of graph.groups) {
-          const expanded = !graph.dense || state.expandedGroups.has(group.id);
+          const expanded = groupOpen(graph, group);
           if (!expanded) {
             const button = actionButton('', () => toggleGroup(group), 'graph-node relation-group');
             button.dataset.group = group.id; button.setAttribute('aria-expanded', 'false');
@@ -148,7 +260,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
             navigation.push({ source: feature.id, target: group.id, inferred: true });
             continue;
           }
-          if (graph.dense) {
+          if (graph.dense || ['直接關係', '其他來源實作'].includes(group.name)) {
             const heading = actionButton(group.name + ' · ' + group.members.length, () => toggleGroup(group), 'group-heading');
             heading.dataset.group = group.id; heading.setAttribute('aria-expanded', 'true'); heading.setAttribute('aria-label', '收合 ' + group.name + '，' + group.members.length + ' 個節點');
             Object.assign(heading.style, { left: '810px', top: row + 'px' }); diagram.append(heading); row += 44;
@@ -245,5 +357,5 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
   viewport.addEventListener('pointerup', () => drag = null); viewport.addEventListener('pointercancel', () => drag = null);
   let previousWidth;
   new ResizeObserver(() => { if (state.screen === 'map' && viewport.clientWidth !== previousWidth) { previousWidth = viewport.clientWidth; renderGraph(); } }).observe(viewport);
-  return { renderGraph, focusNode, revealSelection, rememberMap, setZoom, fitMap };
+  return { renderGraph, refreshFlow: () => renderFlow(state.nodes.get(state.feature)), focusNode, revealSelection, rememberMap, locateNode, setZoom, fitMap };
 }

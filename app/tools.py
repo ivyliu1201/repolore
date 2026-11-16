@@ -109,9 +109,13 @@ def create_server(source):
         return source.search(query, limit)
 
     @server.tool(annotations=annotations)
-    def read_source(path: str, start: int = 1, end: int = 100) -> dict:
-        """Read and verify a bounded line range at the pinned commit. Required before citing source."""
-        return source.read_source(path, start, end)
+    def read_source(path: str, start: int = 1, end: int = 100, numbered: bool = False) -> dict:
+        """Read a bounded range at the pinned commit. Use numbered=true for exact citation lines."""
+        result = source.read_source(path, start, end)
+        if numbered:
+            result['numbered_text'] = '\n'.join(
+                f'{number}: {line}' for number, line in enumerate(result['text'].split('\n'), result['start']))
+        return result
 
     @server.tool(annotations=annotations)
     def search_source(query: str, limit: int = 20) -> dict:
