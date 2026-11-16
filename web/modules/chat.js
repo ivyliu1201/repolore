@@ -1,26 +1,52 @@
 import { $, icon, types, textElement, actionButton } from './dom.js';
 import { effortLabel, modelSelection } from './models.js';
 
-export function createChat({ state, getPreparationTurn, api, runBusy, applyProject, notify, titleOf, renderAnswer, showImpact, showAnswerNode }) {
+export function createChat({ state, getPreparationTurn, api, runBusy, applyProject, notify, titleOf, renderAnswer, renderClaim, showImpact, showAnswerNode }) {
+  const jump = actionButton('閱讀新答案開頭', () => {
+    const entry = state.chats.find(item => item.id === jump.dataset.message);
+    if (entry) focusAnswer(entry);
+  }, 'folder-button new-answer-link');
+  jump.hidden = true; $('#conversation').before(jump);
+  function focusAnswer(entry) {
+    const container = $('#conversation');
+    container.scrollTop += entry.element.getBoundingClientRect().top - container.getBoundingClientRect().top;
+    jump.hidden = true;
+  }
+  function answerReady(entry, follow) {
+    if (state.screen === 'question' && follow) focusAnswer(entry);
+    else { jump.dataset.message = entry.id; jump.hidden = false; }
+  }
+  function updatePending(entry) {
+    const pending = entry.element?.querySelector('.pending-answer');
+    if (!pending) return;
+    const progress = entry.progress;
+    const phase = { model: '模型查證中', validation: '正在驗證回答與來源', repair: '正在修正候選來源，完成後重新驗證' }[progress?.stage];
+    const text = progress ? (phase || '等待進度回報') + (progress.files_read ? ' · 本題已讀取 ' + progress.files_read + ' 份來源、' + progress.ranges_read + ' 段內容' : ' · 尚無來源讀取回報')
+      : getPreparationTurn() || state.remoteWork?.queued ? '問題已送出，等待目前說明回合完成' : '問題已送出，等待查證進度回報';
+    pending.replaceChildren(textElement('span', '', 'activity-indicator'), document.createTextNode(text));
+  }
   function restoreConversation(conversation) {
     const container = $('#conversation'), scroll = container.scrollTop;
+    const follow = container.scrollHeight - scroll - container.clientHeight < 64;
     const previous = new Map(state.chats.map(entry => [entry.id, entry]));
     const same = state.conversationId === conversation.id;
     state.conversationId = conversation.id;
     state.chats = conversation.messages.map(message => ({
       id: message.id, question: message.question, node: message.context?.id || null,
-      context: message.context, status: message.status, answer: message.answer,
+      context: message.context, status: message.status, answer: message.answer, progress: message.progress,
       model: message.model, reasoningEffort: message.reasoning_effort, error: message.error, commit: message.commit,
       ...(same ? { element: previous.get(message.id)?.element, rendered: previous.get(message.id)?.rendered } : {}),
       started: performance.now() - Math.max(0, Date.now() - Date.parse(message.created_at)),
       finished: message.status === 'pending' ? null : performance.now() - Math.max(0, Date.now() - Date.parse(message.updated_at)),
     }));
-    if (!same) container.replaceChildren();
+    if (!same) { container.replaceChildren(); jump.hidden = true; }
     $('#conversationNotice').textContent = conversation.resume_error || '';
     $('#conversationNotice').hidden = !conversation.resume_error;
     renderConversation();
     container.scrollTop = state.restoreChatScroll ?? scroll;
     delete state.restoreChatScroll;
+    const completed = same && state.chats.find(entry => entry.status === 'complete' && previous.get(entry.id)?.status === 'pending');
+    if (completed) answerReady(completed, follow);
     renderQuestionStatus();
   }
 
@@ -75,6 +101,7 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
   function renderConversation() {
     const container = $('#conversation');
     if (!state.chats.length) {
+      jump.hidden = true;
       container.replaceChildren();
       const node = state.nodes.get(state.context), name = node ? titleOf(node) : state.project?.name || '這個專案';
       const welcome = textElement('div', '', 'question-welcome'); welcome.innerHTML = icon('chat');
@@ -89,12 +116,21 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
         question.append(textElement('strong', '你', 'message-role'), textElement('div', entry.question));
         entry.element = textElement('div', '', 'agent-answer'); container.append(question, entry.element);
       }
-      if (entry.rendered === entry.status) continue;
+      if (entry.rendered === entry.status) { if (entry.status === 'pending') updatePending(entry); continue; }
       entry.rendered = entry.status; entry.element.replaceChildren(textElement('strong', 'AI', 'message-role'));
       if (entry.status === 'pending') {
         const pending = textElement('div', getPreparationTurn() ? '已送出，等待目前說明回合完成後優先回答…' : '正在分析…', 'pending-answer');
         pending.setAttribute('role', 'status'); pending.prepend(textElement('span', '', 'activity-indicator'));
         entry.element.append(pending);
+        updatePending(entry);
+        const cached = state.explanations.get(state.project?.commit + ':' + entry.node);
+        const reference = cached?.commit === state.project?.commit && cached.reading?.version === 1
+          ? cached.reading.claims?.find(claim => claim.status === 'Verified' && claim.text === cached.summary && claim.evidence?.length) : null;
+        if (reference) {
+          const preview = textElement('aside', '', 'pending-reference');
+          preview.append(textElement('strong', '已查證的節點摘要（非本題答案）'), renderClaim(reference, cached.commit));
+          entry.element.append(preview);
+        }
       } else if (entry.status === 'failed' || entry.status === 'interrupted') {
         entry.element.append(textElement('p', entry.error), actionButton('重試回答', () => requestAnswer(entry), 'retry-answer folder-button'));
       } else {
@@ -116,9 +152,21 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
     if (state.busy) return;
     const epoch = state.navigationEpoch;
     entry.status = 'pending'; entry.started = performance.now(); entry.finished = null;
+    entry.progress = null; state.remoteWork = null; jump.hidden = true;
     renderConversation();
     const work = runBusy(getPreparationTurn() ? '問題已送出，等待目前模型回合' : '分析中', async () => {
       let atBottom = false;
+      let stopped = false, pollTimer;
+      const poll = async () => {
+        try {
+          const result = await api('/api/conversation');
+          if (stopped || epoch !== state.navigationEpoch) return;
+          const message = result.conversation.messages.find(item => item.id === entry.id);
+          entry.progress = message?.progress; state.remoteWork = result.work; updatePending(entry);
+        } catch { /* Keep the question running; missing progress is not a failed answer. */ }
+        if (!stopped && epoch === state.navigationEpoch) pollTimer = setTimeout(poll, 1500);
+      };
+      pollTimer = setTimeout(poll, 1000);
       try {
         const result = await api('/api/ask', { question: entry.question, node: entry.node, ...modelSelection(state), message_id: entry.id });
         if (result.status === 'pending') { await resumeConversation(); return; }
@@ -148,11 +196,11 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
         throw error;
       }
       finally {
+        stopped = true; clearTimeout(pollTimer);
         if (epoch === state.navigationEpoch) {
         state.preparationResumeAt = performance.now() + 10000;
         entry.finished = performance.now();
-        const conversation = $('#conversation');
-        renderConversation(); if (atBottom) conversation.scrollTop = conversation.scrollHeight;
+        renderConversation(); if (entry.status === 'complete') answerReady(entry, atBottom);
         if (entry.element?.isConnected) entry.element.querySelector('.answer-elapsed').textContent = '已用 ' + Math.floor((entry.finished - entry.started) / 1000) + ' 秒';
         renderQuestionStatus();
         }

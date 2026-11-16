@@ -71,7 +71,7 @@ test('A11 explicit single-node refresh keeps old prose after failure and replace
     const request=route.request().postDataJSON();
     if (request.refresh && ++updates === 1) return route.fulfill({status:503,json:{error:'受控更新失敗'}});
     const claim={text:'流程／新的查證流程',status:'Verified',flow:true,label:'程式來源已查證',evidence:[{path:'service.py',start:1,end:2}]};
-    return route.fulfill({json:{answer:{commit:project.commit,summary:request.refresh?'新版說明':'舊版可讀說明',evidence:[],risks:[],...(request.refresh?{reading:{claims:[claim]}}:{})},model:'synthetic-a'}});
+    return route.fulfill({json:{answer:{commit:project.commit,summary:request.refresh?'新版說明':'舊版可讀說明',evidence:[],risks:[],...(request.refresh?{reading:{version:1,claims:[claim]}}:{})},model:'synthetic-a'}});
   });
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
@@ -290,12 +290,12 @@ test('B04 B05 negotiated preparation permits questions and source reading betwee
   await page.locator('#questionInput').press('Enter');
   await expect(page.locator('.pending-answer')).toHaveCount(0);
   expect(turns).toBe(1);
-  await expect(page.locator('#cacheState')).toContainText('3 / 3 · 已完成', { timeout: 15000 });
+  await expect(page.locator('#cacheState')).toContainText('3 / 3 · 快取齊全', { timeout: 15000 });
   expect(turns).toBe(2);
   await page.locator('#questionInput').fill('已完成說明仍保持完成嗎？');
   await page.locator('#questionInput').press('Enter');
   await expect(page.locator('.pending-answer')).toHaveCount(0);
-  await expect(page.locator('#cacheState')).toContainText('3 / 3 · 已完成');
+  await expect(page.locator('#cacheState')).toContainText('3 / 3 · 快取齊全');
 });
 
 for (const persistent of [false, true]) test(`B03 preparation retries invalid nodes once (${persistent ? 'persistent' : 'transient'})`, async ({ page }) => {
@@ -315,6 +315,6 @@ for (const persistent of [false, true]) test(`B03 preparation retries invalid no
       errors: invalid ? [{ node: node.id, error: '來源驗證失敗' }] : [], attempted: [node.id], pending: [], next: invalid ? [node.id] : [] } });
   });
   await page.goto('/');
-  await expect(page.locator('#cacheState')).toContainText(persistent ? '未完成，可重試' : '1 / 1 · 已完成');
+  await expect(page.locator('#cacheState')).toContainText(persistent ? '未完成，可重試' : '1 / 1 · 快取齊全');
   expect(turns).toBe(2);
 });

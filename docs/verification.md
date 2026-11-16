@@ -605,3 +605,32 @@ Windows 合成 Repository 掛載至容器 `/repository` 後，結構索引與實
 - 已檢視最後追問畫面與答案，保留三個閱讀步驟；來源與完整分析仍可展開。方法原題四段與來源已由前述真實問答／方法往返驗證。
 - 最後JS語法、git diff --check及批次34項回歸通過。完整Python與UI結果沿用上表有效證據，沒有將定向補驗宣稱新的一次全套通過。
 - 六項R01～R06及必要效能驗收完成；紀錄移入本文件後移除`task.md`。測試服務及測試worker正常關閉，保留證據與測試volume；既有使用者worker、正式`pua-mvp:local`映像未替換。使用更新程式仍須依README重建正式本機映像並重啟服務。
+
+## 首次閱讀回饋改善（2026-11-16）
+
+- 依使用者要求先將原工作區保存為 `fe95783`，再實作 session `01a1e454-4934-7052-a85f-88e60fcf8c30` 最後三項回饋。行為與驗收見 spec.md §17.7 U01～U05；本輪修改尚未另行 commit，未 push 或部署。
+- 快取齊全與目前閱讀格式驗證分開；功能缺口可就地更新，失敗保留舊內容。問答提供實際來源讀取數、驗證及修正階段，舊題／不同版本／不同重試進度不能混入。完成答案定位開頭，歷史閱讀位置保留並有跳轉入口。
+- 流程使用白話，對應實作與來源預設收合；技術主張可展開。等待時只有已驗證、同版本且逐項配對的節點摘要才提供參考，不發布未完成模型片段。
+
+| 驗證 | 結果與證據 |
+| --- | --- |
+| Python 全套分批 | 首輪 140 passed／22 setup errors；錯誤均因指定暫存父目錄不存在。建立專案外目錄後同 22 項全部通過，合計 162 項；`artifacts/first-use-fixes/python.xml`、`python-recheck.xml`。 |
+| 最後後端定向 | 加入重試時間配對及停止進度清除後，對話／取消／Agent 44 passed，41.95 秒；`python-final.xml`。併發模型停等期間讀取真實紀錄，確認只計本題一份／一段、不同 commit／重試不回傳進度，完成後消失。 |
+| Playwright 回歸 | 10 passed，2.1 分鐘；含冷專案、更新失敗重試、背景前景排程、逐步來源、模型設定、重整草稿、長答案與新情境；`artifacts/frontend/first-use-regression/playwright.json`。 |
+| 最後 UI 情境 | 3 passed，1 分鐘；U01/U02 混合快取與就地更新、U03/U04 真實 HTTP 進度／重整／歷史定位、U05 等待摘要引用與技術展開；`artifacts/frontend/first-use-final/playwright.json`。再以 390×844 從送問開始跑 U03/U04：1 passed，45.7 秒，`first-use-mobile/playwright.json`。模型為受控替身。 |
+| 真實模型旅程 | Batch-Console 固定 commit `108c62653a306cf8ca67c6a6031707c44b014c9a`，GPT-6.1-Sol／預設。更新一項功能 64.398 秒、問答 31.398 秒，頁面錯誤 0；`artifacts/first-use-fixes/live-results.json` 及 `live-*.png`。 |
+| 靜態與建置 | Python AST、正式 JS 與新增測試語法、git diff --check 通過。隔離測試映像 `pua-mvp:first-use-check` 建置成功，依賴層全部 cached，沒有安裝或更動依賴。 |
+
+- 真實旅程從 `pua-round2-fixes-balanced16-1` 複製既有資料到獨立測試 volume；原 244 項都可讀，格式驗證數明示 0／244，單項更新後為 1／244、舊格式 243。沒有全量重建、不是冷啟動測試。
+- 實際觀察到「模型查證中 · 本題已讀取 5 份來源、6 段內容」。新回答開頭明示「選檔 → 確認 → 本機預覽 → 保存待審核批次」及正式審核尚未接入。來源抽查 UploadView.vue:176–220、batches.js:7–27、persistence.js:52–64、review.js:1–6、README.md:180–185，保存順序、模擬失敗及外部審核界線相符。
+- 人工檢視桌面答案、390px 流程及窄問答；實作預設收合、來源可達、答案開頭在視窗內。真實節點摘要未與單一 Verified claim 完全相同，因此沒有提早顯示參考；合格摘要的引用可讀性由 U05 受控情境證明，沒有把舊摘要冒充新答案。
+- 真實模型使用本輪測試映像；之後只增加進度重試識別、停止清除、跳轉按鈕樣式、引用祖先展開及流程重複編號修正。受影響後端／UI已補驗，最終真實快取重繪見 `live-flow-final.png`；沒有宣稱最後程式重新跑過真實模型或完整冷測。單次 31 秒不代表平均延遲改善。
+- 首輪 UI 兩項失敗分別為尚未套用快取文案修改、測試在重整恢復尚忙碌時送第二題；修正產品文案、等待既有送出按鈕啟用後補驗通過，原始證據保留於 `first-use-targeted`。重整造成的 ConnectionAbortedError 為既有已關閉連線現象，未改無關 HTTP 行為。
+- Batch-Console 的 HEAD 及原有三項工作區差異保持；沒有修改或執行該專案。固定 picker、受控 viewport 不代表原生選檔或實體手機驗收。
+- U01～U05 完成後移除本次 task.md。已正常停止隔離測試 worker／服務，保留測試 volume 與證據；使用者既有 worker `pua-web-session-92567c004444` 與 `pua-mvp:local` 未替換。要讓既有服務使用新後端與 Prompt，仍須依 README 重建本機映像並重啟服務。
+
+### 「如何運作」全形編號修正
+
+- 實際使用中 Batch-Console 的舊快取為 `流程／1．…`；原前端只移除半形句點，因此與 `<ol>` 編號重複。修正僅移除步驟開頭的半形／全形編號，保留小數數值與未編號內容，不改快取或呼叫模型。
+- spec.md §17.7 U06 先以 Playwright 重現全形編號殘留及 `3.5 MB` 被誤刪；修正後 U06 與既有 P18 流程／實作導覽共 **2 passed，12.7 秒**。證據：`artifacts/frontend/flow-numbering-red`、`flow-numbering-green`；已檢視 390px 畫面，測試亦保存 1440px 截圖。
+- JS 語法與 git diff --check 通過；確認目前 8766 服務已提供更新的 graph.js。這項修正重新整理網頁即可，不需重建後端映像。

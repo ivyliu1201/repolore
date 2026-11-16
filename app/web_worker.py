@@ -8,6 +8,7 @@ import uuid
 from app.agent import AgentSession
 from app.agent.preparation import Preparation
 from app.agent.session import answer_result
+from app.agent.progress import QuestionProgress
 from app.agent.prompt_loader import load_prompt
 from app.agent.explanations import (MAX_BATCH_NODES, batch_prompt,
                                     explanation_batches, node_prompt, preparation_groups,
@@ -99,7 +100,8 @@ class WebProject:
         prefix = load_prompt('chat-context', type=context['type'], name=context['name'], commit=context['commit']) if context else ''
         self.active_message = message_id
         try:
-            answer = self.session.ask('chat', prefix + question, model=request.get('model'), reasoning_effort=request.get('reasoning_effort'))
+            answer = self.session.ask('chat', prefix + question, model=request.get('model'), reasoning_effort=request.get('reasoning_effort'),
+                                      progress=QuestionProgress(self.database, message_id, message['updated_at']))
             with Storage(self.database) as store:
                 store.finish_message(self.saved_conversation['id'], message_id, answer=answer, model=self.session.model)
             return {'answer': answer, 'model': self.session.model, 'reasoning_effort': self.session.reasoning_effort, 'message_id': message_id,

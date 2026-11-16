@@ -130,6 +130,7 @@ test('P18 explicit supported flow leads to implementation without inventing grap
   await expect(page.locator('#featureFlow')).toContainText('取得目前狀態');
   await expect(page.locator('#featureFlow')).toContainText('不代表函式呼叫');
   const implementation = page.locator('#featureFlow').getByRole('button', { name: '查看實作 · batch_status', exact: true });
+  await page.locator('#featureFlow details > summary').first().click();
   await implementation.click();
   await expect(page.locator('#detailTitle')).toHaveText('batch_status');
   await page.keyboard.press('Escape');

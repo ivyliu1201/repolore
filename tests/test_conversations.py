@@ -9,6 +9,42 @@ from tests.test_models import ModelBackend
 from tests.test_web import prepare
 
 
+def test_question_progress_counts_only_current_reads_and_hides_completed(repository):
+    entered, release = threading.Event(), threading.Event()
+    class ReadingBackend(ModelBackend):
+        def run(self, mode, question, tools, model=None):
+            if mode == 'chat' and question == 'Progress':
+                tools.read_source('service.py', 1, 2)
+                entered.set()
+                assert release.wait(10)
+            return super().run(mode, question, tools, model)
+    project, sha = prepare(repository, ReadingBackend())
+    project.dispatch({'action': 'index'})
+    project.dispatch({'action': 'ask', 'question': 'Earlier', 'message_id': 'earlier'})
+    results = []
+    thread = threading.Thread(target=lambda: results.append(project.ask({'question': 'Progress', 'message_id': 'progress'})))
+    thread.start()
+    try:
+        assert entered.wait(3)
+        from app.workspace.readers import read_conversation
+        conversation = read_conversation(repository[0], repository[1])['conversation']
+        progress = conversation['messages'][-1]['progress']
+        assert progress == {'stage': 'model', 'files_read': 1, 'ranges_read': 1}
+        assert 'progress' not in conversation['messages'][0]
+        from app.agent.progress import question_progress
+        message = conversation['messages'][-1]
+        assert question_progress(repository[1], {**message, 'updated_at': 'new-attempt'}) is None
+        assert question_progress(repository[1], {**message, 'commit': 'different'}) is None
+    finally:
+        release.set()
+        thread.join(10)
+    try:
+        assert len(results) == 1
+        assert 'progress' not in project.conversation()['messages'][-1]
+    finally:
+        project.close()
+
+
 def test_worker_readonly_cli_preserves_pending_and_fixed_source(repository):
     """Both independent worker flags must preserve persisted state and wire data."""
     import json
@@ -117,7 +153,7 @@ def test_explicit_refresh_replaces_only_one_cached_explanation_and_keeps_old_on_
         assert len(backend.calls) == before
         result = project.dispatch({'action': 'explain', 'commit': sha, 'node': target, 'refresh': True})
         assert len(backend.calls) == before + 1
-        assert result['answer']['reading']
+        assert result['answer']['reading']['version'] == 1
         assert project.explanations[(sha, nodes[1]['id'])] == old[(sha, nodes[1]['id'])]
         saved = project.explanations[(sha, target)]
         with pytest.raises(ValueError):

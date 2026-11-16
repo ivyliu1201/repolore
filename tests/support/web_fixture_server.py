@@ -23,6 +23,9 @@ class UIBackend(Backend):
         self.reasoning_effort = reasoning_effort
         if mode == 'chat' and '重整等待' in question:
             time.sleep(5)
+        if mode == 'chat' and '查證進度' in question:
+            tools.read_source('service.py', 1, 2)
+            time.sleep(6)
         if mode == 'prepare':
             from tests.test_explanation_batches import PreparationBackend
             self.damage = None
@@ -35,6 +38,8 @@ class UIBackend(Backend):
             for item in ([entry['answer'] for entry in answer['answers']] if mode == 'explain_batch' else [answer]):
                 item['summary'] = '**這個方法是什麼**\n取得批次狀態。\n\n**資料輸入**\n無輸入參數。\n\n**資料輸出**\n回傳 ready 字串。\n\n**處理流程**\n1. 進入方法。\n2. 回傳固定狀態。'
         if mode == 'chat':
+            if '長回答定位' in question:
+                answer['summary'] = '這是新答案的開頭結論。\n\n' + '\n\n'.join('第 ' + str(i) + ' 段：' + '完整的流程說明。' * 12 for i in range(30))
             if '候選修正' in question and '唯一一次自動修正' not in question:
                 answer['candidates'] = [{'path': 'new-export.py', 'symbol': '', 'classification': '可能修改',
                                          'reason': '建議新增', 'evidence': [{'path': 'service.py', 'start': 1, 'end': 2}]}]

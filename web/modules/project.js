@@ -72,7 +72,7 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     $('#cacheState').textContent = !project?.commit ? '尚未索引' : project.head !== project.commit ? '顯示保存版本 · 待更新至 ' + project.head.slice(0, 12) : project.needs_index ? '目前版本 · 部分分析待完成' : '目前版本 · 可重用快取';
     if (project?.preparation_version === 1 && project.commit && !project.needs_index && !changedProject && oldCommit === project.commit) {
       const complete = project.nodes.filter(node => state.explanations.has(project.commit + ':' + node.id)).length;
-      if (complete === project.nodes.length) $('#cacheState').textContent = '節點說明 ' + complete + ' / ' + complete + ' · 已完成';
+      if (complete === project.nodes.length) $('#cacheState').textContent = '說明快取 ' + complete + ' / ' + complete + ' · 快取齊全';
       else if (state.preparing) $('#cacheState').textContent = preparationStatus;
     }
     $('#coverageNotice').textContent = coverage?.errors.length || coverage?.excluded.some(item => /\.(vue|py|java|[cm]?[jt]sx?)$/i.test(item.path)) ? '功能辨識不完整：部分程式未納入分析。' : project?.needs_index || coverage?.state === 'partial' || coverage?.semantic_state === 'failed' ? '分析尚未完整或版本待更新，請查看分析狀態。' : '';

@@ -57,7 +57,10 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
       const previous = citations.get(key);
       if (previous) {
         previous.texts.add(claim.text);
-        block.append(actionButton('查看前述引用', () => { previous.details.open = true; previous.details.scrollIntoView({ block: 'nearest' }); previous.details.querySelector('summary').focus(); }, 'shared-citation'));
+        block.append(actionButton('查看前述引用', () => {
+          for (let node = previous.details; node; node = node.parentElement) if (node.tagName === 'DETAILS') node.open = true;
+          previous.details.scrollIntoView({ block: 'nearest' }); previous.details.querySelector('summary').focus();
+        }, 'shared-citation'));
         continue;
       }
       const details = textElement('details', '', 'claim-evidence');
@@ -84,6 +87,11 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
         } finally { loading = false; }
       });
       block.append(details);
+    }
+    if (includeText && claim.text.startsWith('技術細節／')) {
+      const details = textElement('details', '', 'technical-claim');
+      details.append(textElement('summary', '技術細節'), block);
+      return details;
     }
     return block;
   }

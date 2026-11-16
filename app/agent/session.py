@@ -71,7 +71,7 @@ class AgentSession:
     def reasoning_effort(self):
         return getattr(self.backend, 'reasoning_effort', None)
 
-    def ask(self, mode, question, revision=None, model=None, reasoning_effort=None, explanation_nodes=None):
+    def ask(self, mode, question, revision=None, model=None, reasoning_effort=None, explanation_nodes=None, progress=None):
         if mode not in {"overview", "explain", "explain_batch", "prepare", "analyze", "chat"}:
             raise ValueError("Unknown question mode")
         if mode in {'explain_batch', 'prepare'} and not explanation_nodes:
@@ -90,6 +90,8 @@ class AgentSession:
                 store.save(requested)
         log = Path(self._temporary.name) / (revision + ".jsonl")
         tools = SourceTools(self.repository.root, self.database, revision, log)
+        if progress:
+            progress.begin(revision, log)
         backend = self.get_backend()
         model = resolve_model(model)
         options = {'model': model} if model else {}
@@ -125,16 +127,22 @@ class AgentSession:
                     with log.open('rb') as stream:
                         self.analysis_paths.update(json.loads(line)['path'] for line in stream if line.strip())
                 return result
+            if progress:
+                progress.update('validation')
             try:
                 answer = validate_answer(response, tools)
             except CandidateValidationError as error:
                 # One repair turn in the same conversation, pinned to the same
                 # snapshot and options. Never publish or silently drop bad items.
                 correction = load_prompt('repair-candidates', question=question, errors=str(error))
+                if progress:
+                    progress.update('repair')
                 repair_options = {**options, **({'timeout_seconds': 90} if isinstance(backend, CodexBackend) else {})}
                 with self.timings.measure('model', mode=mode, commit=revision, repair=True,
                                           model=model, reasoning_effort=reasoning_effort, tokens=None):
                     response = backend.run(mode, correction, tools, **repair_options)
+                if progress:
+                    progress.update('validation')
                 answer = validate_answer(response, tools)
             if self.on_model and self.model:
                 self.on_model(self.model)

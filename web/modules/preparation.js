@@ -48,9 +48,10 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
         }
       }
     }
-    const progress = '節點說明 ' + complete + ' / ' + nodes.length;
-    notify(failures.length ? progress + ' · ' + failures.length + ' 個未完成，可重試。' + failures[0] : progress + ' · 已完成', Boolean(failures.length));
-    setProgress((project.needs_index ? '部分索引待完成 · ' : '目前版本 · ') + progress);
+    const progress = '說明快取 ' + complete + ' / ' + nodes.length;
+    const completion = failures.length ? ' · ' + failures.length + ' 個未完成，可重試。' + failures[0] : ' · 快取齊全';
+    notify(progress + completion, Boolean(failures.length));
+    setProgress((project.needs_index ? '部分索引待完成 · ' : '目前版本 · ') + progress + completion);
     updateExplanationStatus();
     if (getContext().panelOpen) onDetailsChanged();
   }
@@ -69,7 +70,7 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
       for (const item of result.errors || []) { failures.set(item.node, item.error); failedAttempts.set(item.node, (failedAttempts.get(item.node) || 0) + 1); states.set(commit + ':' + item.node, { status: 'failed', error: item.error }); }
       next = result.next || [];
       const complete = project.nodes.filter(node => explanations.has(commit + ':' + node.id)).length;
-      const status = '節點說明 ' + complete + ' / ' + project.nodes.length + ' · ' + failures.size + ' 個失敗 · ' + (project.nodes.length - complete - failures.size) + ' 個待處理 · 已用 ' + Math.floor((performance.now() - started) / 1000) + ' 秒';
+      const status = '說明快取 ' + complete + ' / ' + project.nodes.length + ' · ' + failures.size + ' 個失敗 · ' + (project.nodes.length - complete - failures.size) + ' 個待處理 · 已用 ' + Math.floor((performance.now() - started) / 1000) + ' 秒';
       setProgress(status);
       if (!getContext().busy) notify(status);
       if (getContext().panelOpen && (previousAnswer !== explanations.get(selectedKey) || previousStatus !== states.get(selectedKey)?.status)) onDetailsChanged();
@@ -99,7 +100,7 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
     }
     if (!valid()) return;
     const complete = project.nodes.filter(node => explanations.has(commit + ':' + node.id)).length;
-    const status = '節點說明 ' + complete + ' / ' + project.nodes.length + (complete === project.nodes.length ? ' · 已完成' : ' · 未完成，可重試');
+    const status = '說明快取 ' + complete + ' / ' + project.nodes.length + (complete === project.nodes.length ? ' · 快取齊全' : ' · 未完成，可重試');
     setProgress(status);
     if (!getContext().busy) notify(status, complete !== project.nodes.length);
     resultSummary = { complete, total: project.nodes.length, failed: failures.size, seconds: (performance.now() - started) / 1000 };

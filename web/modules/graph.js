@@ -1,18 +1,25 @@
 import { $, $$, icon, types, edgeNames, textElement, actionButton } from './dom.js';
 import { featureGraph as projectFeatureGraph, impactItems, groupRelations } from './graph-data.js';
 
-export function createGraph({ state, diagram, viewport, features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, returnToAnswer }) {
+export function createGraph({ state, diagram, viewport, features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, returnToAnswer, preparation, refreshExplanation }) {
   let width = 1000, height = 530;
   let flowKey = null, flowAnswer = null;
   function renderFlow(feature) {
     const key = state.project?.commit + ':' + (feature?.id || '');
     const answer = feature && state.explanations.get(key);
-    if (flowKey === key && flowAnswer === answer) return;
-    flowKey = key; flowAnswer = answer;
+    const status = preparation.states?.get(key)?.status;
+    if (flowKey === key + ':' + status && flowAnswer === answer) return;
+    flowKey = key + ':' + status; flowAnswer = answer;
     const container = $('#featureFlow'); container.replaceChildren(); container.hidden = !feature;
     if (!feature) return;
     const steps = answer?.commit === state.project.commit ? (answer.reading?.claims || []).filter(c => c.flow) : [];
     container.append(textElement('h3', '如何運作'));
+    if ((!steps.length || answer?.reading?.version !== 1) && state.project.explanation_refresh) {
+      const update = actionButton(status === 'refreshing' ? '正在更新流程說明…' : status === 'refresh_failed' ? '更新失敗，重試流程說明' : '更新此功能流程說明', () => refreshExplanation(feature), 'folder-button flow-refresh');
+      update.disabled = state.busy || status === 'refreshing';
+      container.append(update);
+      if (status === 'refresh_failed') container.append(textElement('p', '更新未完成，舊說明與來源仍保留。'));
+    }
     if (!steps.length) {
       container.append(textElement('p', '目前尚無逐步配對來源的流程。可先依下方實作與來源了解已知內容，或開啟「＋」閱讀說明。'));
       return;
@@ -21,13 +28,14 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     const list = document.createElement('ol');
     for (const step of steps) {
       const item = document.createElement('li');
-      item.append(textElement('strong', step.text.replace(/^流程／/, '')), textElement('span', step.label, 'claim-status'));
-      for (const evidence of step.evidence) item.append(evidenceButton(evidence, answer.commit));
+      const text = step.text.replace(/^流程／/, '').replace(/^\s*[0-9０-９]+(?:[.．](?![0-9０-９])|[、)）])\s*/, '');
+      item.append(textElement('strong', text), textElement('span', step.label, 'claim-status'));
       const nodes = [...state.nodes.values()].filter(n => ['Symbol', 'API', 'DataModel'].includes(n.type) && step.evidence.some(e => e.path === n.path && n.line <= e.end && n.end_line >= e.start));
-      const related = document.createElement('details'); related.append(textElement('summary', '對應實作 · ' + nodes.length));
+      const related = document.createElement('details'); related.append(textElement('summary', '對應實作與來源 · ' + nodes.length));
+      for (const evidence of step.evidence) related.append(evidenceButton(evidence, answer.commit));
       for (const node of nodes) related.append(actionButton('查看實作 · ' + titleOf(node), () => openDetails(node.id), 'source-row'));
-      if (nodes.length) { related.open = nodes.length <= 3; item.append(related); }
-      else item.append(textElement('p', '此步驟尚無可定位的實作符號，可查閱來源。'));
+      item.append(related);
+      if (!nodes.length) related.append(textElement('p', '此步驟尚無可定位的實作符號，可查閱來源。'));
       list.append(item);
     }
     container.append(list);

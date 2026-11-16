@@ -186,6 +186,7 @@ class Workspace:
                             for message in messages:
                                 if message['status'] == 'pending':
                                     message.update(status='interrupted', error='後端已停止；請重新選取專案後手動重試')
+                                    message.pop('progress', None)
                 return self.update(response)
         finally:
             if not readonly:

@@ -12,7 +12,7 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     $('#detailSummary').textContent = node?.description || '';
     const nodePreparation = node && preparation.states?.get(project.commit + ':' + node.id);
     const cached = node && state.explanations.get(project.commit + ':' + node.id);
-    $('#nodeStatus').textContent = nodePreparation?.status === 'refreshing' ? '更新中 · 舊說明仍可閱讀' : nodePreparation?.status === 'refresh_failed' ? '更新失敗 · 已保留舊說明，可重試' : cached ? !cached.reading ? '舊說明可讀 · 尚未驗證目前閱讀格式' : '目前格式已驗證 · ' + (cached.reading.claims?.some(c => c.flow) ? '查證範圍見各項結論' : '尚無可支持的逐步流程') : nodePreparation?.status === 'failed' ? '說明失敗 · 可重試' : nodePreparation?.status === 'processing' ? '說明分析中' : nodePreparation?.status === 'queued' ? '已排隊 · 等待本回合結果或後續優先準備' : node ? '說明尚未準備' : '專案';
+    $('#nodeStatus').textContent = nodePreparation?.status === 'refreshing' ? '更新中 · 舊說明仍可閱讀' : nodePreparation?.status === 'refresh_failed' ? '更新失敗 · 已保留舊說明，可重試' : cached ? cached.reading?.version !== 1 ? '舊說明可讀 · 尚未驗證目前閱讀格式' : '目前格式已驗證 · ' + (cached.reading.claims?.some(c => c.flow) ? '查證範圍見各項結論' : '尚無可支持的逐步流程') : nodePreparation?.status === 'failed' ? '說明失敗 · 可重試' : nodePreparation?.status === 'processing' ? '說明分析中' : nodePreparation?.status === 'queued' ? '已排隊 · 等待本回合結果或後續優先準備' : node ? '說明尚未準備' : '專案';
     $('#detailDescription').textContent = node?.path || '';
     $('#detailCommit').textContent = project.commit?.slice(0, 12) || ''; $('#detailCommit').title = project.commit || '';
     const evidence = node?.evidence || (node ? [{ path: node.path, start: node.line, end: node.end_line }] : project.overview?.evidence || []);
@@ -90,6 +90,9 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
   }
   function updateExplanationStatus() {
     if (!state.project) return;
+    const answers = [...state.nodes.keys()].map(id => state.explanations.get(state.project.commit + ':' + id)).filter(Boolean);
+    const verified = answers.filter(answer => answer.reading?.version === 1).length;
+    $('#readingState').textContent = '目前格式已驗證 ' + verified + ' / ' + state.nodes.size + ' · 舊格式待更新 ' + (answers.length - verified) + '；格式驗證不代表已執行或每項都有流程。';
     $('#indexButton').textContent = state.project.needs_index ? '重試索引與概述' : hasMissingExplanations() ? '重試未完成說明' : state.project.coverage?.state === 'partial' ? '重試部分解析' : '重新分析概述';
   }
   async function loadExplanation(node, commit, selection = modelSelection(state), refresh = false) {
@@ -104,7 +107,7 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     if (state.busy || !state.project.explanation_refresh) return;
     const commit = state.project.commit, key = commit + ':' + node.id, epoch = state.navigationEpoch;
     const selection = modelSelection(state);
-    preparation.setNodeStatus(key, {status:'refreshing'}); renderDetails();
+    preparation.setNodeStatus(key, {status:'refreshing'}); renderDetails(); refreshFlow();
     const work = runBusy('更新節點說明中', async () => {
       try {
         if (preparation.currentTurn) await preparation.currentTurn;
@@ -114,7 +117,7 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
       } catch (error) {
         if (epoch === state.navigationEpoch) preparation.setNodeStatus(key, {status:'refresh_failed',error:error.message});
         throw error;
-      } finally { if (epoch === state.navigationEpoch && state.panelOpen) renderDetails(); }
+      } finally { if (epoch === state.navigationEpoch) { updateExplanationStatus(); refreshFlow(); if (state.panelOpen) renderDetails(); } }
     });
     state.foregroundWork = work;
     try { await work; } finally { if (state.foregroundWork === work) state.foregroundWork = null; }

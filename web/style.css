@@ -1322,6 +1322,10 @@ body:has(dialog[open]) { overflow:hidden }
 .impact-details summary { cursor: pointer; }
 .answer-methods { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .answer-methods button { overflow-wrap: anywhere; text-align: left; }
+.new-answer-link { align-self: flex-start; margin: 6px 24px; flex-shrink: 0; }
+.pending-reference { margin-top: 16px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.technical-claim { margin: 12px 0; }
+.technical-claim > summary { cursor: pointer; }
 .impact-classification { display: block; padding: 5px 12px; color: #904d12; font-size: 12px; }
 .graph-node.impact-node { border-color: #b46d27; }
 @media (max-width: 600px) { .map-heading, .map-actions { flex-wrap: wrap; } .quick-locate { flex: 1; } }

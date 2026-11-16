@@ -18,6 +18,7 @@
 | `app/agent/session.py` | 索引版本、模型呼叫、來源驗證與結果保存的順序；候選錯誤的有界修正與概述狀態管理。單題結果由對話／說明流程保存。 |
 | `app/agent/explanations.py` | 有界來源群組、單節點／舊批次／精簡準備 Prompt、來源索引還原、受控結構說明及已驗證成員的檔案責任彙整；逐節點驗證，不負責 HTTP 或快取寫入。 |
 | `app/agent/telemetry.py` | 本機 JSONL monotonic 階段耗時、數量及模型資訊；不保存 secret、完整原始碼或臆測 token。 |
+| `app/agent/progress.py` | 問答暫存階段與本題來源讀取計數。session 寫入階段及證據紀錄起點；readers 依訊息 ID、重試時間與 commit 配對 pending 訊息，只回傳階段與數量，不回傳原始紀錄路徑或內容。 |
 | `app/agent/codex_backend.py` | SDK start／resume、模型切換、有界逾時與關閉；一般回合 180 秒，候選修正由 session 限為 90 秒，總計低於 bridge 的 300 秒等待；模型回合前通知會話 ID／實際模型。 |
 | `app/agent/runtime_policy.py` | 唯讀、拒絕升權、外部指令停用、六工具範圍及啟動回應檢查。 |
 | `app/agent/schema.py`、`validation.py` | 原回答與批次外層契約、commit、引用範圍、候選符號及敏感內容驗證；批次內每個 answer 沿用原驗證。驗證後依索引 metadata 產生 reading，分開程式靜態來源、文件、推論與待確認；不推定排除檔案的功能影響。 |
@@ -114,6 +115,7 @@ app/web_worker.py → agent / workspace/cache / workspace/readers
 - 行為以 [spec.md §17](../spec.md#17-產品閱讀理解缺口與就近查證) 為準，既有 ANSWER_SCHEMA／SQLite schema 不變。
 - `graph.js` 對完整圖資料建立目前功能的顯示集合；快速定位只讀同版本名稱／路徑並展開命中群組。`formatting.js` 將影響操作綁至指定答案，`app.js` 保存原答案／圖定位，`graph.js` 只對可靠候選標示既有節點；不回寫關係。來源依原答案 commit 讀取，歷史版本不疊到目前圖。
 - `session.answer_result` 對已驗證回答附加 `reading`；隨既有說明／對話保存。舊資料沒有標記時保持可讀、明示來源類型待重新驗證，不自動提升證據。
+- reading 格式版本及首次閱讀驗收依 spec.md §17.7；前端分開計算快取／格式驗證。chat 經既有唯讀 conversation 入口輪詢進度，完成或切換即停止；進度是可丟棄的 `.progress.json`，不修改 SQLite schema 或 SDK 契約。
 - `explanations.expand_preparation` 將內部逐主張來源索引還原，沿用原來源驗證；舊精簡格式仍接受。分析版本為 `source-groups-6-reading`，不能把舊回答假裝成新配對格式。
 - `graph.js` 以明確流程主張建立閱讀層與實作定位，不新增圖譜節點／邊。`formatting.js` 顯示結論旁引用，由既有 `api/source` 取固定 commit 的短摘錄；`source.js` 負責完整來源與返回焦點。
 - 第二輪行為見 [spec.md §17.6](../spec.md#176-第二輪評估改善2026-11-16)：validation 彙整候選錯誤，session 使用已知 repair-candidates Prompt 修正；WebProject 重開時以成功保存的概述修復舊版單題失敗污染。graph 的補充關係分組僅用於呈現，新建 IMPORTS 邊附解析器已有的 symbol／alias；舊資料仍能閱讀，不強制重建。

@@ -4,6 +4,7 @@ import sqlite3
 
 from app.storage import message_from_row
 from app.tools import SourceTools
+from app.agent.progress import question_progress
 
 
 def read_source(repository, database, request):
@@ -26,7 +27,11 @@ def read_conversation(repository, database):
         conversation = dict(row)
         messages = []
         for row in connection.execute('SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at,rowid', (row['id'],)):
-            messages.append(message_from_row(row))
+            message = message_from_row(row)
+            progress = question_progress(database, message)
+            if progress:
+                message['progress'] = progress
+            messages.append(message)
         return {'conversation': {**conversation, 'messages': messages, 'resume_error': None}}
     finally:
         connection.close()

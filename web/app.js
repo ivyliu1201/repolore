@@ -41,9 +41,9 @@ const { renderDetails, loadExplanation, explainNode, refreshExplanation, prepare
   allNodes, evidenceButton, renderClaim, refreshFlow: () => refreshFlow(), loadNodeSource: node => loadNodeSource(node), chooseNode: openDetails });
 const { loadNodeSource, loadSource, appendSource, renderSource } = createSource({ state, api, runBusy: runSource, notify, showScreen });
 const { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, resumeConversation, newConversation } = createChat({ state, getPreparationTurn: () => preparation.currentTurn, api,
-  runBusy, applyProject, notify, titleOf, renderAnswer, showImpact: entry => showImpact(entry), showAnswerNode });
+  runBusy, applyProject, notify, titleOf, renderAnswer, renderClaim, showImpact: entry => showImpact(entry), showAnswerNode });
 const { renderGraph, refreshFlow, focusNode, revealSelection, rememberMap, locateNode } = createGraph({ state, diagram, viewport,
-  features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, returnToAnswer });
+  features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, returnToAnswer, preparation, refreshExplanation });
 
 function showImpact(entry) {
   if (state.screen === 'map') rememberMap();
@@ -73,6 +73,7 @@ function setBusy(busy) {
   for (const button of $$('#folderButton,#leaveButton,#projectSwitchButton')) button.disabled = state.switching;
   for (const button of $$('#indexButton,#newConversation')) button.disabled = busy || state.preparing;
   $('#retryExplanation').disabled = busy;
+  for (const button of $$('.flow-refresh')) button.disabled = busy;
   const unavailable = busy || !state.project?.overview;
   for (const button of $$('.send-button,.retry-answer')) button.disabled = unavailable;
   for (const button of $$('#nextSource,#viewSource,.evidence-button,.source-row')) button.disabled = state.switching || state.sourceBusy;
