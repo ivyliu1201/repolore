@@ -56,3 +56,10 @@ export async function expandGroups(page) {
   const names = await page.locator('.relation-group').evaluateAll(ns => ns.map(n => n.getAttribute('aria-label')));
   for (const name of names) await page.getByRole('button', { name, exact: true }).click();
 }
+
+export async function openEvidenceParents(citation) {
+  const parents = citation.locator('xpath=ancestor::details');
+  for (const parent of await parents.all()) {
+    if (!await parent.evaluate(node => node.open)) await parent.locator(':scope > summary').click();
+  }
+}

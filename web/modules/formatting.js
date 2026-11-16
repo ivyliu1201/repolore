@@ -41,6 +41,13 @@ export function markdown(container, value, firstLine = 1) {
   }
 }
 export function uniqueEvidence(items) { return [...new Map(items.map(item => [[item.path, item.start, item.end].join(':'), item])).values()]; }
+export function flowText(text) { return text.replace(/^流程／/, '').replace(/^\s*[0-9０-９]+(?:[.．](?![0-9０-９])|[、)）])\s*/, ''); }
+export function claimLabel(claim) {
+  const kinds = { code: '程式依據', mixed: '程式與文件依據', document: '文件依據', inferred: '推論', unresolved: '待確認' };
+  return kinds[claim.kind] || (claim.status === 'Unresolved' ? '待確認' : claim.status === 'Inferred' ? '推論' :
+    /文件|設定/.test(claim.label || '') ? '文件依據' : /程式|靜態/.test(claim.label || '') ? '程式依據' :
+      /修改建議/.test(claim.label || '') ? '修改建議' : '依據類型待確認');
+}
 
 export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods = () => [] }) {
   function evidenceButton(evidence, commit) {
@@ -50,14 +57,21 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
   }
   function renderClaim(claim, commit, includeText = true, citations = new Map()) {
     const block = textElement('section', '', 'answer-point');
-    block.append(textElement('strong', claim.label || '來源類型待重新驗證', 'claim-status'));
-    if (includeText) { const body = document.createElement('div'); markdown(body, claim.text); block.append(body); }
-    for (const evidence of uniqueEvidence(claim.evidence || [])) {
+    if (includeText) { const body = document.createElement('div'); markdown(body, claim.flow ? flowText(claim.text) : claim.text); block.append(body); }
+    const label = textElement('span', claimLabel(claim), 'claim-status');
+    label.title = claim.label || '來源類型待重新驗證'; block.append(label);
+    const sources = uniqueEvidence(claim.evidence || []);
+    let sourceContainer = block;
+    if (sources.length > 1) {
+      sourceContainer = textElement('details', '', 'claim-sources');
+      sourceContainer.append(textElement('summary', '查看依據（' + sources.length + '）')); block.append(sourceContainer);
+    }
+    for (const evidence of sources) {
       const key = [commit, evidence.path, evidence.start, evidence.end].join(':');
       const previous = citations.get(key);
       if (previous) {
         previous.texts.add(claim.text);
-        block.append(actionButton('查看前述引用', () => {
+        sourceContainer.append(actionButton('查看前述引用', () => {
           for (let node = previous.details; node; node = node.parentElement) if (node.tagName === 'DETAILS') node.open = true;
           previous.details.scrollIntoView({ block: 'nearest' }); previous.details.querySelector('summary').focus();
         }, 'shared-citation'));
@@ -66,7 +80,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
       const details = textElement('details', '', 'claim-evidence');
       details.dataset.evidence = key;
       const record = { details, texts: new Set([claim.text]) }; citations.set(key, record);
-      details.append(textElement('summary', '查看引用 · ' + evidence.path + ':' + evidence.start + '–' + evidence.end));
+      details.append(textElement('summary', sources.length > 1 ? evidence.path + ':' + evidence.start + '–' + evidence.end : '查看依據'));
       let loaded = false, loading = false;
       details.addEventListener('toggle', async () => {
         if (!details.open || loaded || loading) return;
@@ -77,7 +91,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
           const source = await readExcerpt(evidence, commit);
           if (!details.isConnected) return;
           if (source.commit !== commit || source.path !== evidence.path || source.start !== evidence.start) throw new Error('來源版本或位置不符，請重新查證。');
-          content.replaceChildren(textElement('p', '支持的結論（分析）：' + [...record.texts].join('；')), textElement('p', '原文 · commit ' + commit + ' · 第 ' + source.start + '–' + source.end + ' 行', 'version'));
+          content.replaceChildren(textElement('p', '支持的結論（分析）：' + [...record.texts].join('；')), textElement('p', (claim.label || '來源類型待確認') + '；靜態來源不等於執行驗證。'), textElement('p', source.path + ' · commit ' + commit + ' · 第 ' + source.start + '–' + source.end + ' 行', 'version'));
           content.append(textElement('pre', source.text, 'evidence-excerpt'));
           if (source.end < evidence.end) content.append(textElement('p', '引用較長，先顯示前段；完整範圍請開啟來源。'));
           content.append(actionButton('開啟完整來源', () => loadSource(evidence.path, evidence.start, evidence.end, commit), 'evidence-button'));
@@ -86,7 +100,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
           if (error.name !== 'AbortError' && details.isConnected) content.replaceChildren(textElement('p', '引用讀取失敗，收合後可重試：' + error.message));
         } finally { loading = false; }
       });
-      block.append(details);
+      sourceContainer.append(details);
     }
     if (includeText && claim.text.startsWith('技術細節／')) {
       const details = textElement('details', '', 'technical-claim');
@@ -101,8 +115,9 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     const citations = new Map();
     const summary = document.createElement('div'); summary.className = 'answer-summary'; markdown(summary, answer.summary); container.append(summary);
     const allClaims = answer.reading?.claims || answer.claims || [];
-    const claims = allClaims.filter(claim => claim.text.trim() !== answer.summary.trim());
-    for (const claim of allClaims.filter(c => c.text.trim() === answer.summary.trim())) container.append(renderClaim(claim, answer.commit, false, citations));
+    const inSummary = claim => answer.summary.includes(claim.text.trim());
+    const claims = allClaims.filter(claim => !inSummary(claim));
+    for (const claim of allClaims.filter(inSummary)) container.append(renderClaim(claim, answer.commit, false, citations));
     const points = claims.filter(claim => claim.status !== 'Unresolved');
     for (const claim of (concise ? [] : points)) {
       container.append(renderClaim(claim, answer.commit, true, citations));

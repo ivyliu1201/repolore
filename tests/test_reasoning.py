@@ -58,7 +58,8 @@ def test_effort_reaches_all_entries_and_survives_restart_without_relabeling_cach
     try:
         conversation = reopened.conversation()
         assert reopened.project()['overview']['reasoning_effort'] == 'high'
-        assert conversation['reasoning_effort'] == 'high'
+        # Reusable node analysis must not relabel the saved chat selection.
+        assert conversation['reasoning_effort'] == 'low'
         assert conversation['messages'][0]['reasoning_effort'] == 'low'
         assert reopened.dispatch({**request, 'reasoning_effort': None})['reasoning_effort'] == 'high'
         assert not reopened.session.backend.used_efforts

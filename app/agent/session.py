@@ -1,5 +1,6 @@
 """Coordinate commit-scoped analysis and validated results."""
 from pathlib import Path
+from contextlib import contextmanager
 import json
 import tempfile
 from app.graph import add_features
@@ -59,6 +60,37 @@ class AgentSession:
         self._temporary = tempfile.TemporaryDirectory(prefix="pua-session-")
         if self.backend is not None and hasattr(self.backend, "cwd"):
             self.backend.cwd = self._temporary.name
+
+    @contextmanager
+    def isolated(self):
+        """Suspend chat while generating reusable content in a fresh SDK thread.
+
+        The worker serializes foreground operations. Keep chat evidence and its
+        persisted thread intact, including when analysis or validation fails.
+        """
+        backend = self.get_backend()
+        attributes = ('thread_id', 'thread', 'revision', 'model', 'reasoning_effort',
+                      'default_effort', 'resume_error', 'cwd', 'on_thread', 'on_model')
+        saved = {name: getattr(backend, name) for name in attributes if hasattr(backend, name)}
+        original = self._temporary, self.thread_id, self.on_thread, self.on_model
+        close = getattr(backend, 'close', lambda: None)
+        close()
+        self._temporary = tempfile.TemporaryDirectory(prefix='pua-analysis-')
+        self.thread_id = self.on_thread = self.on_model = None
+        backend.thread_id = None
+        backend.thread = None
+        if hasattr(backend, 'cwd'):
+            backend.cwd = self._temporary.name
+        try:
+            yield
+        finally:
+            try:
+                close()
+            finally:
+                self._temporary.cleanup()
+                self._temporary, self.thread_id, self.on_thread, self.on_model = original
+                for name, value in saved.items():
+                    setattr(backend, name, value)
 
     def list_models(self):
         return self.get_backend().list_models()

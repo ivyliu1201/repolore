@@ -241,6 +241,14 @@ class WebProject:
                 'pending': [node for node in ids if (revision, node) not in self.explanations and node not in attempted]}
 
     def dispatch(self, request):
+        if request.get('action') in {'index', 'explain'}:
+            # General descriptions must never inherit or overwrite chat history.
+            # Cache writes happen inside this scope to retain the generating model.
+            with self.session.isolated():
+                return self._dispatch(request)
+        return self._dispatch(request)
+
+    def _dispatch(self, request):
         action = request.get('action')
         effort = request.get('reasoning_effort')
         if effort is not None and (not isinstance(effort, str) or not effort):

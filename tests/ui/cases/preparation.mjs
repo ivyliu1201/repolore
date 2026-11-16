@@ -114,7 +114,8 @@ test('P01 real batch HTTP prepares all nodes with fewer requests and reuses save
   await projectAction(page, '#leaveButton');
   await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  await expect(page.locator('#statusMessage')).toContainText(`${project.nodes.length} / ${project.nodes.length}`);
+  await expect(page.locator('#statusMessage')).toContainText('可以開始問答');
+  await expect(page.locator('#cacheState')).toContainText(`${project.nodes.length} / ${project.nodes.length}`);
   expect(failures).toEqual([]);
 });
 
@@ -132,7 +133,8 @@ test('P04 older workers continue using the single-node contract', async ({ page 
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   expect(requests.map(body => body.node).sort()).toEqual(project.nodes.map(node => node.id).sort());
   await expect(page.locator('#statusLine')).not.toHaveClass(/error/);
-  await expect(page.locator('#statusMessage')).toContainText(`${project.nodes.length} / ${project.nodes.length}`);
+  await expect(page.locator('#statusMessage')).toContainText('可以開始問答');
+  await expect(page.locator('#cacheState')).toContainText(`${project.nodes.length} / ${project.nodes.length}`);
 });
 
 test('U01 prepares every explanation automatically and opens prepared content without another request', async ({ page }) => {
@@ -159,7 +161,8 @@ test('U01 prepares every explanation automatically and opens prepared content wi
   expect(requests.map(r => r.node).sort()).toEqual(project.nodes.map(n => n.id).sort());
   expect(requests.every(r => r.commit === project.commit)).toBe(true);
   expect(maximum).toBe(1);
-  await expect(page.locator('#statusMessage')).toContainText(`${requests.length} / ${requests.length}`);
+  await expect(page.locator('#statusMessage')).toContainText('可以開始問答');
+  await expect(page.locator('#cacheState')).toContainText(`${requests.length} / ${requests.length}`);
   await page.getByRole('button', { name: '查看 Batch status 說明', exact: true }).click();
   await expect(page.locator('#nodeExplanation')).toContainText('已準備的節點說明。');
   expect(requests.length).toBe(project.nodes.length);
@@ -179,7 +182,8 @@ test('U01 partial failure keeps completed explanations and retries only missing 
   const { project } = await (await page.request.get('/api/project')).json();
   expect(requests.length).toBe(project.nodes.length);
   await expect(page.locator('#statusLine')).toHaveClass(/error/);
-  await expect(page.locator('#statusMessage')).toContainText('1 個未完成');
+  await expect(page.locator('#statusMessage')).toContainText('部分說明未完成');
+  await expect(page.locator('#cacheState')).toContainText('1 個未完成');
   const indexRequests = [];
   page.on('request', request => { if (request.url().endsWith('/api/index')) indexRequests.push(request); });
   await page.locator('#analysisDetails > summary').click();

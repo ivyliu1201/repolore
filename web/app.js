@@ -179,7 +179,7 @@ function closePanel() {
   requestAnimationFrame(() => {
     viewport.scrollTo(...state.mapScroll); window.scrollTo(0, state.mapPageScroll);
     if (state.detailReturnFocus?.isConnected) { state.detailReturnFocus.focus({ preventScroll: true }); return; }
-    $$(state.detailFromSupplementary ? '.supplementary-node' : '.node-explain').find(button => button.dataset.explain === state.detailTrigger)?.focus({ preventScroll: true });
+    $$(state.detailFromSupplementary ? '.supplementary-node' : '.node-explain,.catalog-explain').find(button => button.dataset.explain === state.detailTrigger && button.getClientRects().length)?.focus({ preventScroll: true });
   });
 }
 function overview() { rememberMap(); const feature = state.feature; state.selected = state.feature = state.file = state.located = null; state.view = 'mindmap'; state.panelOpen = false; showScreen('map', false); if (feature) requestAnimationFrame(() => focusNode(feature)); }

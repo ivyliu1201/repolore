@@ -43,7 +43,26 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
       }
       if (answer.risks?.length) { $('#nodeExplanation').append(textElement('h3', '限制與待確認')); answer.risks.forEach(risk => $('#nodeExplanation').append(textElement('p', risk))); }
       const citations = new Map();
-      for (const claim of answer.reading?.claims || answer.claims || []) $('#nodeExplanation').append(renderClaim(claim, answer.commit, claim.text.trim() !== answer.summary.trim(), citations));
+      const supporting = document.createElement('details'); supporting.className = 'supporting-claims';
+      supporting.append(textElement('summary', '補充說明與逐項依據'));
+      // Existing structured summaries already contain the full flow. Preserve
+      // their additional claims without presenting the same flow a second time.
+      const completeSummary = /(?:\*\*|#{1,6}\s*)[^\n]*流程|^\s*\d+[.、]\s+/m.test(answer.summary);
+      let flowList;
+      for (const claim of answer.reading?.claims || answer.claims || []) {
+        const same = answer.summary.includes(claim.text.trim());
+        if (claim.flow && !completeSummary && !same) {
+          if (!flowList) {
+            flowList = document.createElement('ol'); flowList.className = 'explanation-flow';
+            $('#nodeExplanation').append(textElement('h3', '如何運作'), flowList);
+          }
+          const step = document.createElement('li'); step.append(renderClaim(claim, answer.commit, true, citations));
+          flowList.append(step); continue;
+        }
+        const target = completeSummary && !same && claim.status !== 'Unresolved' ? supporting : $('#nodeExplanation');
+        target.append(renderClaim(claim, answer.commit, !same, citations));
+      }
+      if (supporting.children.length > 1) $('#nodeExplanation').append(supporting);
       if (answer.generation) $('#nodeExplanation').append(textElement('p', '模型：' + (answer.generation.model || '預設') + ' · 推理：' + effortLabel(answer.generation.reasoning_effort), 'answer-model'));
       // Link only exact ranges already present in the validated answer, including
       // plain-text citations from models and earlier cached prose.
@@ -92,7 +111,9 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     if (!state.project) return;
     const answers = [...state.nodes.keys()].map(id => state.explanations.get(state.project.commit + ':' + id)).filter(Boolean);
     const verified = answers.filter(answer => answer.reading?.version === 1).length;
-    $('#readingState').textContent = '目前格式已驗證 ' + verified + ' / ' + state.nodes.size + ' · 舊格式待更新 ' + (answers.length - verified) + '；格式驗證不代表已執行或每項都有流程。';
+    const features = [...state.nodes.values()].filter(node => node.type === 'Feature');
+    const missingFlows = features.filter(node => !state.explanations.get(state.project.commit + ':' + node.id)?.reading?.claims?.some(c => c.flow)).length;
+    $('#readingState').textContent = (!features.length ? '尚無可辨識功能。' : missingFlows ? missingFlows + ' 項功能尚無逐步流程。' : '功能流程已可閱讀。') + ' 目前格式已驗證 ' + verified + ' / ' + state.nodes.size + ' · 舊格式待更新 ' + (answers.length - verified) + '；格式驗證不代表已執行。';
     $('#indexButton').textContent = state.project.needs_index ? '重試索引與概述' : hasMissingExplanations() ? '重試未完成說明' : state.project.coverage?.state === 'partial' ? '重試部分解析' : '重新分析概述';
   }
   async function loadExplanation(node, commit, selection = modelSelection(state), refresh = false) {

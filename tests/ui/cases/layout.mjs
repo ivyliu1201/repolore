@@ -137,7 +137,10 @@ test('T07 R01 R02 dense maps, relations and responsive geometry', async ({ page 
     await page.route('**/api/project', route => route.fulfill({ json: { project: data } }));
     await page.reload(); await expect(page.locator('.graph-node.feature')).toHaveCount(count);
     for (const size of [{ width: 1366, height: 768 }, { width: 1780, height: 900 }, { width: 390, height: 844 }]) {
-      await page.setViewportSize(size); await page.locator('#fitMap').click(); await assertGeometry();
+      await page.setViewportSize(size);
+      // Q04 defaults to a catalog on narrow overview; explicitly inspect the graph.
+      if (size.width <= 600 && !await page.locator('#graphViewport').isVisible()) await page.locator('#toggleCatalogGraph').click();
+      await page.locator('#fitMap').click(); await assertGeometry();
       expect(parseInt(await page.locator('#zoomValue').textContent())).toBeGreaterThanOrEqual(90);
       expect(parseInt(await page.locator('#zoomValue').textContent())).toBeLessThanOrEqual(100);
       await page.screenshot({ path: info.outputPath(`map-${count}-${size.width}.png`), fullPage: true });

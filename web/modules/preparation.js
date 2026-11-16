@@ -50,7 +50,7 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
     }
     const progress = '說明快取 ' + complete + ' / ' + nodes.length;
     const completion = failures.length ? ' · ' + failures.length + ' 個未完成，可重試。' + failures[0] : ' · 快取齊全';
-    notify(progress + completion, Boolean(failures.length));
+    notify(project.needs_index ? '部分索引待完成，請查看分析狀態' : '可以開始問答' + (failures.length ? ' · 部分說明未完成，可重試' : ''), Boolean(failures.length));
     setProgress((project.needs_index ? '部分索引待完成 · ' : '目前版本 · ') + progress + completion);
     updateExplanationStatus();
     if (getContext().panelOpen) onDetailsChanged();
@@ -102,7 +102,7 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
     const complete = project.nodes.filter(node => explanations.has(commit + ':' + node.id)).length;
     const status = '說明快取 ' + complete + ' / ' + project.nodes.length + (complete === project.nodes.length ? ' · 快取齊全' : ' · 未完成，可重試');
     setProgress(status);
-    if (!getContext().busy) notify(status, complete !== project.nodes.length);
+    if (!getContext().busy) notify('可以開始問答' + (complete !== project.nodes.length ? ' · 部分說明未完成，可重試' : ''), complete !== project.nodes.length);
     resultSummary = { complete, total: project.nodes.length, failed: failures.size, seconds: (performance.now() - started) / 1000 };
     updateExplanationStatus();
   }

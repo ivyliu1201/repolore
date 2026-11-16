@@ -634,3 +634,33 @@ Windows 合成 Repository 掛載至容器 `/repository` 後，結構索引與實
 - 實際使用中 Batch-Console 的舊快取為 `流程／1．…`；原前端只移除半形句點，因此與 `<ol>` 編號重複。修正僅移除步驟開頭的半形／全形編號，保留小數數值與未編號內容，不改快取或呼叫模型。
 - spec.md §17.7 U06 先以 Playwright 重現全形編號殘留及 `3.5 MB` 被誤刪；修正後 U06 與既有 P18 流程／實作導覽共 **2 passed，12.7 秒**。證據：`artifacts/frontend/flow-numbering-red`、`flow-numbering-green`；已檢視 390px 畫面，測試亦保存 1440px 截圖。
 - JS 語法與 git diff --check 通過；確認目前 8766 服務已提供更新的 graph.js。這項修正重新整理網頁即可，不需重建後端映像。
+
+## 閱讀精簡與精確回答（2026-11-16）
+
+- 依本輪使用者採納的畫面建議、回答品質改善與「所有 Prompt 精確表達、優先使用專有名詞」要求完成；行為與驗收見 spec.md §17.8 Q01～Q05。由主 agent 依序實作，未委派、commit 或 push。
+- 共用 system Prompt 管理所有模式（含 prepare、批次、CLI 與修正回合）的精確術語、條件／結果、證據不足與內容去重；各任務 Prompt 移除衝突要求。一般問題精簡，小修改只保留必要／條件式候選與驗證，複雜流程及必要限制仍完整。
+- 概述、單項與批次說明使用獨立模型脈絡；完成或失敗均還原聊天 thread、模型選擇與來源紀錄。既有 prepare 本身已隔離。未改資料契約、來源驗證與唯讀界線。
+- 畫面呈現一次用途與流程；舊版完整摘要保留、補充依據收合，逐字已包含於摘要的 claim 只補引用。多來源可展開精確路徑／行號並開啟完整來源；不以相似度刪除事實。窄畫面先顯示功能清單，可切回關係圖；入口改為「查看流程／查看說明」，常駐狀態與詳細計數分開。舊概述解析警語標為歷史備註，目前狀態依 coverage。
+
+### 實際模型與 Playwright 操作
+
+- 目標為 Batch-Console commit `108c62653a306cf8ca67c6a6031707c44b014c9a`，使用 GPT-6.1-Sol／預設推理。8774 測試服務使用獨立 volume `pua-reading-precision-20261116`，從既有快取複本開始；作業系統選檔為受控 picker，其餘是真實 HTTP、Docker、SDK 與模型。**這是暖快取驗收，沒有重新驗收全量冷啟動。**
+- 先提出「刪除審核、保留主管角色」，再更新「檔案作業／建立上傳批次」說明：新說明有 7 個具名且附證據的步驟，未混入先前修改需求。回到聊天追問，模型精確回答「刪除：審核功能。保留：主管角色。」證明通用說明隔離後仍能延續原對話。
+- 同題入門回答可見字元由基準 1,011 降為 334；小範圍修改建議由 1,309 降為 718。數值是單次畫面文字比較，不代表固定輸出長度或模型品質統計。保留 `completeUpload`、`reviewing`、`persistOperation`、`IndexedDB` 等實際識別字與語意，沒有只用「相關處理」取代條件與行為。
+- 實際操作 1440×960 與 390×844：手機第一屏可見功能入口、開啟功能流程／說明、展開分組引用、進完整來源再返回均完成；檢視桌面與手機截圖，pageerror 為 0。
+- 真實呼叫共 5 題聊天及 1 次功能說明更新；最終入門 32.286 秒、小修改 40.159 秒、說明更新 73.778 秒、脈絡追問 9.429 秒。第一題初稿仍重述閱讀順序，補強 Prompt 與逐字引用去重後另開新對話驗收最終版本。
+- 證據：`artifacts/reading-precision/live/results.json`、`http-timings.jsonl`、`q1-final.txt`、`q4-small-change.txt`、`final-explanation.txt`、`q3-followup.txt`；截圖 `final-answer-desktop.png`、`final-answer-mobile.png`、`mobile-catalog.png`、`final-explanation-desktop.png`、`final-explanation-mobile.png`、`source.png`。
+
+### 自動驗證與交付狀態
+
+| 驗證 | 實際結果與證據 |
+| --- | --- |
+| Python 相關回歸 | 104 項合計通過。`artifacts/reading-precision/backend-final.xml` 記錄 103 passed／1 failed，該項以外部獨立暫存目錄補驗通過（`backend-http.xml`）。 |
+| 隔離回歸 | 新增 6 項通用說明隔離的成功／失敗情境，先重現承接聊天 thread 的失敗，再驗證修正後原 thread、回呼、來源紀錄與模型設定還原。單項更新不再改寫聊天推理設定，對應測試依新行為調整。 |
+| Playwright 完整回歸首輪 | 發現的 72 項為 66 passed／6 failed，見 `artifacts/frontend/reading-precision-regression/playwright.json`。4 項仍把詳細快取計數斷言放在主狀態，1 項等待文案未區分尚未收到模型進度，1 項發現手機關閉說明未還原焦點。前 5 項更新為新規格的精確斷言；焦點問題修正產品並補手機回歸。 |
+| Playwright 最終定向回歸 | **17 passed，2.3 分鐘**，見 `artifacts/frontend/reading-precision-final/playwright.json`。涵蓋首輪所有失敗、密集關係圖／窄畫面導覽、來源錯版拒絕、等待摘要、流程編號、新增 Q01／Q03／Q04／Q05；先前另有 6 項通過（`reading-precision-targeted2`）。未受後續修改影響的完整回歸結果沿用，沒有宣稱重跑全套 73 項。 |
+| 靜態檢查與建置 | Python 編譯、修改的 JavaScript 語法及 `git diff --check` 通過。Docker 映像 `pua-mvp:local`／`pua-mvp:reading-precision` 已重建，沿用快取依賴，未新增或升級第三方依賴。 |
+
+- Python 初始預設 Temp 的既有 ACL 錯誤不屬產品失敗；改用專案內 basetemp 後，「無效資料夾」測試因位於 Git 子目錄而失去測試前提，最終使用外部目錄驗證，未修改產品資料夾檢查。UI 取消連線時仍有既有 ConnectionAbortedError 診斷，未擴張修改無關 HTTP 行為。
+- 真實測試瀏覽器、8774 服務與隔離 worker 已正常停止；保留測試 volume 及證據，使用者原有 8766 服務與 worker 未停止。Batch-Console HEAD 與既有 README／索引檔／截圖差異保持不變。
+- Q01～Q05 完成後移除本輪 task.md。既有執行中的 worker 需離開再重新選取專案才能載入新後端及 Prompt；前端重新整理即可。舊快取保持可讀，對目標功能按「更新流程說明」才重新生成，沒有自動全量重建。

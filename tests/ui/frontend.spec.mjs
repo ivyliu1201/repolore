@@ -10,5 +10,6 @@ import './cases/models.mjs';
 import './cases/layout.mjs';
 import './cases/round2.mjs';
 import './cases/first-use.mjs';
+import './cases/precision.mjs';
 
 test.beforeEach(resetConversation);

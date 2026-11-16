@@ -206,7 +206,8 @@ test('T04 R14 R15 R19 immediate keyboard submission and growing composer', async
   await page.route('**/api/ask', async route => { await waiting; await route.continue(); });
   await input.press('Enter');
   await expect(page.locator('.user-question')).toContainText('這個函式回傳什麼？');
-  await expect(page.locator('.agent-answer')).toContainText('正在分析');
+  // The intercepted request has not reached the model; U03 reports no progress yet.
+  await expect(page.locator('.pending-answer')).toContainText('問題已送出，等待查證進度回報');
   await expect(input).toHaveValue('');
   release();
   await expect(page.locator('.agent-answer')).toContainText('Batch status returns ready.');

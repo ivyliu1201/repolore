@@ -9,6 +9,57 @@ from tests.test_models import ModelBackend
 from tests.test_web import prepare
 
 
+@pytest.mark.parametrize('action', ['explain', 'batch', 'overview'])
+@pytest.mark.parametrize('fail', [False, True])
+def test_reusable_analysis_does_not_inherit_or_replace_chat(repository, action, fail):
+    class ThreadBackend(ModelBackend):
+        def __init__(self):
+            super().__init__()
+            self.thread_id = None
+            self.incoming = []
+            self.fail_analysis = False
+
+        def run(self, mode, question, tools, model=None):
+            self.incoming.append((mode, self.thread_id))
+            if not self.thread_id:
+                self.thread_id = 'thread-' + str(len(self.incoming))
+            if self.on_thread:
+                self.on_thread(self.thread_id)
+            if self.fail_analysis and mode != 'chat':
+                raise RuntimeError('analysis failed')
+            return super().run(mode, question, tools, model)
+
+    backend = ThreadBackend()
+    project, sha = prepare(repository, backend)
+    try:
+        project.dispatch({'action': 'index'})
+        project.dispatch({'action': 'ask', 'question': '刪除審核功能'})
+        chat_thread = backend.thread_id
+        original_log = project.session._temporary.name
+        with Storage(repository[1]) as store:
+            saved = store.current_conversation(str(repository[0].resolve()))
+        node = next(n for n in project.project()['nodes'] if n['type'] == 'Symbol')
+        request = {'action': 'index', 'refresh_overview': True} if action == 'overview' else {
+            'action': 'explain', 'commit': sha,
+            **({'nodes': [node['id']]} if action == 'batch' else {'node': node['id'], 'refresh': True})}
+        backend.fail_analysis = fail
+        if fail and action != 'batch':
+            with pytest.raises(RuntimeError, match='analysis failed'):
+                project.dispatch(request)
+        else:
+            project.dispatch(request)
+        assert backend.incoming[-1][1] is None
+        assert backend.thread_id == chat_thread
+        assert project.session._temporary.name == original_log
+        with Storage(repository[1]) as store:
+            assert store.current_conversation(str(repository[0].resolve()))['thread_id'] == saved['thread_id']
+        backend.fail_analysis = False
+        project.dispatch({'action': 'ask', 'question': '延續剛才的需求'})
+        assert backend.incoming[-1] == ('chat', chat_thread)
+    finally:
+        project.close()
+
+
 def test_question_progress_counts_only_current_reads_and_hides_completed(repository):
     entered, release = threading.Event(), threading.Event()
     class ReadingBackend(ModelBackend):

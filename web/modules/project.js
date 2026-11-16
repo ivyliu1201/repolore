@@ -45,7 +45,14 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     $('#leaveButton').hidden = !project; $('#indexButton').hidden = !project;
     $('#indexButton').textContent = project?.needs_index ? '重試索引與概述' : '重新分析概述';
     $('#projectCommit').textContent = project?.commit?.slice(0, 12) || '尚未索引'; $('#projectCommit').title = project?.commit || '';
-    markdown($('.project-description'), project?.overview?.summary || (project?.commit ? '概述尚未完成。' : '建立索引中。'));
+    const description = project?.overview?.summary || (project?.commit ? '概述尚未完成。' : '建立索引中。');
+    const introduction = description.split(/(?<=[。！？])\s*/u)[0];
+    markdown($('.project-description'), introduction);
+    markdown($('#overviewFull'), description === introduction ? '' : description);
+    const analysisRisk = risk => /索引|解析器|解析不完整|靜態關係/.test(risk);
+    const productRisks = (project?.overview?.risks || []).filter(risk => !analysisRisk(risk));
+    $('#overviewRisks').replaceChildren(...productRisks.slice(1).map(risk => textElement('p', risk)));
+    $('#overviewMore').hidden = description === introduction && productRisks.length < 2;
     $('#techStack').replaceChildren();
     const tech = (project?.overview?.claims || []).filter(claim => /^技術棧[／/]/.test(claim.text) && claim.evidence?.length && claim.status !== 'Unresolved');
     const colors = { python: '#326b96', java: '#a54f11', javascript: '#665900', typescript: '#2666a0', vue: '#237753', 'vue 3': '#237753', spring: '#427b22', sqlite: '#176086', postgresql: '#355f83', fastapi: '#007d70', docker: '#166ba0' };
@@ -78,7 +85,7 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     $('#coverageNotice').textContent = coverage?.errors.length || coverage?.excluded.some(item => /\.(vue|py|java|[cm]?[jt]sx?)$/i.test(item.path)) ? '功能辨識不完整：部分程式未納入分析。' : project?.needs_index || coverage?.state === 'partial' || coverage?.semantic_state === 'failed' ? '分析尚未完整或版本待更新，請查看分析狀態。' : '';
     const notice = $('#coverageNotice');
     if (changedVersion) notice.append(textElement('p', '專案版本已更新，舊圖譜與來源定位已清除；歷史回答仍保留原版本。'));
-    for (const risk of project?.overview?.risks || []) notice.append(textElement('p', risk));
+    if (productRisks.length) notice.append(textElement('p', productRisks[0]));
     // Global coverage details and supplementation instructions live in the
     // existing analysis panel; local overview risks remain visible here.
     renderCoverage(); if (oldCommit !== project?.commit || !state.panelOpen) renderDetails(); showScreen(state.screen, false);
@@ -94,6 +101,12 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     for (const item of [...coverage.errors, ...coverage.excluded]) list.append(textElement('li', item.path + ' — ' + item.reason));
     for (const limitation of coverage.limitations) list.append(textElement('li', limitation));
     details.append(list); container.append(details);
+    const archived = (state.project.overview?.risks || []).filter(risk => /索引|解析器|解析不完整|靜態關係/.test(risk));
+    if (archived.length) {
+      const previous = document.createElement('details');
+      previous.append(textElement('summary', '概述生成時的分析備註（非目前狀態）'));
+      archived.forEach(risk => previous.append(textElement('p', risk))); container.append(previous);
+    }
     container.append(textElement('p', '索引與語意查詢完成不代表全部功能、畫面或執行結果已確認。'));
     if (coverage.errors.length || coverage.excluded.length) container.append(textElement('p', '專案級缺口：不能僅憑排除檔名判定特定功能的影響。可自行新增不含機密的說明文件並提交，再檢查更新；文件支持不代表實作已確認。'));
   }
