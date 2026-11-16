@@ -515,3 +515,93 @@ Windows 合成 Repository 掛載至容器 `/repository` 後，結構索引與實
 - 兩個被分析專案的 HEAD、status 與 tracked diff 雜湊均保持原樣，來源及容器根目錄唯讀（source-final-verification.json）；未修改或執行目標專案、未讀排除來源、未新增依賴、未 commit／push／部署。
 - E01～E07 分別由 T01 恢復、T02 完整答案、T03 聚焦圖、T04 優先準備、T05 單項更新、T06 回答影響圖、T07 入口精簡處理；A01～A15、必要效能及真實旅程完成。T08／T09 結果已移入正式文件，task.md 依使用者指示刪除。
 - 最後 JS 語法、Python compileall 與 git diff --check 通過（final-checks.json）；兩個測試 port 8767／8772 無 listener。本輪瀏覽器、前景測試服務與 worker 已正常關閉，只保留原使用者 worker pua-web-session-52751b53c3b4；原有與測試資料 volume、登入及證據均保留。
+
+## 架構整理與原型清理（2026-11-16）
+
+使用者確認收斂後目錄方案及清理範圍後實作。責任及前後對照見 [架構文件](architecture.md#本次目錄調整對照2026-11-16)，行為仍以 spec.md 為準。
+
+### 範圍與相容性
+
+- 拆出 workspace/http、coordinator、cache、readers；保留 `app.main`、`app.web`、`app.web_worker`、`app.tools` 命令及已使用的 Python 入口。web_bridge／folder_picker 保留原位。
+- 快取接收明確版本、來源、答案與生成資訊，不依賴 WebProject。既有 JSON 路徑、SQLite schema、prompt／parser／analysis 版本及模型優先序不變。
+- 前端 preparation 管回合與重試，UI 透過回呼更新；graph-data 接收資料並回傳投影，不修改圖。閱讀恢復留在 app.js。
+- 原有 56 項 UI 情境移至七個 cases 檔，共用初始化留在 helpers；50 段原始測試宣告（含參數化案例）完整搬移，紀錄於 `artifacts/refactor-20261116/ui-split.json`。另外補四項無 DOM 的資料／準備邊界驗證。
+- HTML、Dockerfile、pyproject、config、spec、Docker bridge 與選檔程式未變。Workspace／CancelledOperation AST 與原版一致；HTTP 除明列兩個新靜態模組外一致。CSS 僅加責任區段註解，所有規則、值及順序一致。
+
+### 實際驗證
+
+以下路徑以 `artifacts/refactor-20261116/` 為基準，UI 報告另列。
+
+| 驗證 | 結果／證據 |
+| --- | --- |
+| 原 Python 基線 | 原有 154 項分批通過：132 passed；22 項 setup error 修正執行目錄後 20 passed，再隔離兩項非 Git 目錄案例 2 passed。`baseline-pytest.xml`、`baseline-recheck.xml`、`baseline-isolated.xml` |
+| 新增 worker 唯讀入口基線 | 1 passed：真實子程序 `--conversation` 不改 pending／資料庫，`--source` 固定 commit 且不混入未提交內容；`readonly-before-fixed.xml` |
+| 原 UI 基線 | 可見 Chromium、單 worker，56 passed，8.3 分鐘；`artifacts/frontend/refactor-baseline/playwright.json` |
+| 後端定向 | Python 57 passed，100.73 秒；`backend-pytest.xml`。重整／批次／前景優先 UI 3 passed；`artifacts/frontend/refactor-backend/playwright.json` |
+| 前端定向 | 首輪 4 passed／2 failed；本次抽取的變數遮蔽造成說明未更新，修正後受影響 2 passed；`artifacts/frontend/refactor-frontend*/playwright.json`。未放寬斷言 |
+| 主機完整 Python | 155 passed，213.48 秒；`final-pytest.xml` |
+| 最終完整 UI／資料測試 | 60 passed，8.8 分鐘：原有 56 項 UI＋4 項無 DOM 測試，無 skipped；`artifacts/frontend/refactor-final/playwright.json`。涵蓋五種規格尺寸，並人工檢視窄圖、窄問答及桌面說明截圖 |
+| Docker 完整 Python | 155 passed，50.32 秒；網路關閉、容器根目錄唯讀；`docker-pytest.xml` |
+| Docker 建置與入口 | `pua-mvp:refactor-check` 建置成功，依賴安裝層均為 cached；CLI／web `--help` 正常，worker 子程序由上述測試覆蓋 |
+| Docker 來源隔離 | 新驗證映像實際掛載合成來源唯讀，寫入遭拒，外部索引保存成功，來源 HEAD／狀態／內容不變；`docker-readonly.json` |
+| 靜態核對 | Python AST、所有正式 JS／UI 腳本語法、Workspace AST 等價及受保護檔案核對通過；`static-checks.json`、`extraction-checks.json` |
+
+- Docker 驗證映像 ID：`sha256:7a7ad2e44ce3dc56cb0868f9b15896d6d6a45f735045eea5c5159d2ed3ae3614`。既有 `pua-mvp:local` 與使用者服務未被替換或重啟；要使用新程式仍依 README 重建正式本機映像並重啟服務。
+- 此輪為結構相容性驗證，模型使用既有替身；未重新執行真實 SDK 問答或冷／暖效能量測，不將歷史模型結果冒稱本輪結果。
+- Python 基線首次錯誤是執行命令未先建立 basetemp 的父目錄；補驗兩項失敗是把無效 Git 路徑 fixture 放在本專案 Git 範圍內，改用專案外暫存區後通過。新增子程序測試首次遇 Windows 預設輸出編碼，測試環境明確指定 UTF-8 後通過。均未修改產品行為來遷就測試。
+- 重整／取消時的 HTTP ConnectionAbortedError 在基線及重構後均可觀察；它來自已中斷的瀏覽器連線，未因此修改無關錯誤處理。
+- 全套通過後僅修正 CSS 區段註解的標點與位置，去除註解後再次核對原有規則和值完全一致，未重跑無受影響的 UI。
+
+### 清理與限制
+
+- 已移除 `prototypes/project-reading/` 五個版控歷史檔案及空目錄；正式程式／測試／Docker 均無依賴，歷史可從 Git 查回。
+- 已清除 app／tests 範圍內 59 個 `.pyc` 及六個空 `__pycache__` 目錄；未清理虛擬環境、artifacts、docs、工具資料或 Docker volume。
+- 清理複合命令曾在建立程序前收到 `blocked by policy`，未執行；依既有診斷規則改用明列檔案的刪除與空目錄刪除完成，未修改政策或使用其他 shell 隱藏刪除範圍。
+- `.pytest_cache/` 起初遭 Windows 拒絕存取；後續依使用者授權，透過 Windows UAC 管理員程序修復該目錄後完成清理。原擁有者為 `CodexSandboxOffline`，DACL 停用繼承，僅允許擁有者、SYSTEM 與管理員存取，因此目前帳號 `fanny` 無法讀取或刪除。
+- 已確認快取不是連結，逐項清除五個快取檔案與三個空目錄；驗證 `.pytest_cache/` 不存在、專案根目錄 ACL 與處理前一致。未修改系統政策或 PowerShell 執行原則。證據見 `artifacts/refactor-20261116/pytest-cache-acl-before.json`、`pytest-cache-cleanup.json`。
+- 清理完成後移除已結案的 `task.md`。本次僅處理快取與紀錄，沿用上列仍有效的測試結果；pytest 可在日後執行時重建快取。
+
+## 第二輪評估建議實作（2026-11-16）
+
+- 依使用者指定 session `01a1e36a-359a-7fe1-8b51-d58c7cfcdff5` 最後六項建議實作；行為及驗收以 spec.md §17.6 R01～R06 為準。保留開始前的架構整理差異，本輪不委派、不安裝依賴、不 commit 或部署。
+- 候選來源／符號錯誤回饋同一模型對話，最多一次修正並完整再驗證；原回合最多180秒、修正最多90秒。新檔案與方法留在建議，排除來源留在限制，不放寬來源驗證。
+- 一般問答不再修改概述狀態；重開時可由既有成功概述修復舊失敗狀態。背景準備縮小群組，回答後保留10秒追問空檔。
+- 功能／影響圖收合全域概述，先呈現分類與圖，候選詳情可選取或展開。匯入關係合併呈現並保留符號／別名；舊索引無該欄位時明示缺口，不強制重建。精確相同來源不重列；一般答案以同版本、具名且唯一的來源配對提供方法定位及返回回答。
+
+### 自動化與真實問答
+
+| 驗證 | 實際結果／證據 |
+| --- | --- |
+| Docker 完整 Python | 161 passed，42.92秒；`artifacts/round2-fixes/docker-python.xml`。之後候選回饋安全原因等定向7項通過；批次上限改16後34項通過。 |
+| 主機 Python | 全套159 passed／2個CLI舊狀態斷言失敗，依R02更新後定向7項通過；首次預設暫存目錄遭WinError5，改用專案外新暫存目錄，未改ACL。 |
+| 完整 Playwright | 65項首輪63 passed／2 failed；一項舊斷言仍期待重複來源，另一項匯入展開仍重列commit。修正後相關情境均重跑通過；不是一次65 passed的全套結果。證據：`artifacts/frontend/round2-full`、`round2-final-targeted`、`round2-final-display`。 |
+| 新情境 | 修正候選後只保存一次回答、失敗題不污染概述、16筆匯入保持底層完整、來源去重、一般答案唯一方法配對與來源／回答往返、10秒立即追問空檔均通過。 |
+| 視覺檢查 | 已實際檢視桌面真實影響圖與方法定位，以及最後390px影響圖；分類與首張候選卡片在可視區，詳情可達。 |
+| 真實 SDK 新增／刪除／方法 | personal-accounting-app 固定 commit `85550ae8b7fb1c620f8e05d71d9da62886030474`，gpt-6.1-sol／預設：CSV新增155.010秒／6候選，移除AI150.053秒／13候選，createBatchTransactions說明36.781秒。三題皆完成、概述保持完成、頁面錯誤0，影響圖／方法定位及返回通過。 |
+
+- 真實問答使用舊評估真實快取的獨立volume複本，不當作冷啟動；本次模型直接生成合法候選，未觸發修正。修正與失敗情境由後端及真實HTTP的受控模型覆蓋，不冒稱真實服務曾回傳同樣故障。
+- 已閱讀三題回答及候選：新檔案留在建議，App.vue排除限制保留，移除AI沒有要求刪歷史資料。證據：`artifacts/round2-fixes/live-answers.json`、`live-errors.json`、`live-impact-0.png`、`live-impact-1.png`、`live-method.png`。
+- 首次每組8個的冷測未達門檻：600.167秒完成194／245，51待處理、0失敗。16個搭配600行／32000bytes亦未達門檻：600.291秒完成239／245，6待處理，一項驗證錯誤已重試成功。兩者不計通過；縮小來源額度增加了回合，最終保留每組最多16個、恢復原有1200行／64000bytes，核心功能仍最多4個，兩個獨立背景session。
+
+### 最終冷／暖效能
+
+固定 Batch-Console commit `108c62653a306cf8ca67c6a6031707c44b014c9a`、gpt-6.1-sol／預設，三個新volume依序執行，期間沒有其他真實模型測試；使用同一最終產品映像。時間以選取專案到完整集合保存並可讀計算，沒有以問答提早可用替代完成。
+
+| 輪次 | 完成集合 | 冷啟動秒 | 概述可讀秒 | 指定功能可讀秒 | 暖重開秒 | 暖模型增加 |
+| --- | --- | --- | --- | --- | --- | --- |
+| balanced16-1 | 244／244 | 534.022 | 127.294 | 167.111 | 4.567 | 0 |
+| balanced16-2 | 244／244 | 517.725 | 127.704 | 166.585 | 4.116 | 0 |
+| balanced16-3 | 250／250 | 588.702 | 126.473 | 204.488 | 4.182 | 0 |
+
+- 三輪均符合≤600秒、暖重開≤10秒且零新增模型回合；頁面錯誤及節點驗證失敗均為0。237個靜態節點相同，模型功能為7／7／13，因此逐輪核對實際集合，不以固定分母略過功能。
+- 第一輪冷啟動已完成後，暖測因測試未先關閉說明dialog而被遮罩擋住。測試補上Escape，使用同volume補驗，冷資料不重跑、不覆寫。第一次result.json保留原始腳本失敗，彙整明確區分冷啟動成功與暖測操作失敗；補驗前後模型總回合均15。
+- 證據：`artifacts/round2-fixes/performance.json`、`balanced16-1`～`balanced16-3`及`balanced16-1-warm`內的result／project／answers／timings與截圖。最終映像config ID `sha256:8f4c2c547f1619e6bd6be6bf0600188fa4e959c086249a91edebfb7205689855`；後續只有驗收腳本關閉dialog及文件修改，產品程式未變。
+- 三個樣本不是p95，也不保證其他專案或未來模型延遲。背景回合仍可能等待約一分鐘；本輪不宣稱即時中斷已開始的模型回合。
+
+### 真實背景追問與交付
+
+- 從記帳專案真實快取的隔離複本移除64筆說明，466／530開始。第一題在非快取背景回合開始後送出，等待57.286秒、回答33.421秒；立即追問等待0.000451秒、回答10.802秒，兩題皆完成。
+- 事件時間核對：首個背景請求6.553秒、首題7.738秒、追問100.232秒、下一背景請求121.110秒。兩題之間沒有啟動新背景回合，追問完成後約10秒恢復；最後530／530完成、頁面錯誤0。證據：`artifacts/round2-fixes/followup.json`、`followup.png`。這是本輪實測，沒有把不同專案／問題的舊130秒等待當作可直接比較的基準。
+- 已檢視最後追問畫面與答案，保留三個閱讀步驟；來源與完整分析仍可展開。方法原題四段與來源已由前述真實問答／方法往返驗證。
+- 最後JS語法、git diff --check及批次34項回歸通過。完整Python與UI結果沿用上表有效證據，沒有將定向補驗宣稱新的一次全套通過。
+- 六項R01～R06及必要效能驗收完成；紀錄移入本文件後移除`task.md`。測試服務及測試worker正常關閉，保留證據與測試volume；既有使用者worker、正式`pua-mvp:local`映像未替換。使用更新程式仍須依README重建正式本機映像並重啟服務。

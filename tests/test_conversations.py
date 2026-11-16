@@ -9,6 +9,44 @@ from tests.test_models import ModelBackend
 from tests.test_web import prepare
 
 
+def test_worker_readonly_cli_preserves_pending_and_fixed_source(repository):
+    """Both independent worker flags must preserve persisted state and wire data."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    project, sha = prepare(repository, ModelBackend())
+    repo, database, write, _, _ = repository
+    try:
+        project.dispatch({'action': 'index'})
+        project.dispatch({'action': 'ask', 'question': 'History', 'message_id': 'history'})
+        with Storage(database) as store:
+            conversation = store.current_conversation(str(repo.resolve()))
+            store.begin_message(conversation['id'], 'pending', 'Still working', None, sha, None)
+            expected = store.messages(conversation['id'])
+        before = database.read_bytes()
+        command = [sys.executable, '-B', '-m', 'app.web_worker', str(repo), '--database', str(database)]
+        env = {**os.environ, 'PYTHONIOENCODING': 'utf-8'}
+        result = subprocess.run([*command, '--conversation'], capture_output=True, text=True, encoding='utf-8', env=env, timeout=30)
+        assert result.returncode == 0, result.stderr
+        payload = json.loads(result.stdout)
+        assert payload['ok'] is True
+        assert payload['conversation']['messages'] == expected
+        assert payload['conversation']['messages'][-1]['status'] == 'pending'
+        assert 'thread_id' not in payload['conversation']
+        write('service.py', 'UNCOMMITTED_SENTINEL\n')
+        source = subprocess.run([*command, '--source'], input=json.dumps({'commit': sha, 'path': 'service.py', 'start': 1, 'end': 2}),
+                                capture_output=True, text=True, encoding='utf-8', env=env, timeout=30)
+        assert source.returncode == 0, source.stderr
+        payload = json.loads(source.stdout)
+        assert payload['ok'] is True and payload['commit'] == sha
+        assert "return 'ready'" in payload['text'] and 'UNCOMMITTED_SENTINEL' not in payload['text']
+        assert database.read_bytes() == before
+    finally:
+        project.close()
+
+
 def test_live_conversation_read_does_not_wait_or_repeat_running_message(repository):
     from app.web import Workspace
     entered, release = threading.Event(), threading.Event()

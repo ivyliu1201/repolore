@@ -11,6 +11,7 @@ PROMPTS = {
     'explain-batch': 'tasks/explain-batch.md',
     'prepare': 'tasks/prepare.md',
     'chat-context': 'tasks/chat-context.md',
+    'repair-candidates': 'tasks/repair-candidates.md',
 }
 
 

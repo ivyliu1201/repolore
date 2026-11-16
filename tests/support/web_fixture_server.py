@@ -35,6 +35,10 @@ class UIBackend(Backend):
             for item in ([entry['answer'] for entry in answer['answers']] if mode == 'explain_batch' else [answer]):
                 item['summary'] = '**這個方法是什麼**\n取得批次狀態。\n\n**資料輸入**\n無輸入參數。\n\n**資料輸出**\n回傳 ready 字串。\n\n**處理流程**\n1. 進入方法。\n2. 回傳固定狀態。'
         if mode == 'chat':
+            if '候選修正' in question and '唯一一次自動修正' not in question:
+                answer['candidates'] = [{'path': 'new-export.py', 'symbol': '', 'classification': '可能修改',
+                                         'reason': '建議新增', 'evidence': [{'path': 'service.py', 'start': 1, 'end': 2}]}]
+                return answer
             answer['risks'] = ['此測試只涵蓋固定狀態，未確認外部服務。']
             if '新增' in question or '刪除' in question:
                 for path in ['README.md', 'test_service.py']:

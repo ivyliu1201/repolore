@@ -6,6 +6,30 @@
 
 原 MVP 後端的 43 項離線測試與 Python／Java／Vue 真實 SDK 情境保留於 [歷史驗證紀錄](docs/verification.md)。先前 Windows 原生 Tree-sitter 曾遭封鎖；2026-11-13 本次原生測試已可執行，未變更安全政策。歷史診斷見 [Windows 解析器診斷](docs/windows-parser-approval.md)。
 
+## 開發導覽
+
+| 要調整的內容 | 程式入口 |
+| --- | --- |
+| CLI／網頁啟動 | `app/main.py`、`app/web.py`；原命令保持 |
+| HTTP／切換專案與排程 | `app/workspace/http.py`、`coordinator.py` |
+| worker／Docker 傳輸 | `app/web_worker.py`、`app/web_bridge.py` |
+| 說明快取／獨立唯讀查詢 | `app/workspace/cache.py`、`readers.py` |
+| 模型、Prompt、回答驗證 | `app/agent/`、`prompts/` |
+| Git、索引與語言解析 | `app/repository.py`、`app/indexer.py`、`app/parsers/` |
+| 畫面、說明準備與圖資料 | `web/app.js`、`web/modules/`；樣式在 `web/style.css` |
+| 回歸與真實驗收 | `tests/test_*.py`、`tests/ui/cases/`、`tests/live/` |
+
+責任、資料流與修改邊界見 [架構文件](docs/architecture.md)。設定留在 `config/`，測試產物留在忽略版控的 `artifacts/`；舊設計原型已移除，正式畫面以 `web/` 為準。
+
+本機離線回歸沿用既有環境，不需新增依賴：
+
+```powershell
+./.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider
+node C:/Users/fanny/node_modules/@playwright/test/cli.js test --config tests/ui/playwright.config.mjs
+```
+
+Playwright 沿用本機既有安裝；其他環境可用 `PUA_PLAYWRIGHT_RUNTIME` 指定已安裝的 `@playwright/test`，並使用該安裝的 CLI。UI 驗證使用可見 Chromium、單 worker，透過合成專案與模型替身操作真實 HTTP／SQLite；真實 SDK 驗收另外執行，不混同結果。
+
 ## 本機網頁
 
 使用既有 Docker 映像與登入 volume。更新 Python 或 Prompt 後需重新建置映像並重新選取專案以建立新 worker；主機 HTTP 程式有改動時再重啟服務。前端靜態檔重新整理即載入，只刷新瀏覽器不會更新執行中的 worker。
@@ -136,7 +160,7 @@ python -m venv .venv
 - `Inferred`：有來源支持的推論。模型提出的功能與修改建議以此狀態保存，不會因進入索引就變成確定事實。
 - `Unresolved`：資料不足，仍需確認。
 
-`state` 表示結構解析為 `complete` 或 `partial`；`semantic_state` 表示最近一次語意分析為 `pending`、`complete` 或 `failed`。語意分析完成表示該次查詢已成功驗證及保存，並不表示已理解全部程式。請同時看 `errors`、`excluded` 與 `limitations`。
+`state` 表示結構解析為 `complete` 或 `partial`；`semantic_state` 表示專案概述為 `pending`、`complete` 或 `failed`，單題問答與節點說明不改寫它。概述完成不表示已理解全部程式；各題及節點另有完成／失敗狀態。請同時看 `errors`、`excluded` 與 `limitations`；正式行為見 [spec.md §17.6](spec.md#176-第二輪評估改善2026-11-16)。
 
 模型失敗時仍保留有效結構索引，可先執行 `status` 查看，排除登入或連線問題後重試。解析器無法載入時停止該次更新，不把舊索引冒充成新版本。
 

@@ -3,13 +3,15 @@ from pathlib import Path
 import json
 import tempfile
 from app.graph import add_features
-from app.indexer import Repository, index_repository, status_summary
+from app.indexer import index_repository, status_summary
+from app.repository import Repository
 from app.storage import Storage
 from app.tools import SourceTools
 from app.settings import resolve_model
 from .codex_backend import CodexBackend
-from .validation import validate_answer, reading_context
+from .validation import CandidateValidationError, validate_answer, reading_context
 from .models import validate_effort
+from .prompt_loader import load_prompt
 from .explanations import node_prompt, validate_explanations, preparation_prompt, expand_preparation
 from .telemetry import Timings
 
@@ -123,18 +125,28 @@ class AgentSession:
                     with log.open('rb') as stream:
                         self.analysis_paths.update(json.loads(line)['path'] for line in stream if line.strip())
                 return result
-            answer = validate_answer(response, tools)
+            try:
+                answer = validate_answer(response, tools)
+            except CandidateValidationError as error:
+                # One repair turn in the same conversation, pinned to the same
+                # snapshot and options. Never publish or silently drop bad items.
+                correction = load_prompt('repair-candidates', question=question, errors=str(error))
+                repair_options = {**options, **({'timeout_seconds': 90} if isinstance(backend, CodexBackend) else {})}
+                with self.timings.measure('model', mode=mode, commit=revision, repair=True,
+                                          model=model, reasoning_effort=reasoning_effort, tokens=None):
+                    response = backend.run(mode, correction, tools, **repair_options)
+                answer = validate_answer(response, tools)
             if self.on_model and self.model:
                 self.on_model(self.model)
             with Storage(self.database) as store:
                 snapshot = store.snapshot(str(self.repository.root), revision)
                 if mode == 'overview':
                     add_features(snapshot, answer["features"])
-                snapshot["semantic_state"] = "complete"
-                store.save(snapshot, select=False)
+                    snapshot["semantic_state"] = "complete"
+                    store.save(snapshot, select=False)
             return answer_result(answer, question, snapshot)
         except Exception:
-            if mode in {'explain_batch', 'prepare'}:
+            if mode != 'overview':
                 raise
             with Storage(self.database) as store:
                 snapshot = store.snapshot(str(self.repository.root), revision)

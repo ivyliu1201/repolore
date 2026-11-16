@@ -27,6 +27,8 @@ def test_python_indexes_commit_not_dirty_files_and_persists(repository):
         calls = [edge for edge in snapshot["edges"] if edge["type"] == "CALLS"]
         assert len(calls) == 1 and calls[0]["status"] == "Verified"
         assert calls[0]["line"] == 4
+        imports = [edge for edge in snapshot['edges'] if edge['type'] == 'IMPORTS']
+        assert [(edge['symbol'], edge['alias']) for edge in imports] == [('batch_status', 'batch_status')]
     assert git("diff", "--cached", "--name-only") == "service.py"
 
 

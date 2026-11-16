@@ -7,14 +7,18 @@
 
 | 位置 | 責任 |
 | --- | --- |
-| `app/main.py`、`app/web.py`、`app/tools.py` | CLI、loopback HTTP、六個 MCP 查詢入口。HTTP 保留同源檢查；問答序列執行，允許一個前景問題在已開始的最多兩個說明回合結束後優先執行；來源獨立唯讀。返回／更換獨立停止工作，短狀態鎖與 session_id 隔離過期請求及回應。 |
+| `app/main.py`、`app/web.py`、`app/tools.py` | CLI、loopback HTTP、六個 MCP 查詢入口；既有命令及公開入口保留。 |
+| `app/workspace/http.py` | HTTP 請求轉換、回應及明列的靜態資產；同源、安全標頭與錯誤對應保持。只透過 Workspace 執行操作。 |
+| `app/workspace/coordinator.py` | Workspace 與 CancelledOperation。問答序列執行，前景問題在已開始的最多兩個說明回合結束後優先；返回／更換獨立停止工作，短狀態鎖與 session_id 隔離過期請求及回應。 |
 | `app/web_bridge.py` | 原生選檔、每個正規化路徑的獨立資料 volume、Docker 傳輸及停止；停止不等待模型回合、不刪除 volume；來源為獨立唯讀掛載。 |
-| `app/web_worker.py` | 概述／說明快取、prepare 能力協商、來源與依賴指紋重驗、模型及對話協調；來源與索引保持 commit 一致。 |
+| `app/web_worker.py` | JSON 傳輸、WebProject 操作組裝、概述、prepare 能力協商、模型及對話協調；來源與索引保持 commit 一致。原 WebProject／唯讀函式匯入仍可用。 |
+| `app/workspace/cache.py` | ExplanationCache 持有說明、原生成設定及來源／依賴指紋；接收版本、答案、受控來源、生成資訊與計時器，原子保存或重新驗證後交回結果。不依賴 WebProject、不呼叫模型。 |
+| `app/workspace/readers.py` | 固定 commit 來源、獨立唯讀 SQLite 對話查詢；不建立 Agent 或中斷 pending。訊息轉換共用 storage.message_from_row，連線與交易仍分開。 |
 | `app/agent/preparation.py` | 最多兩個隔離說明 session，無對話回呼；每組重新建立脈絡，逐組交回協調層保存。 |
-| `app/agent/session.py` | 索引版本、模型呼叫、來源驗證與結果保存的順序。 |
+| `app/agent/session.py` | 索引版本、模型呼叫、來源驗證與結果保存的順序；候選錯誤的有界修正與概述狀態管理。單題結果由對話／說明流程保存。 |
 | `app/agent/explanations.py` | 有界來源群組、單節點／舊批次／精簡準備 Prompt、來源索引還原、受控結構說明及已驗證成員的檔案責任彙整；逐節點驗證，不負責 HTTP 或快取寫入。 |
 | `app/agent/telemetry.py` | 本機 JSONL monotonic 階段耗時、數量及模型資訊；不保存 secret、完整原始碼或臆測 token。 |
-| `app/agent/codex_backend.py` | SDK start／resume、模型切換、180 秒逾時與關閉；模型回合前通知會話 ID／實際模型。 |
+| `app/agent/codex_backend.py` | SDK start／resume、模型切換、有界逾時與關閉；一般回合 180 秒，候選修正由 session 限為 90 秒，總計低於 bridge 的 300 秒等待；模型回合前通知會話 ID／實際模型。 |
 | `app/agent/runtime_policy.py` | 唯讀、拒絕升權、外部指令停用、六工具範圍及啟動回應檢查。 |
 | `app/agent/schema.py`、`validation.py` | 原回答與批次外層契約、commit、引用範圍、候選符號及敏感內容驗證；批次內每個 answer 沿用原驗證。驗證後依索引 metadata 產生 reading，分開程式靜態來源、文件、推論與待確認；不推定排除檔案的功能影響。 |
 | `app/agent/models.py`、`app/settings.py` | SDK 可見模型分頁清單；產品設定讀取。 |
@@ -24,8 +28,44 @@
 | `app/graph.py`、`storage.py` | 節點／靜態關係；SQLite 快照、搜尋及對話持久化。 |
 | `prompts/` | 模型文字指令，僅由已知產品名稱載入，目標專案不能提供替代 Prompt。 |
 | `web/app.js` | 唯一整合狀態、區域組裝、跨區操作與事件；沒有循環模組引用。 |
-| `web/modules/` | api、dom、formatting、project、graph、details、source、chat、models，經明確參數／回呼協作。 |
+| `web/modules/` | api、dom、formatting、project、graph、details、source、chat、models 維持既有責任；經明確參數／回呼協作。 |
+| `web/modules/preparation.js` | 管理說明準備回合、節點狀態、失敗重試與進度；透過限定的 getContext 讀取目前專案、選取、前景工作、恢復時間與模型，透過回呼更新 UI，不操作 DOM。details 負責單項閱讀／更新；chat 查詢當前回合並提供回答後的恢復時間。 |
+| `web/modules/graph-data.js` | 純資料投影：功能節點／關係分組、候選與具名方法的來源定位、補充關係呈現分組；明確接收圖資料、證據與選取條件，不讀全域狀態、不修改索引或繪製 DOM。 |
 | `tests/support/`、`tests/live/`、`tests/ui/` | 受控替身、明確產生模型用量的驗收、可見單 worker UI 旅程。 |
+
+## 開發依賴與修改入口
+
+```text
+web/app.js → 前端功能模組 → HTTP API
+app/web.py → workspace/http → workspace/coordinator → web_bridge
+                                                       ↓ Docker JSON
+app/web_worker.py → agent / workspace/cache / workspace/readers
+                        ↓
+              tools / indexer / repository / storage
+                        ↓
+                   parsers / graph
+```
+
+- 路由改動看 http；排程／取消看 coordinator；說明重用看 cache；單項模型執行看 agent。worker 保持流程組裝，不再增加 project 轉接層。
+- 內部直接從 repository／source_policy 匯入其能力；indexer 原本可匯入的名稱維持相容，不再作內部依賴轉接來源。
+- 前端準備與圖資料規則可離開瀏覽器測試；跨頁焦點、捲動、恢復及競態仍由 UI 旅程驗證。閱讀恢復保留在 app.js。
+- UI 回歸命令仍使用 frontend.spec.mjs；cases 依 project、preparation、graph、chat、source、models、layout 分組，helpers 共用操作及新對話初始化。單 worker 與既有斷言保留。
+- style.css 保持規則及 media query 原順序，以區段註解定位；不以重排覆寫規則改變既有畫面。
+- config 管產品設定、prompts 管模型指令、docs 管架構及驗證；artifacts 是執行產物，不納入版控。舊 prototypes 已依使用者確認移除，可由 Git 歷史查回。
+
+## 本次目錄調整對照（2026-11-16）
+
+| 整理前 | 整理後 | 修改理由 |
+| --- | --- | --- |
+| `app/web.py` 包含 HTTP、Workspace 與啟動 | 原入口＋`workspace/http.py`、`coordinator.py` | HTTP 與工作生命週期可分別理解及驗證；原鎖及取消順序保持 |
+| `app/web_worker.py` 集中說明快取與獨立查詢 | 原操作組裝＋`workspace/cache.py`、`readers.py` | 快取不依賴整個 worker，唯讀路徑不建立 Agent |
+| Storage 與唯讀入口重複轉換訊息 | `storage.message_from_row` | 共用資料轉換，保留不同連線與交易責任 |
+| `web/modules/details.js` 同時呈現與準備 | `details.js`＋`preparation.js` | 準備擁有自己的重試與回合狀態，畫面副作用透過回呼 |
+| `web/modules/graph.js` 同時計算與繪製 | `graph.js`＋`graph-data.js` | 節點集合及候選定位可不開瀏覽器驗證 |
+| `tests/ui/frontend.spec.mjs` 集中所有情境 | 原入口＋`cases/` 七類情境＋`helpers.mjs` | 依功能定位測試，原有 56 項案例與斷言保留 |
+| `prototypes/project-reading/` 五個歷史檔案 | 移除 | 正式服務、Docker 與回歸測試均不依賴 |
+
+`web_bridge.py`、`folder_picker.py`、`agent/`、`parsers/`、資料核心模組、設定及 Prompt 保留既有位置。未新增框架、依賴、通用服務層或狀態管理機制。
 
 ## 設定及會話
 
@@ -76,3 +116,4 @@
 - `session.answer_result` 對已驗證回答附加 `reading`；隨既有說明／對話保存。舊資料沒有標記時保持可讀、明示來源類型待重新驗證，不自動提升證據。
 - `explanations.expand_preparation` 將內部逐主張來源索引還原，沿用原來源驗證；舊精簡格式仍接受。分析版本為 `source-groups-6-reading`，不能把舊回答假裝成新配對格式。
 - `graph.js` 以明確流程主張建立閱讀層與實作定位，不新增圖譜節點／邊。`formatting.js` 顯示結論旁引用，由既有 `api/source` 取固定 commit 的短摘錄；`source.js` 負責完整來源與返回焦點。
+- 第二輪行為見 [spec.md §17.6](../spec.md#176-第二輪評估改善2026-11-16)：validation 彙整候選錯誤，session 使用已知 repair-candidates Prompt 修正；WebProject 重開時以成功保存的概述修復舊版單題失敗污染。graph 的補充關係分組僅用於呈現，新建 IMPORTS 邊附解析器已有的 symbol／alias；舊資料仍能閱讀，不強制重建。

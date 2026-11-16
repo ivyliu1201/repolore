@@ -16,11 +16,13 @@ def test_only_product_modules_are_served():
     thread.start()
     base = f'http://127.0.0.1:{server.server_port}'
     try:
-        for module in ('api', 'dom', 'formatting', 'project', 'graph', 'details', 'source', 'chat'):
+        for module in ('api', 'dom', 'formatting', 'project', 'graph', 'details', 'source', 'chat',
+                       'models', 'preparation', 'graph-data'):
             with urlopen(base + '/modules/' + module + '.js') as response:
                 assert response.headers['Content-Type'].startswith('text/javascript')
                 assert 'export ' in response.read().decode('utf-8')
-        for path in ('/modules/', '/modules/../app.js', '/modules/%2e%2e/spec.md', '/modules/unknown.js', '/spec.md'):
+        for path in ('/modules/', '/modules/../app.js', '/modules/%2e%2e/spec.md', '/modules/unknown.js',
+                     '/spec.md', '/app/workspace/http.py'):
             with pytest.raises(HTTPError) as error:
                 urlopen(base + path)
             assert error.value.code == 404
@@ -151,6 +153,27 @@ def test_reopen_same_commit_reuses_overview_without_indexing(repository, monkeyp
         assert reopened.dispatch({'action': 'project'})['project']['needs_index'] is False
         result = reopened.dispatch({'action': 'index'})['project']
         assert result['commit'] == sha and len(backend.calls) == 1
+    finally:
+        reopened.close()
+
+
+def test_reopen_repairs_legacy_question_failure_state_from_saved_overview(repository):
+    from app.storage import Storage
+    project, sha = prepare(repository)
+    project.dispatch({'action': 'index'})
+    overview = project.overview
+    project.close()
+    with Storage(repository[1]) as store:
+        snapshot = store.snapshot(str(repository[0].resolve()), sha)
+        snapshot['semantic_state'] = 'failed'
+        store.save(snapshot)
+    backend = Backend()
+    reopened = WebProject(repository[0], repository[1], backend)
+    try:
+        result = reopened.project()
+        assert result['coverage']['semantic_state'] == 'complete'
+        assert result['overview'] == overview
+        assert backend.calls == []
     finally:
         reopened.close()
 

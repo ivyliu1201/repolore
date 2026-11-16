@@ -53,7 +53,8 @@ def build_graph(files, revision):
             if target_path:
                 imports.setdefault(imp["alias"], []).append((imp, target_path))
                 edges.append({"source": by_path[path]["id"], "target": by_path[target_path]["id"],
-                              "type": "IMPORTS", "path": path, "line": imp["line"], "status": "Verified"})
+                              "type": "IMPORTS", "path": path, "line": imp["line"], "status": "Verified",
+                              "symbol": imp.get('name', ''), "alias": imp.get('alias', '')})
         for call in data.get("calls", []):
             parts = call["name"].split(".")
             target_path, qualified = path, call["name"]

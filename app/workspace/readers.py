@@ -1,0 +1,33 @@
+"""Independent queries: no Agent construction or conversation state changes."""
+from pathlib import Path
+import sqlite3
+
+from app.storage import message_from_row
+from app.tools import SourceTools
+
+
+def read_source(repository, database, request):
+    source = SourceTools(repository, database, request['commit'])
+    result = source.read_source(request['path'], int(request.get('start', 1)), int(request.get('end', 100)))
+    return {**result, 'total_lines': source.snapshot['files'][request['path']]['line_count']}
+
+
+def read_conversation(repository, database):
+    # A separate read-only connection never instantiates an Agent or interrupts
+    # pending messages. Do not expose the SDK thread or authentication state.
+    connection = sqlite3.connect(Path(database).resolve().as_uri() + '?mode=ro', uri=True)
+    connection.row_factory = sqlite3.Row
+    try:
+        connection.execute('BEGIN')
+        row = connection.execute('SELECT id,model,reasoning_effort FROM conversations WHERE root=? AND current=1',
+                                 (str(Path(repository).resolve()),)).fetchone()
+        if row is None:
+            raise ValueError('目前會話尚未建立，請重試')
+        conversation = dict(row)
+        messages = []
+        for row in connection.execute('SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at,rowid', (row['id'],)):
+            messages.append(message_from_row(row))
+        return {'conversation': {**conversation, 'messages': messages, 'resume_error': None}}
+    finally:
+        connection.close()
+

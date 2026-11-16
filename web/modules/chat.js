@@ -1,7 +1,7 @@
 import { $, icon, types, textElement, actionButton } from './dom.js';
 import { effortLabel, modelSelection } from './models.js';
 
-export function createChat({ state, api, runBusy, applyProject, notify, titleOf, renderAnswer, showImpact }) {
+export function createChat({ state, getPreparationTurn, api, runBusy, applyProject, notify, titleOf, renderAnswer, showImpact, showAnswerNode }) {
   function restoreConversation(conversation) {
     const container = $('#conversation'), scroll = container.scrollTop;
     const previous = new Map(state.chats.map(entry => [entry.id, entry]));
@@ -92,13 +92,13 @@ export function createChat({ state, api, runBusy, applyProject, notify, titleOf,
       if (entry.rendered === entry.status) continue;
       entry.rendered = entry.status; entry.element.replaceChildren(textElement('strong', 'AI', 'message-role'));
       if (entry.status === 'pending') {
-        const pending = textElement('div', state.preparationTurn ? '已送出，等待目前說明回合完成後優先回答…' : '正在分析…', 'pending-answer');
+        const pending = textElement('div', getPreparationTurn() ? '已送出，等待目前說明回合完成後優先回答…' : '正在分析…', 'pending-answer');
         pending.setAttribute('role', 'status'); pending.prepend(textElement('span', '', 'activity-indicator'));
         entry.element.append(pending);
       } else if (entry.status === 'failed' || entry.status === 'interrupted') {
         entry.element.append(textElement('p', entry.error), actionButton('重試回答', () => requestAnswer(entry), 'retry-answer folder-button'));
       } else {
-        renderAnswer(entry.answer, entry.element, entry.question, () => showImpact(entry));
+        renderAnswer(entry.answer, entry.element, entry.question, () => showImpact(entry), id => showAnswerNode(entry, id));
         if (entry.model) entry.element.append(textElement('span', '模型：' + entry.model + ' · 推理：' + effortLabel(entry.reasoningEffort), 'answer-model'));
       }
       const elapsed = textElement('span', '', 'answer-elapsed'); entry.element.append(elapsed);
@@ -117,7 +117,7 @@ export function createChat({ state, api, runBusy, applyProject, notify, titleOf,
     const epoch = state.navigationEpoch;
     entry.status = 'pending'; entry.started = performance.now(); entry.finished = null;
     renderConversation();
-    const work = runBusy(state.preparationTurn ? '問題已送出，等待目前模型回合' : '分析中', async () => {
+    const work = runBusy(getPreparationTurn() ? '問題已送出，等待目前模型回合' : '分析中', async () => {
       let atBottom = false;
       try {
         const result = await api('/api/ask', { question: entry.question, node: entry.node, ...modelSelection(state), message_id: entry.id });
@@ -149,6 +149,7 @@ export function createChat({ state, api, runBusy, applyProject, notify, titleOf,
       }
       finally {
         if (epoch === state.navigationEpoch) {
+        state.preparationResumeAt = performance.now() + 10000;
         entry.finished = performance.now();
         const conversation = $('#conversation');
         renderConversation(); if (atBottom) conversation.scrollTop = conversation.scrollHeight;

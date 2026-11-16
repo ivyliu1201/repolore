@@ -31,13 +31,13 @@ class CodexBackend:
             self.catalog = list_models(self.cwd)
         return self.catalog
 
-    def run(self, mode, question, tools, model=None, reasoning_effort=None):
+    def run(self, mode, question, tools, model=None, reasoning_effort=None, timeout_seconds=180):
         from openai_codex.errors import CodexError
         expired = threading.Event()
         def timeout():
             expired.set()
             self.close()
-        timer = threading.Timer(180, timeout)
+        timer = threading.Timer(timeout_seconds, timeout)
         timer.daemon = True
         timer.start()
         try:

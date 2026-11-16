@@ -46,6 +46,61 @@ def setup_project(repository):
     return repo, database, sha
 
 
+@pytest.mark.parametrize('path,symbol,reason', [
+    ('new_export.py', '', '不存在'),
+    ('private.vue', '', '排除'),
+    ('service.py', 'missing_symbol', '符號'),
+])
+def test_candidate_feedback_repairs_once_without_relaxing_sources(repository, path, symbol, reason):
+    repo, database, sha = setup_project(repository)
+    with Storage(database) as store:
+        snapshot = store.snapshot(str(repo.resolve()), sha)
+        snapshot['excluded'].append({'path': 'private.vue', 'reason': 'Sensitive content'})
+        store.save(snapshot)
+
+    class Repair(Backend):
+        def run(self, mode, question, tools):
+            answer = super().run(mode, question, tools)
+            if len(self.calls) == 1:
+                answer['candidates'] = [{'path': path, 'symbol': symbol, 'classification': '可能修改',
+                    'reason': '需調整', 'evidence': [{'path': 'service.py', 'start': 1, 'end': 2}]}]
+            else:
+                assert path in question and reason in question
+                assert '建議新增' in question and '排除' in question
+                answer['recommendations'] = ['建議新增 new_export.py；private.vue 的實作仍需確認。']
+            return answer
+
+    backend = Repair()
+    session = AgentSession(repo, database, backend)
+    try:
+        answer = session.ask('chat', '新增匯出或移除入口')
+        assert len(backend.calls) == 2
+        assert answer['candidates'] == [] and answer['recommendations']
+    finally:
+        session.close()
+
+
+@pytest.mark.parametrize('failed', [False, True])
+def test_question_does_not_change_overview_state(repository, failed):
+    repo, database, sha = setup_project(repository)
+    backend = Backend()
+    session = AgentSession(repo, database, backend)
+    try:
+        session.ask('overview', '概述')
+        with Storage(database) as store:
+            before = store.snapshot(str(repo.resolve()), sha)
+        backend.fail = failed
+        if failed:
+            with pytest.raises(RuntimeError):
+                session.ask('chat', '新增功能')
+        else:
+            session.ask('chat', '新增功能')
+        with Storage(database) as store:
+            assert store.snapshot(str(repo.resolve()), sha) == before
+    finally:
+        session.close()
+
+
 def test_agent_uses_same_project_context_and_stores_inferred_features(repository):
     repo, database, sha = setup_project(repository)
     backend = Backend()
@@ -200,6 +255,7 @@ def test_proposed_new_path_is_only_a_recommendation(repository, as_candidate):
         if as_candidate:
             with pytest.raises(ValueError, match='候選檔案不存在'):
                 session.ask('analyze', '增加功能')
+            assert len(session.backend.calls) == 2
         else:
             assert session.ask('analyze', '增加功能')['recommendations']
     finally:

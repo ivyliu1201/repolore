@@ -71,6 +71,7 @@ try {
   if (result.passed && !baseline) {
     const before = telemetry();
     await writeFile(path.join(output, 'timings-cold.json'), JSON.stringify(before, null, 2));
+    if (await page.locator('#detailPanel').isVisible()) await page.keyboard.press('Escape');
     if (await page.locator('#projectSwitchButton').isVisible()) await page.locator('#projectSwitchButton').click();
     await page.locator('#leaveButton').click();
     await expect(page.locator('#emptyPage')).toBeVisible();

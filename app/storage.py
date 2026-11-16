@@ -7,6 +7,15 @@ from datetime import datetime, timezone
 import uuid
 
 
+def message_from_row(row):
+    """Decode a saved message identically for writable and read-only connections."""
+    message = dict(row)
+    message['commit'] = message.pop('revision')
+    for field in ('context', 'answer'):
+        message[field] = json.loads(message[field]) if message[field] else None
+    return message
+
+
 class Storage:
     def __init__(self, path):
         self.path = Path(path)
@@ -80,14 +89,7 @@ class Storage:
     def messages(self, conversation_id):
         rows = self.connection.execute('SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at, rowid',
                                        (conversation_id,)).fetchall()
-        result = []
-        for row in rows:
-            message = dict(row)
-            message['commit'] = message.pop('revision')
-            for field in ('context', 'answer'):
-                message[field] = json.loads(message[field]) if message[field] else None
-            result.append(message)
-        return result
+        return [message_from_row(row) for row in rows]
 
     def begin_message(self, conversation_id, message_id, question, context, revision, model, reasoning_effort=None):
         existing = next((m for m in self.messages(conversation_id) if m['id'] == message_id), None)

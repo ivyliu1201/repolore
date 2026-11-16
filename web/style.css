@@ -1,3 +1,4 @@
+/* Tokens and shared controls; preserve cascade order. */
 :root {
   --ink:#172746;
   --muted:#61718e;
@@ -91,6 +92,7 @@ details {
 details[open]>summary {
   margin-bottom:12px
 }
+/* Header and project controls. */
 .topbar {
   height:60px;
   flex-shrink:0;
@@ -702,6 +704,7 @@ details[open]>summary {
   accent-color:#7465cf;
   cursor:pointer
 }
+/* Node explanation dialog. */
 .detail-panel {
   width:min(1120px,calc(100vw - 48px));height:min(840px,calc(100dvh - 48px));max-width:none;max-height:none;margin:auto;padding:0;flex-direction:column;background:#fff;color:var(--ink);border:1px solid #cbd8ee;border-radius:10px;box-shadow:0 20px 70px #1a2d5533;overflow:hidden
 }
@@ -820,6 +823,7 @@ details[open]>summary {
 .evidence-button:hover {
   text-decoration:underline
 }
+/* Conversation and source reader. */
 .question-page,.reader-page {
   height:100%;min-height:0;display:flex;flex-direction:column;background:#fff;overflow:hidden
 }
@@ -1202,6 +1206,7 @@ th {
 }
 
 /* Map content extends the page; chat and source keep their own reading area. */
+/* Reading modes and later component overrides; preserve cascade order. */
 .bounded-screen { height:100dvh;overflow:hidden }
 .bounded-screen .app-shell { align-items:stretch }
 .bounded-screen .app-layout,.bounded-screen .workspace,.bounded-screen .main-content { height:100% }
@@ -1308,6 +1313,15 @@ body:has(dialog[open]) { overflow:hidden }
 .empty-page .folder-button { margin-top: 24px; }
 .impact-item { padding: 12px 0; border-bottom: 1px solid #d5dce5; overflow-wrap: anywhere; }
 .impact-item p { margin: 6px 0; }
+.project-overview.focused:not(.expanded) #overviewContent { display: none; }
+.impact-scope h3 { margin: 0; }
+.impact-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.impact-counts { margin: 0; flex-basis: 100%; }
+.impact-details { padding: 12px 24px; overflow-wrap: anywhere; }
+.impact-details > details { margin: 8px 0; }
+.impact-details summary { cursor: pointer; }
+.answer-methods { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.answer-methods button { overflow-wrap: anywhere; text-align: left; }
 .impact-classification { display: block; padding: 5px 12px; color: #904d12; font-size: 12px; }
 .graph-node.impact-node { border-color: #b46d27; }
 @media (max-width: 600px) { .map-heading, .map-actions { flex-wrap: wrap; } .quick-locate { flex: 1; } }

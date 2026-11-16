@@ -1,7 +1,11 @@
 """Validate source evidence before publishing answers."""
 import json
-from app.indexer import sensitive
+from app.source_policy import sensitive
 from .schema import ANSWER_SCHEMA
+
+
+class CandidateValidationError(ValueError):
+    """Repairable candidate errors; source and sensitive-output gates still apply."""
 
 
 def reading_context(answer, snapshot):
@@ -69,23 +73,38 @@ def validate_answer(answer, tools):
         if not isinstance(claim.get("text"), str) or claim.get("status") not in {"Verified", "Inferred", "Unresolved"}:
             raise ValueError("無效的證據狀態")
         check_evidence(claim.get("evidence"), claim["status"] != "Unresolved")
+    candidate_errors = []
     for candidate in answer["candidates"]:
         if candidate.get("classification") not in {"必須修改", "可能修改", "需要確認"}:
             raise ValueError("無效的修改分類")
         if candidate.get("path") not in tools.snapshot["files"]:
-            raise ValueError("修改候選檔案不存在")
+            excluded = next((item for item in tools.snapshot.get('excluded', [])
+                             if item['path'] == candidate.get('path')), None)
+            reason = '來源已排除，不能作為已查證修改候選' if excluded else '修改候選檔案不存在於可分析來源'
+            if excluded and isinstance(excluded.get('reason'), str) and not sensitive(excluded['reason']):
+                reason += '（' + excluded['reason'] + '）'
+            candidate_errors.append({'path': candidate.get('path'), 'symbol': candidate.get('symbol'), 'reason': reason})
+            continue
         symbols = [n for n in tools.snapshot["nodes"] if n["path"] == candidate["path"]
                    and candidate.get("symbol") in {n["name"], n["qualified"]}]
         if candidate.get("symbol") and not symbols:
-            raise ValueError("修改候選符號不存在")
-        check_evidence(candidate.get("evidence"))
+            candidate_errors.append({'path': candidate['path'], 'symbol': candidate['symbol'], 'reason': '修改候選符號不存在'})
+            continue
+        try:
+            check_evidence(candidate.get("evidence"))
+        except ValueError as error:
+            candidate_errors.append({'path': candidate['path'], 'symbol': candidate.get('symbol'), 'reason': str(error)})
+            continue
         if not any(e["path"] == candidate["path"] and (not candidate.get("symbol") or
                    any(n["line"] <= e["end"] and n["end_line"] >= e["start"] for n in symbols))
                    for e in candidate["evidence"]):
-            raise ValueError("修改候選缺少對應符號的來源證據")
+            candidate_errors.append({'path': candidate['path'], 'symbol': candidate.get('symbol'),
+                                     'reason': '修改候選缺少對應符號的來源證據'})
     for feature in answer["features"]:
         if not isinstance(feature.get("name"), str) or not isinstance(feature.get("description"), str):
             raise ValueError("無效的功能描述")
         check_evidence(feature.get("evidence"))
+    if candidate_errors:
+        raise CandidateValidationError('修改候選驗證失敗：' + json.dumps(candidate_errors, ensure_ascii=False))
     return answer
 

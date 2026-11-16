@@ -25,6 +25,15 @@ def test_core_features_are_small_turns_without_low_priority_methods():
     selected = preparation_groups(snapshot['nodes'], snapshot, 'm39')
     assert selected[0][0]['id'] == 'm39'
     assert all(n['type'] == 'Feature' for n in selected[1])
+    remaining = methods[:]
+    seen = []
+    while remaining:
+        groups = preparation_groups(remaining, snapshot)
+        assert 1 <= len(groups) <= 2 and all(1 <= len(group) <= 16 for group in groups)
+        batch = [n['id'] for group in groups for n in group]
+        seen.extend(batch)
+        remaining = [n for n in remaining if n['id'] not in batch]
+    assert sorted(seen) == sorted(n['id'] for n in methods)
 
 
 class BatchBackend(Backend):
@@ -591,8 +600,8 @@ def test_two_preparation_sessions_isolate_threads_and_publish_partial_success(re
         worker.join(10)
         assert not worker.is_alive() and not failures
         result = results[0]
-        assert len(result['answers']) == len(result['errors']) == 32
-        assert len(result['pending']) == 6 and len(calls) == len(set(calls)) == 64
+        assert len(result['answers']) == len(result['errors']) == 16
+        assert len(result['pending']) == 38 and len(calls) == len(set(calls)) == 32
         assert saving_threads == [worker.ident]
         assert project.session.thread_id == 'user-thread'
         assert all(option == {} for option in options)

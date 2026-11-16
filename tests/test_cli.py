@@ -57,7 +57,7 @@ def test_question_cli_uses_evidence(repository, monkeypatch, capsys, mode):
     result = json.loads(capsys.readouterr().out)
     assert result["commit"] == sha
     assert result["evidence"][0]["path"] == "hello.py"
-    assert result["coverage"]["semantic_state"] == "complete"
+    assert result["coverage"]["semantic_state"] == ("complete" if mode == 'overview' else 'pending')
     assert backend.calls[0][0] == mode
 
 

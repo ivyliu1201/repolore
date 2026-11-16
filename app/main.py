@@ -5,7 +5,8 @@ import sys
 
 from app.agent import AgentSession
 from app.agent.prompt_loader import load_prompt
-from app.indexer import Repository, database_path, index_repository, status_summary, validate_database
+from app.indexer import index_repository, status_summary
+from app.repository import Repository, database_path, validate_database
 from app.storage import Storage
 
 

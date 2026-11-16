@@ -42,8 +42,12 @@ export function markdown(container, value, firstLine = 1) {
 }
 export function uniqueEvidence(items) { return [...new Map(items.map(item => [[item.path, item.start, item.end].join(':'), item])).values()]; }
 
-export function createAnswerRenderer({ loadSource, readExcerpt }) {
-  function evidenceButton(evidence, commit) { return actionButton(evidence.path + ':' + evidence.start + '–' + evidence.end, () => loadSource(evidence.path, evidence.start, evidence.end, commit), 'evidence-button'); }
+export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods = () => [] }) {
+  function evidenceButton(evidence, commit) {
+    const button = actionButton(evidence.path + ':' + evidence.start + '–' + evidence.end, () => loadSource(evidence.path, evidence.start, evidence.end, commit), 'evidence-button');
+    button.dataset.evidence = [commit, evidence.path, evidence.start, evidence.end].join(':');
+    return button;
+  }
   function renderClaim(claim, commit, includeText = true, citations = new Map()) {
     const block = textElement('section', '', 'answer-point');
     block.append(textElement('strong', claim.label || '來源類型待重新驗證', 'claim-status'));
@@ -57,6 +61,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt }) {
         continue;
       }
       const details = textElement('details', '', 'claim-evidence');
+      details.dataset.evidence = key;
       const record = { details, texts: new Set([claim.text]) }; citations.set(key, record);
       details.append(textElement('summary', '查看引用 · ' + evidence.path + ':' + evidence.start + '–' + evidence.end));
       let loaded = false, loading = false;
@@ -82,7 +87,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt }) {
     }
     return block;
   }
-  function renderAnswer(answer, container, question = '', showImpact) {
+  function renderAnswer(answer, container, question = '', showImpact, locateMethod) {
     const plan = ['candidates', 'impact'].some(key => answer[key]?.length);
     const concise = /(?:三|3)[^。？！\n]{0,16}(?:步|點)/.test(question) && answer.recommendations?.length === 3;
     const citations = new Map();
@@ -103,6 +108,14 @@ export function createAnswerRenderer({ loadSource, readExcerpt }) {
     const sections = plan ? textElement('div', '', 'answer-sections') : container;
     if (plan) container.append(sections);
     if (plan && showImpact) container.append(actionButton('在圖中查看影響範圍', showImpact, 'impact-button folder-button'));
+    if (!plan && locateMethod) {
+      const methods = getAnswerMethods(answer);
+      if (methods.length) {
+        const links = textElement('div', '', 'answer-methods');
+        for (const node of methods) links.append(actionButton('在圖中查看 ' + node.name + ' · ' + node.path + ':' + node.line, () => locateMethod(node.id), 'folder-button'));
+        container.append(links);
+      }
+    }
     if (answer.candidates?.length && !concise) {
       const section = textElement('section', '', 'answer-section wide'); sections.append(section);
       section.append(textElement('h3', '需要修改的檔案與文件'));
@@ -143,7 +156,8 @@ export function createAnswerRenderer({ loadSource, readExcerpt }) {
     details.append(scope);
     if (!allClaims.some(c => c.evidence?.length) && answer.evidence?.length) container.append(textElement('p', '此答案尚未逐項配對結論與來源；保留原文與完整來源清單。'));
     const evidence = uniqueEvidence([...(answer.evidence || []), ...claims.flatMap(claim => claim.evidence || []), ...(answer.candidates || []).flatMap(item => item.evidence || [])]);
-    evidence.forEach(item => details.append(evidenceButton(item, answer.commit))); container.append(details);
+    evidence.filter(item => !citations.has([answer.commit, item.path, item.start, item.end].join(':')))
+      .forEach(item => details.append(evidenceButton(item, answer.commit))); container.append(details);
   }
   return { evidenceButton, renderAnswer, renderClaim };
 }

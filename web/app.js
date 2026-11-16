@@ -3,6 +3,8 @@ import { createApi } from './modules/api.js';
 import { createAnswerRenderer } from './modules/formatting.js';
 import { createProject } from './modules/project.js';
 import { createGraph } from './modules/graph.js';
+import { answerMethods } from './modules/graph-data.js';
+import { createPreparation } from './modules/preparation.js';
 import { createDetails } from './modules/details.js';
 import { createSource } from './modules/source.js';
 import { createChat } from './modules/chat.js';
@@ -18,14 +20,28 @@ state.switching = false;
 const { api, cancelPending } = createApi({ applyProject: project => applyProject(project), getSession: () => state.project?.session_id });
 const { loadModels, resetModels } = createModels({ state, api });
 const { evidenceButton, renderAnswer, renderClaim } = createAnswerRenderer({ loadSource: (...args) => loadSource(...args),
+  getAnswerMethods: answer => answerMethods(answer, state.project, state.nodes),
   readExcerpt: (e, commit) => api('/api/source?' + new URLSearchParams({ commit, path: e.path, start: e.start, end: Math.min(e.end, e.start + 39) })) });
 const { applyProject, allNodes, features, fileNode, titleOf, featureFiles } = createProject({ state, viewport, resetModels,
   renderConversation: () => renderConversation(), renderDetails: () => renderDetails(), showScreen, evidenceButton });
-const { renderDetails, explainNode, refreshExplanation, prepareExplanations, hasMissingExplanations, updateExplanationStatus } = createDetails({ state, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode,
+const preparation = createPreparation({
+  getContext: () => ({ project: state.project, nodes: state.nodes, selected: state.selected,
+    epoch: state.navigationEpoch, panelOpen: state.panelOpen, busy: state.busy,
+    foregroundWork: state.foregroundWork, resumeAt: state.preparationResumeAt, selection: modelSelection(state) }),
+  api, explanations: state.explanations, titleOf, loadExplanation: (...args) => loadExplanation(...args), notify,
+  setProgress: text => { $('#cacheState').textContent = text; },
+  onDetailsChanged: () => renderDetails(), updateExplanationStatus: () => updateExplanationStatus(),
+  refreshFlow: () => refreshFlow(),
+  onTurnComplete: () => {
+    const pending = state.chats.find(entry => entry.status === 'pending');
+    if (pending?.element) pending.element.querySelector('.pending-answer').lastChild.textContent = '正在分析…';
+  },
+});
+const { renderDetails, loadExplanation, explainNode, refreshExplanation, prepareExplanations, hasMissingExplanations, updateExplanationStatus } = createDetails({ state, preparation, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode,
   allNodes, evidenceButton, renderClaim, refreshFlow: () => refreshFlow(), loadNodeSource: node => loadNodeSource(node), chooseNode: openDetails });
 const { loadNodeSource, loadSource, appendSource, renderSource } = createSource({ state, api, runBusy: runSource, notify, showScreen });
-const { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, resumeConversation, newConversation } = createChat({ state, api,
-  runBusy, applyProject, notify, titleOf, renderAnswer, showImpact: entry => showImpact(entry) });
+const { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, resumeConversation, newConversation } = createChat({ state, getPreparationTurn: () => preparation.currentTurn, api,
+  runBusy, applyProject, notify, titleOf, renderAnswer, showImpact: entry => showImpact(entry), showAnswerNode });
 const { renderGraph, refreshFlow, focusNode, revealSelection, rememberMap, locateNode } = createGraph({ state, diagram, viewport,
   features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, returnToAnswer });
 
@@ -34,12 +50,19 @@ function showImpact(entry) {
   state.impact = { entry, chatScroll: $('#conversation').scrollTop, trigger: document.activeElement,
     previous: Object.fromEntries(['feature','selected','located','zoom','autoFit','mapScroll','mapPageScroll','mapKey'].map(key => [key,state[key]])) };
   state.feature = state.selected = state.located = null; state.panelOpen = false; state.mapKey = null;
+  state.answerLocation = null;
   state.mapScroll = [0,0]; state.mapPageScroll = 0;
   showScreen('map', false); $('#impactScope').scrollIntoView({block:'start'});
 }
+function showAnswerNode(entry, id) {
+  if (!answerMethods(entry.answer, state.project, state.nodes).some(n => n.id === id)) return;
+  state.answerLocation = { entry, chatScroll: $('#conversation').scrollTop, trigger: document.activeElement,
+    previous: Object.fromEntries(['feature','selected','located','zoom','autoFit','mapScroll','mapPageScroll','mapKey'].map(key => [key,state[key]])) };
+  state.impact = null; locateNode(id);
+}
 function returnToAnswer() {
-  const impact = state.impact; if (!impact) return;
-  state.impact = null; Object.assign(state, impact.previous); state.panelOpen = false;
+  const impact = state.impact || state.answerLocation; if (!impact) return;
+  state.impact = state.answerLocation = null; Object.assign(state, impact.previous); state.panelOpen = false;
   showScreen('question', false);
   requestAnimationFrame(() => { $('#conversation').scrollTop = impact.chatScroll; if (impact.trigger?.isConnected) impact.trigger.focus({preventScroll:true}); });
 }

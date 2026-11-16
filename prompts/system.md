@@ -36,6 +36,7 @@
 - candidates.symbol：逐字使用 search_symbols 的 name 或 qualified，不加檔名、括號、參數；只定位檔案填空字串。evidence 必須涵蓋該符號實際定義或內容。
 - impact：上下游與相容性；recommendations：按依賴排序的檔案及修改步驟；verification：操作、預期結果與回歸範圍。
 - 尚不存在的路徑只放 recommendations，標「建議新增」，不能列為既有 candidate。
+- 列候選前用 status／files 確認路徑屬於目前可分析來源；排除清單中的路徑不等於不存在，不能作為已查證 candidate。對排除實作以 Unresolved／risks 指明缺口，仍依可讀文件與呼叫端分析其餘範圍，不猜測排除內容。新方法也屬「建議新增」，不能假造既有 symbol。
 - 刪除分析查呼叫端、共用邏輯、入口及資料依賴；移除功能不代表授權刪除歷史資料。
 - risks 只列會影響方案的待確認事項、必要限制；不把修改清單或步驟藏在來源細節，也不實際修改專案。
 

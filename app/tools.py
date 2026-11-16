@@ -5,7 +5,8 @@ from pathlib import Path, PurePosixPath
 import subprocess
 
 from app.graph import related
-from app.indexer import Repository, status_summary, validate_database
+from app.indexer import status_summary
+from app.repository import Repository, validate_database
 from app.storage import Storage
 
 

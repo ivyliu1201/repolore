@@ -33,6 +33,7 @@ export function createProject({ state, viewport, renderConversation, renderDetai
       state.mapViews.clear(); state.expandedGroups.clear();
     }
     if (changedProject || !project) resetModels();
+    if (changedProject || changedVersion || !project) { state.answerLocation = null; state.preparationResumeAt = 0; }
     for (const key of ['selected', 'feature', 'file', 'context']) if (!state.nodes.has(state[key])) state[key] = null;
     $('#currentProject').textContent = project?.name || '尚未選擇專案'; $('#projectTitle').textContent = project?.name || '';
     $('.project-identity').hidden = !project;
@@ -86,7 +87,7 @@ export function createProject({ state, viewport, renderConversation, renderDetai
   function renderCoverage() {
     const container = $('#coverage'); container.replaceChildren(); const coverage = state.project?.coverage; if (!coverage) return;
     const labels = { complete: '完成', partial: '部分完成', failed: '失敗', pending: '待分析' };
-    container.append(textElement('p', '結構：' + labels[coverage.state] + ' · 語意：' + labels[coverage.semantic_state]));
+    container.append(textElement('p', '結構：' + labels[coverage.state] + ' · 概述：' + labels[coverage.semantic_state]));
     if (coverage.errors.length || coverage.excluded.some(item => /\.(vue|py|java|[cm]?[jt]sx?)$/i.test(item.path))) container.append(textElement('strong', '功能辨識不完整：部分程式未納入分析。', 'coverage-warning'));
     const details = document.createElement('details'); details.append(textElement('summary', coverage.files + ' 份檔案 · ' + coverage.excluded.length + ' 份排除'));
     const list = document.createElement('ul');

@@ -1,0 +1,58 @@
+import { expect } from './runtime.mjs';
+
+export async function projectAction(page, selector) {
+  if (!await page.locator(selector).isVisible()) await page.locator('#projectSwitchButton').click();
+  await page.locator(selector).click();
+}
+
+export async function mockNodeExplanations(page, handler) {
+  await page.route('**/api/explain', async route => {
+    const body = route.request().postDataJSON();
+    if (!body.nodes) return handler(route);
+    const answers = [], errors = [];
+    for (const node of body.nodes) {
+      await handler({
+        request: () => ({ postDataJSON: () => ({ ...body, node }) }),
+        fulfill: async result => {
+          if (result.status && result.status >= 400) errors.push({ node, error: result.json.error });
+          else answers.push({ node, answer: { commit: body.commit, ...result.json.answer } });
+        },
+      });
+    }
+    await route.fulfill({ json: { answers, errors, pending: [] } });
+  });
+}
+
+export async function selectModel(page, model, effort = '預設') {
+  await page.getByRole('button', { name: '模型與推理程度', exact: true }).click();
+  await page.locator('#modelOptions').getByRole('menuitem', { name: model, exact: true }).click();
+  await page.locator('#effortOptions').getByRole('menuitemradio', { name: effort, exact: true }).click();
+}
+
+export async function indexedProject(page) {
+  const headers = { 'X-PUA-Request': '1' };
+  let { project } = await (await page.request.get('/api/project')).json();
+  if (!project) ({ project } = await (await page.request.post('/api/select-folder', { data: {}, headers })).json());
+  if (project.needs_index) ({ project } = await (await page.request.post('/api/index', { data: {}, headers })).json());
+  return project;
+}
+
+export async function resetConversation({ request }) {
+  // A page reload now restores history; independent journeys explicitly start a new conversation.
+  const { project } = await (await request.get('/api/project')).json();
+  if (project) {
+    // Closing the previous page does not cancel an already accepted model turn.
+    await expect.poll(async () => {
+      const response = await request.get('/api/conversation');
+      if (!response.ok()) return 'busy';
+      return (await response.json()).work?.action || null;
+    }, { timeout: 90000 }).toBeNull();
+    const response = await request.post('/api/conversation/new', { data: {}, headers: { 'X-PUA-Request': '1' } });
+    expect(response.ok()).toBe(true);
+  }
+}
+
+export async function expandGroups(page) {
+  const names = await page.locator('.relation-group').evaluateAll(ns => ns.map(n => n.getAttribute('aria-label')));
+  for (const name of names) await page.getByRole('button', { name, exact: true }).click();
+}
