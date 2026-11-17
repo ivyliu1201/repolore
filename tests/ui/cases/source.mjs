@@ -1,11 +1,11 @@
 import { test, expect } from '../runtime.mjs';
-import { projectAction, mockNodeExplanations, indexedProject, expandGroups, openEvidenceParents } from '../helpers.mjs';
+import { projectAction, mockNodeExplanations, indexedProject, expandGroups, openEvidenceParents, openFeatureDetails } from '../helpers.mjs';
 
 test('P19 paired claim previews exact committed lines and returns from full source', async ({ page }) => {
   await page.goto('/');
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  await page.getByRole('button', { name: '查看 Batch status 說明', exact: true }).click();
+  await openFeatureDetails(page, 'Batch status');
   const citation = page.locator('#nodeExplanation .claim-evidence').first();
   await openEvidenceParents(citation);
   await citation.locator('summary').click();
@@ -28,7 +28,7 @@ test('P20 mismatched excerpt stays unreadable and technology versions remain dis
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout:90000 });
   await page.locator('#toggleOverview').click();
   await expect(page.locator('#techStack .badge-name')).toHaveText(['Vue 2','Vue 3','PostgreSQL 15','PostgreSQL 16','typescript']);
-  await page.getByRole('button', { name:'查看 Batch status 說明',exact:true }).click();
+  await openFeatureDetails(page, 'Batch status');
   await page.route('**/api/source?*', route => route.fulfill({ json:{ commit:'wrong',path:'service.py',start:1,end:2,text:'WRONG VERSION' } }));
   const citation = page.locator('#nodeExplanation .claim-evidence').first();
   await openEvidenceParents(citation);
@@ -144,7 +144,7 @@ test('T07 R05 R10 R11 R12 R13 source, cache, cancellation and timing regression'
   await page.keyboard.press('Escape');
   const commit = await page.locator('#projectCommit').textContent();
   await projectAction(page, '#leaveButton');
-  await expect(page.getByRole('heading', { name: '從用途到程式碼，理解陌生專案', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '開啟專案', exact: true })).toBeVisible();
   let indexes = 0; page.on('request', request => { if (request.url().endsWith('/api/index')) indexes++; });
   await projectAction(page, '#folderButton');
   await expect(page.locator('#projectCommit')).toHaveText(commit);

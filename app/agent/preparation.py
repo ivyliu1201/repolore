@@ -9,8 +9,9 @@ class Preparation:
         self.repository, self.database = repository, database
         self.backend_factory = backend_factory
         self.sessions = []
+        self.catalog = None
 
-    def run(self, groups, revision, model, effort):
+    def run(self, groups, revision, model, effort, cancelled=None):
         if not 1 <= len(groups) <= 2:
             raise ValueError('說明準備每次限一或兩組')
         while len(self.sessions) < len(groups):
@@ -19,12 +20,20 @@ class Preparation:
         def analyze(session, nodes):
             # Never inherit chat or accumulate earlier preparation prompts.
             session.reset()
+            if cancelled and cancelled.is_set():
+                return {'answers': [], 'errors': []}, ()
+            if self.catalog is not None:
+                session.get_backend().catalog = self.catalog
             try:
                 result = session.ask('prepare', '', revision=revision, model=model,
                                      reasoning_effort=effort, explanation_nodes=nodes)
-            except (ValueError, RuntimeError, OSError):
+            except Exception as error:
+                if not (cancelled and cancelled.is_set()) and not isinstance(error, (ValueError, RuntimeError, OSError)):
+                    raise
                 result = {'answers': [], 'errors': [
                     {'node': node['id'], 'error': '此節點分析或來源驗證失敗，可重試。'} for node in nodes]}
+            if cancelled and cancelled.is_set():
+                result['errors'] = []
             for item in result['answers']:
                 item.update(model=session.model, reasoning_effort=session.reasoning_effort)
             return result, getattr(session, 'analysis_paths', ())

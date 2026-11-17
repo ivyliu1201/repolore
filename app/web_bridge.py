@@ -10,6 +10,8 @@ import subprocess
 import sys
 import threading
 import uuid
+from copy import deepcopy
+from time import monotonic
 from app.settings import resolve_model
 
 
@@ -32,12 +34,20 @@ def mount(*parts):
 
 
 class DockerProject:
+    # The catalog belongs to the shared SDK environment, not repository data.
+    # Short-lived memory only; model execution still validates availability.
+    _model_catalog = None
+
     def __init__(self, repository, *, volume=None):
         self.root = Path(repository).resolve()
         digest = hashlib.sha256(os.path.normcase(str(self.root)).encode('utf-8')).hexdigest()[:24]
         self.volume = volume or 'pua-web-' + digest
         self.name = 'pua-web-session-' + uuid.uuid4().hex[:12]
         self.conversation_readonly = False
+        self.reader_stream = False
+        self.reader_process = None
+        self.reader_lock = threading.Lock()
+        self.prepare_token = None
         model = resolve_model()
         command = ['docker', 'run', '--rm', '-i', '--name', self.name, '--read-only', '--tmpfs', '/tmp',
                    *(['--env', 'PUA_MODEL=' + model] if model else []),
@@ -67,22 +77,72 @@ class DockerProject:
         with self.lock:
             if self.stopping.is_set() or self.process.poll() is not None:
                 raise RuntimeError('Docker 後端已停止，請重新選取專案')
+            cached = type(self)._model_catalog
+            if request['action'] == 'models' and cached and cached[0] == resolve_model() and monotonic() - cached[1] < 300:
+                return deepcopy(cached[2])
             try:
+                if request['action'] == 'prepare' and not request.get('cached_only') and self.reader_stream:
+                    self.prepare_token = request.get('_prepare_token') or uuid.uuid4().hex
+                    request = {**request, '_prepare_token': self.prepare_token}
                 self.process.stdin.write(json.dumps(request, ensure_ascii=False) + '\n')
                 self.process.stdin.flush()
                 result = self.responses.get(timeout=300)
             except (BrokenPipeError, OSError, queue.Empty):
                 self.close()
                 raise RuntimeError('Docker 後端未回應，請檢查 Docker 與登入狀態後重新選取專案') from None
+            finally:
+                self.prepare_token = None
             if result is None:
                 raise RuntimeError('Docker 後端無法啟動，請確認 Docker 已啟動且 pua-mvp:local 映像已建置')
             if result.get('project') is not None:
                 self.conversation_readonly = result['project'].get('conversation_readonly', False)
+                self.reader_stream = result['project'].get('reader_stream', False)
+            if request['action'] == 'models' and result.get('ok') is not False:
+                type(self)._model_catalog = (resolve_model(), monotonic(), deepcopy(result))
             return result
+
+    def _reader_request(self, request):
+        with self.reader_lock:
+            if not self.is_alive():
+                raise RuntimeError('專案已停止')
+            if self.reader_process is None or self.reader_process.poll() is not None:
+                self.reader_process = subprocess.Popen(
+                    ['docker', 'exec', '-i', self.name, 'python', '-m', 'app.web_worker', '/repository', '--reader'],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    text=True, encoding='utf-8', creationflags=CREATE_FLAGS)
+                self.reader_responses = queue.Queue()
+                def read(process, responses):
+                    try:
+                        for line in process.stdout:
+                            responses.put(json.loads(line))
+                    except (ValueError, OSError):
+                        pass
+                    finally:
+                        responses.put(None)
+                threading.Thread(target=read, args=(self.reader_process, self.reader_responses), daemon=True).start()
+            try:
+                self.reader_process.stdin.write(json.dumps(request, ensure_ascii=False) + '\n')
+                self.reader_process.stdin.flush()
+                result = self.reader_responses.get(timeout=30)
+                if result is None:
+                    raise OSError('Reader stopped')
+                return result
+            except (BrokenPipeError, OSError, queue.Empty):
+                self.reader_process.kill()
+                self.reader_process.wait(timeout=5)
+                self.reader_process = None
+                raise RuntimeError('讀取通道已停止，可重試；已保存資料仍保留') from None
+
+    def yield_preparation(self, token=None):
+        token = token or self.prepare_token
+        if token and self.reader_stream:
+            return self._reader_request({'action': 'yield_preparation', 'token': token})
 
     def close(self):
         with self.close_lock:
             self.stopping.set()
+            if self.reader_process is not None and self.reader_process.poll() is None:
+                self.reader_process.stdin.close()
             if self.process.poll() is None:
                 if not self.lock.locked():
                     self.process.stdin.close()
@@ -102,6 +162,8 @@ class DockerProject:
     def read_source(self, request):
         if self.stopping.is_set():
             raise RuntimeError('專案已停止')
+        if self.reader_stream:
+            return self._reader_request(request)
         result = subprocess.run(['docker', 'exec', '-i', self.name, 'python', '-m', 'app.web_worker',
                                  '/repository', '--source'], input=json.dumps(request), capture_output=True,
                                 text=True, encoding='utf-8', creationflags=CREATE_FLAGS, timeout=30)
@@ -113,6 +175,8 @@ class DockerProject:
         return not self.stopping.is_set() and self.process.poll() is None
 
     def read_conversation(self, request):
+        if self.reader_stream and self.is_alive():
+            return self._reader_request(request)
         if self.is_alive():
             command = ['docker', 'exec', self.name, 'python', '-m', 'app.web_worker', '/repository', '--conversation']
         else:

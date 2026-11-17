@@ -40,34 +40,37 @@
     <div id="projectSwitch" class="project-switch" hidden><button type="button" id="projectSwitchButton" class="folder-button" aria-expanded="false" aria-controls="projectSwitchMenu">切換專案 ▾</button><div id="projectSwitchMenu" hidden><button type="button" class="return-button" id="leaveButton" hidden>返回專案選擇</button></div></div>
   </header>
   <div id="statusLine" class="status-line" role="status" aria-live="polite"><span id="statusMessage"></span><span id="elapsed"></span></div>
-  <section id="emptyPage" class="empty-page"><svg><use href="#i-map"/></svg><h1>從用途到程式碼，理解陌生專案</h1><p>選擇已有 commit 的本機 Git 專案，探索功能、閱讀來源並分析變更影響。</p><p>唯讀分析已提交內容，不修改或執行專案。</p><button type="button" class="folder-button" id="folderButton"><svg><use href="#i-folder"/></svg>選擇本機資料夾</button></section>
+  <section id="emptyPage" class="empty-page"><svg><use href="#i-map"/></svg><h1>開啟專案</h1><p>選擇已有 commit 的本機 Git 資料夾。</p><p>唯讀分析已提交內容，不修改或執行專案。</p><button type="button" class="folder-button" id="folderButton"><svg><use href="#i-folder"/></svg>選擇本機資料夾</button></section>
   <div id="appShell" class="app-shell" hidden>
   <nav id="mainNavigation" class="main-navigation" aria-label="專案導覽" hidden>
     <button type="button" id="toggleNavigation" aria-label="收合導覽" title="收合導覽" aria-expanded="true"><svg><use href="#i-menu"/></svg><span class="nav-label">導覽</span></button>
-    <button type="button" data-screen="map" aria-current="page" aria-label="功能地圖" title="功能地圖"><svg><use href="#i-map"/></svg><span class="nav-label">功能地圖</span></button>
+    <p class="navigation-caption">工作區</p><button type="button" data-screen="map" aria-current="page" aria-label="功能地圖" title="功能地圖"><svg><use href="#i-map"/></svg><span class="nav-label">功能地圖</span></button>
     <button type="button" data-screen="question" aria-label="問答" title="問答"><svg><use href="#i-chat"/></svg><span class="nav-label">問答</span><span id="questionStatus" class="question-status"></span></button>
+    <div class="navigation-note"><svg aria-hidden="true"><use href="#i-branch"/></svg><strong>唯讀分析</strong><span>只讀取已提交的版本</span></div>
   </nav>
   <div class="app-layout" id="appLayout">
     <main class="workspace">
       <div class="main-content">
         <section id="mapPage" class="map-card" aria-label="功能地圖" hidden>
           <div class="project-overview">
-            <div class="overview"><h1 id="projectTitle"></h1><div class="overview-actions"><details id="analysisDetails"><summary>分析狀態 · <span id="projectCommit"></span></summary><div id="cacheState"></div><div id="readingState"></div><div id="languages" class="tech-list"></div><div id="coverage"></div><button type="button" id="indexButton" class="folder-button" hidden>檢查更新</button></details><button id="toggleOverview" type="button" aria-controls="overviewContent" aria-expanded="false" aria-label="展開專案資訊與技術標籤" title="展開專案資訊與技術標籤"><svg aria-hidden="true"><use href="#i-chevron"/></svg></button></div></div>
+            <div class="overview"><div class="overview-title"><h1 id="projectTitle"></h1></div><div class="overview-actions"><details id="analysisDetails"><summary>分析狀態 · <span id="projectCommit"></span></summary><div id="cacheState"></div><div id="readingState"></div><div id="languages" class="tech-list"></div><div id="coverage"></div><button type="button" id="indexButton" class="folder-button" hidden>檢查更新</button></details><button id="toggleOverview" type="button" aria-controls="overviewContent" aria-expanded="false" aria-label="展開專案資訊與技術標籤" title="展開專案資訊與技術標籤"><svg aria-hidden="true"><use href="#i-chevron"/></svg></button></div></div>
             <div id="overviewContent"><div class="project-description"></div><details id="overviewMore"><summary>完整介紹與限制</summary><div id="overviewFull"></div><div id="overviewRisks"></div></details><div id="techStack" aria-label="技術棧"></div><div id="coverageNotice" role="status"></div></div>
           </div>
           <div class="map-workspace" id="mapWorkspace"><div class="map-surface">
-          <div class="map-heading"><nav class="breadcrumb" id="breadcrumbs" aria-label="目前位置"></nav><div class="map-actions"><div class="quick-locate"><label class="sr-only" for="quickLocate">快速定位功能或方法</label><input id="quickLocate" type="search" placeholder="定位功能／方法或路徑" autocomplete="off" aria-controls="locateResults"><div id="locateResults" hidden></div></div><button type="button" id="relationsButton" disabled>定位選取節點</button></div></div>
-          <div class="canvas-heading" id="featureSummary" hidden><p id="featureDescription"></p></div>
+          <div class="map-heading"><nav class="breadcrumb" id="breadcrumbs" aria-label="目前位置"></nav><div class="map-actions"><div class="quick-locate"><label class="sr-only" for="quickLocate">快速定位功能或方法</label><input id="quickLocate" type="search" placeholder="搜尋功能、方法或用途" autocomplete="off" aria-controls="locateResults" aria-expanded="false" aria-keyshortcuts="Control+k Meta+k"><div id="locateResults" hidden></div></div><button type="button" id="relationsButton" disabled>定位選取節點</button></div></div>
+          <div id="catalogHeading" class="catalog-heading"><div><h2>功能</h2><p id="catalogMeta"></p></div><button type="button" id="toggleCatalogGraph" aria-pressed="false">查看關係圖</button></div>
+          <div class="canvas-heading" id="featureSummary" hidden><div id="featureDescription"></div></div>
           <section id="featureFlow" class="feature-flow" aria-label="功能流程導覽" hidden></section>
           <section id="impactScope" class="impact-scope" aria-label="回答影響範圍" hidden></section>
-          <button type="button" id="toggleCatalogGraph" aria-pressed="false">查看關係圖</button>
           <section id="featureCatalog" aria-label="功能清單"></section>
+          <details id="implementationGraph" open><summary>實作關係圖</summary>
           <div class="graph-viewport" id="graphViewport" aria-label="可拖曳探索的功能圖表" tabindex="0">
             <div id="graphEmpty" class="graph-empty"><svg><use href="#i-folder"/></svg><strong>尚未選擇專案</strong></div><div class="diagram-extent" id="diagramExtent"><div class="diagram" id="diagram"></div></div>
           </div>
           <div class="map-footer"><div class="legend" id="graphLegend"></div><div class="zoom-controls"><button type="button" id="zoomOut" aria-label="縮小圖表" title="縮小"><svg><use href="#i-minus"/></svg></button><input id="zoomScale" type="range" min="50" max="200" value="100" aria-label="圖譜縮放比例"><output id="zoomValue" for="zoomScale" aria-live="polite">100%</output><button type="button" id="zoomIn" aria-label="放大圖表" title="放大"><svg><use href="#i-plus"/></svg></button><span class="tool-divider"></span><button type="button" id="fitMap" aria-label="調整圖表大小" title="回到閱讀比例並置中"><svg><use href="#i-fit"/></svg></button></div></div>
           <section id="impactDetails" class="impact-details" aria-label="影響理由與來源" hidden></section>
           <details id="supplementaryRelations" hidden></details>
+          </details>
           </div></div>
         </section>
         <section id="questionPage" class="question-page" aria-label="專案問答" hidden>
@@ -93,6 +96,5 @@
   </div>
   </div>
   <div id="answerNotification" class="answer-notification" role="status" aria-live="polite" hidden><button type="button">回答已完成・查看回答</button></div>
-  <button id="assistantButton" class="assistant-button" type="button" aria-label="小助理" title="小助理" hidden><svg aria-hidden="true"><use href="#i-chat"/></svg><span>小助理</span><span id="assistantStatus" aria-live="polite"></span></button>
 </body>
 </html>

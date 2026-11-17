@@ -58,10 +58,10 @@ test('PM-G02 preparing feature gains flow guidance and truthful card labels when
     const label = page.locator('[data-feature-action]').filter({ hasText: '探索功能 →' });
     expect(await label.count()).toBeGreaterThan(0);
   } finally { release(); }
-  const card = page.locator('.graph-node.feature').filter({ has: page.getByRole('button', { name: feature.name, exact: true }) });
+  const card = page.locator('.catalog-item').filter({ has: page.getByRole('button', { name: feature.name, exact: true }) });
   await expect(card.locator('.node-action')).toHaveText('查看流程 →');
   await page.getByRole('button', { name: feature.name, exact: true }).click();
-  await expect(page.locator('#featureFlow')).toContainText('再展開「對應實作與來源」深入查證');
+  await expect(page.locator('#featureFlow')).toContainText('流程順序不代表函式呼叫關係');
   await expect(page.locator('#featureFlow ol > li > strong')).toHaveText(['讀取狀態後回傳 ready。']);
   await page.locator('#featureFlow details > summary').first().click();
   await page.locator('#featureFlow').getByRole('button', { name: '查看實作 · batch_status', exact: true }).click();

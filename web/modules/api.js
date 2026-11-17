@@ -2,12 +2,36 @@
 export function createApi({ applyProject, getSession = () => null }) {
   let epoch = 0;
   const pending = new Set();
+  const sources = new Map(), sourceRequests = new Map();
   function cancelPending() {
     epoch++;
     for (const controller of pending) controller.abort();
     pending.clear();
+    sources.clear(); sourceRequests.clear();
   }
-  async function api(path, body) {
+  function api(path, body) {
+    if (body !== undefined || !path.startsWith('/api/source?')) return request(path, body);
+    const params = new URL(path, location.origin).searchParams;
+    params.sort();
+    const key = (getSession() || '') + ':' + params.toString();
+    if (sources.has(key)) {
+      const value = sources.get(key); sources.delete(key); sources.set(key, value);
+      return Promise.resolve(structuredClone(value));
+    }
+    if (sourceRequests.has(key)) return sourceRequests.get(key).then(structuredClone);
+    const started = epoch;
+    const work = request(path).then(result => {
+      if (started === epoch && result.commit === params.get('commit') && result.path === params.get('path')
+          && result.start === Number(params.get('start') || 1) && typeof result.text === 'string') {
+        sources.set(key, result);
+        if (sources.size > 64) sources.delete(sources.keys().next().value);
+      }
+      return result;
+    }).finally(() => { if (sourceRequests.get(key) === work) sourceRequests.delete(key); });
+    sourceRequests.set(key, work);
+    return work.then(structuredClone);
+  }
+  async function request(path, body) {
     const started = epoch, controller = new AbortController(), session = getSession();
     pending.add(controller);
     try {

@@ -699,3 +699,105 @@ Windows 合成 Repository 掛載至容器 `/repository` 後，結構索引與實
 - Python 初始預設 Temp 的既有 ACL 錯誤不屬產品失敗；改用專案內 basetemp 後，「無效資料夾」測試因位於 Git 子目錄而失去測試前提，最終使用外部目錄驗證，未修改產品資料夾檢查。UI 取消連線時仍有既有 ConnectionAbortedError 診斷，未擴張修改無關 HTTP 行為。
 - 真實測試瀏覽器、8774 服務與隔離 worker 已正常停止；保留測試 volume 及證據，使用者原有 8766 服務與 worker 未停止。Batch-Console HEAD 與既有 README／索引檔／截圖差異保持不變。
 - Q01～Q05 完成後移除本輪 task.md。既有執行中的 worker 需離開再重新選取專案才能載入新後端及 Prompt；前端重新整理即可。舊快取保持可讀，對目標功能按「更新流程說明」才重新生成，沒有自動全量重建。
+
+## mac 工作區與檢索效能（2026-11-17）
+
+- 本輪依使用者授權直接改版、派工並實作；基準為 `e2f6ee0059125b1d920047cf21c3a0cc0c8be4d6`，起始工作區乾淨。主 agent 負責操作、需求、前端行為及整合；visual 負責 CSS，retrieval 負責索引／搜尋效能及相容性。產品行為以 spec §17.10 為準。
+- 實際操作發現：選功能後自動捲到圖表，使流程開頭位於視窗上方約 638px；桌面總覽以大圖呈現大量重複摘要。已改成完整功能卡片，關係圖明確切換；選功能定位用途及流程，來源按需展開。卡片提供來源數與可讀狀態，精確名稱搜尋優先、每頁 30 筆，鍵盤操作保留草稿。
+- 介面採柔灰工作區、半透明側欄、白色閱讀表面、系統字型及克制藍色。依最新要求移除宣傳標題、英文眉題及操作教學，僅保留必要狀態與來源限制。桌面／390px 手機、說明彈窗、問答與來源閱讀器均實看；未新增套件、變更 API、schema、權限或認證。
+
+### 驗證與效能
+
+| 項目 | 實際結果及證據 |
+| --- | --- |
+| Docker 完整 Python | **174 passed，72.966 秒**；`artifacts/mac-workspace/docker-python.xml`。包含同版索引不重寫、已存版本切換、搜尋排序及同名／遮蔽呼叫相容性；後端在此之後未再修改。 |
+| Playwright 全量及修正回歸 | 全量 84 項首輪 **74 passed／10 failed**；修正後針對所有失敗及受影響旅程 **18 passed，3.7 分鐘**。兩輪覆蓋的 84 個案例均有通過結果，並非宣稱同一輪全量通過。證據：`artifacts/frontend/mac-full/playwright.json`、`mac-final/playwright.json`。 |
+| 首輪失敗處理 | 修正切換選單層級及聊天標頭高度；更新已授權的置中聊天／開啟專案文案斷言；三處 HTTP 前置等待改用既有 90 秒上限，不放寬功能斷言。U01 為 worker 0ms 意外退出（code 3221226505），重新執行通過。取消連線的既有 ConnectionAbortedError 診斷未擴張修改。 |
+| 最終文案與狀態 | 精簡說明文案後，更新失敗／重試、舊格式、準備中、證據不足及來源往返焦點共 **6 passed，33.1 秒**；`artifacts/frontend/mac-copy-final/playwright.json`。 |
+| 新需求先失敗再實作 | M01／M03 的 Red 與後續 Green 記於 `artifacts/frontend/mac-red`、`mac-green2`；同版索引重寫的 Red／Green 記於 `artifacts/mac-workspace/retrieval-red.xml`、`retrieval-green.xml`。 |
+| 靜態關係建圖 | 合成 1,000 檔、10,000 符號／呼叫，3 次中位數 **18,275.9 → 60.2ms**；完整節點／關係輸出相同。 |
+| 同版本索引重用 | 同一合成規模，5 次中位數 **687.2 → 170.4ms**；不重寫快照與 FTS，狀態及搜尋資料相同。 |
+| SQLite 搜尋 | 同一合成規模，各 5 次；名稱查詢 **262.3 → 109.9ms**，片段查詢 **223.1 → 133.3ms**；結果及順序一致。 |
+
+- 基準腳本與逐次量測：`artifacts/mac-workspace/retrieval_benchmark.py`、`retrieval-benchmark.json`、`search_benchmark.py`、`search-benchmark.json`。數字僅代表本機 CPU／SQLite 的合成對照，不包含模型推理，也不等同所有專案或冷啟動全量準備效能。
+
+### 正式專案實際操作
+
+- Playwright 操作既有 `http://127.0.0.1:8766`，分析 personal-accounting-app commit `85550ae8b7fb1c620f8e05d71d9da62886030474`，533 節點及既有快取；未執行或修改被分析專案。
+- 完成「功能 → 流程 → 說明 → 提問 → 影響範圍 → 方法 → 原始碼 → 返回答案」。實問「單筆記帳最多 10,000 元應修改哪個方法」，答案定位 `worker/src/transactions.ts` 的 `validateAmount`，辨識前端來源排除的限制，保留單筆／批次邊界測試；閱讀器實看 783–789 行。
+- 新 worker 的這題首次約 194 秒顯示逾時；原位重試 **151.221 秒**完成。另一題「自然語句記帳是否直接存檔」約 20 秒完成。這些是單次模型觀察，不能以本機索引加速掩蓋模型等待與逾時；本輪未重新驗收冷啟動全量模型準備。
+- 桌面 1440×960、手機 390×844；手機聊天內容寬與捲動寬均 315px，頁面無水平溢位，觀察到的 `pageerror` 為 0。證據：`artifacts/mac-workspace/live-journey.json`、`live-retry-answer.json`、`live-answer.json`、`live-timeout.png`、`live-trace.zip`；畫面為同目錄 `final-overview.png`、`final-overview-mobile.png`、`final-flow.png`、`final-detail.png`、`final-answer.png`、`final-answer-mobile.png`、`final-impact.png`、`final-source.png`。
+- 原生資料夾選擇完成未觀察到，不宣稱原生選檔驗收通過；取消後正確恢復既有專案並啟動新後端 worker `pua-web-session-d8324a024005`。保留正式服務、資料 volume 及既有對話。
+- 最終 `pua-mvp:local` 已重建（config `sha256:ef229e4bf48b05ecf5496d764e4bf60521d7578d1bc3bfa9774c5111dd40d518`）；依賴層全部 cached。現行 worker 已載入本輪後端，正式前端重新整理即可取得最終畫面。未 commit、push 或發布。
+- 修改的 JavaScript 語法與 `git diff --check` 通過。M01～M05 完成後移除本輪 task.md；保留上述量測、受控測試及真實操作證據。
+
+## 功能集中閱讀與問題診斷（2026-11-17）
+
+- 依使用者要求，在一小時內完成實際操作、具體改善與實作驗收；行為依 spec.md §17.11 PM10～PM16。保留起始工作區未提交修改，由主 agent 依序完成，未委派、commit、push 或部署。
+- 實際觀察：功能卡片有重複閱讀入口，主閱讀與彈窗分散必要內容；浮動問答與側欄重複；手機關係圖拉長閱讀；回答流程被穿插的技術主張切斷編號；關鍵生效條件容易被收進技術補充。
+- 修正：每張功能卡片保留單一入口，同頁呈現用途、流程、必要條件與未確認事項，提供帶入功能脈絡的提問；補充依據與完整節點資料按需開啟。問答狀態集中側欄。手機預設收合實作關係圖，展開後校正大小並對準功能，搜尋方法則自動展開。初次建立概述時不顯示空圖與假失敗警告。
+- 回答規則要求核對寫入／讀取端的條件、正規化與優先序；影響本題結論的條件留在主內容。修改建議定位真正判斷點、最小修改及可觀察預期結果。尚無完整節點說明時提供同 commit 的來源提示，仍須重新讀取來源才能引用，沒有放寬查證限制。
+
+### 真實 API 專案操作
+
+- Playwright 實際操作 `http://127.0.0.1:8775`，目標 `C:/ivy/code/ai-accounting-category-api`，commit `af310d1a67a8bb309b84af0391c6c19c37ab6e29`；GPT-6.1-Sol／預設推理。使用獨立 volume `pua-pm-category-20261117`，真實 HTTP、Docker worker 與模型，資料夾 picker 固定目標。未修改或執行被分析專案，HEAD 與既有未追蹤 `.context-compactor/` 保持不變。
+
+| 問題 | 實際回答與查證 | 單次時間 |
+| --- | --- | --- |
+| 分類回饋是否讓所有使用者的模型學習（修改前基線） | 個人偏好覆寫依賴 user_id 與正規化文字；寫入回饋不等於全域模型訓練。抽查 main.py、train.py、README。 | UI 約 211 秒，含背景準備排隊；worker 51.997 秒。 |
+| 回饋與預測都傳入兩端有空白的 user_id，為何偏好未命中（修改後） | 明確指出寫入會 strip、查找未 strip；最小必改位置為 `find_user_preference`。列出空白／非空白 ID、不同使用者及空值預期，明示為靜態推導。 | UI 約 93 秒；worker 49.474 秒。 |
+| `/parse` 成功是否已入帳，串接端還需做什麼（修改後） | 分辨解析分類與交易保存，指出 needsReview、unparsedItems 與原始模型結果；正式 Worker／Supabase 的責任僅文件支持，未冒充已確認實作。抽查 main.py 與 docs/API_CONTRACT.md，含舊／正式回饋契約差異。 | UI 約 61 秒；worker 36.745 秒。 |
+
+- 1440×960 桌面與 390×844 手機完成：概述 → 功能 → 提問 → 影響範圍 → 方法 → 來源 → 原回答。實看 `find_user_preference` 原始碼，關閉來源還原焦點；頁面無水平溢位，pageerror 為 0。5 張功能卡片各一個入口；101 個節點說明與目前閱讀格式驗證均完成。
+- 證據：`artifacts/pm-category/acceptance-summary.json`、`browser-checks.json`、`final-project.json`、`http-timings.jsonl`、`baseline-feedback.json`、`after-diagnosis.json`、`after-integration.json` 及各 source-checks.json。桌面／手機畫面為同目錄 `final-overview.png`、`final-feature.png`、`final-feature-mobile.png`、`final-answer-mobile.png`、`final-source.png`、`final-mobile-graph-expanded.png`。
+
+### 自動驗證與交付
+
+| 驗證 | 實際結果 |
+| --- | --- |
+| Docker 完整 Python | **175 passed，48.27 秒**；`docker run --rm --network none --read-only --tmpfs /tmp --entrypoint python pua-mvp:local -m pytest -q -p no:cacheprovider`。包含新增同版本來源提示與既有未讀來源拒絕、版本隔離測試。 |
+| 新閱讀行為 Red → Green | PM10／PM11 先失敗，實作後 **2 passed，18.2 秒**；`artifacts/frontend/pm-focus-red`、`pm-focus-green`。 |
+| Playwright 全量首輪 | **82 passed／5 failed，15.8 分鐘**；`artifacts/frontend/pm-focus-final/playwright.json`。 |
+| Playwright 最終定向 | **25 passed，4.1 分鐘**；`artifacts/frontend/pm-focus-verified/playwright.json`。涵蓋所有首輪失敗、受影響流程與新增 PM16。兩輪的 88 個不同案例均有通過結果，沒有宣稱同一輪全量通過。D08 名稱由 assistant 改為 question navigation，行為改驗唯一問答入口。 |
+| 首輪失敗處理 | D08 更新已移除浮動按鈕的通知斷言；T07 修正替換主摘要時遺失「文件支持，實作未確認」限制的產品問題；P23 等待準備完成才量測穩定捲動；S04／Q04 依手機收合圖表的新行為先展開再驗證圖表。受影響流程補驗均通過。 |
+| 靜態與映像 | 修改的 JavaScript 語法、Python 編譯及 `git diff --check` 通過；最終 `pua-mvp:local` 與工作區 60 個產品檔案逐一比對，差異 0，見 `artifacts/pm-category/product-image-check.json`。依賴層沿用快取，未新增或升級依賴。 |
+
+- Windows 原生 Python 定向測試為 56 passed／3 setup errors，均為既有 pytest 暫存目錄 ACL；未修改權限，同版 Docker 全套通過。UI 取消請求時的既有 ConnectionAbortedError 診斷未擴張修復。
+- 模型背景準備仍可能讓第一題排隊；上述三題是代表情境，不是跨模型準確率或速度比較。期間重啟過隔離 worker，沒有宣稱驗收全程不中斷的冷啟動準備。未驗收原生作業系統選檔器或實體手機。
+- 保留 8775 驗收服務供直接試用，原 8766 服務未停止。前端重新整理可載入；既有 worker 要重新選取專案才載入更新的後端與 Prompt。未變更對外 API、資料格式、認證或權限。PM10～PM16 完成後移除本輪 task.md。
+
+## 前景等待與快取效能（2026-11-17，半小時交付）
+
+- 使用者要求效能與快取一併改善；本輪從 11:36 UTC 開始，依 spec.md §17.12 F01～F04 實作。保留既有工作區變更，主 agent 依序完成，未更改依賴、模型預設、認證或目標專案。
+- 背景準備改為可讓出：Workspace 在派送前建立回合 token，提問時經獨立控制通道中止該回合 SDK；仍等背景退出及成功結果保存後才開始問答，沒有模型並行。中止項保留為待準備、不扣重試次數，完成回答及追問空檔後自動補齊。訊號異常不持有導覽鎖，不阻擋返回／換專案。
+- Docker 對話／來源改用常駐讀取程序，每次重新讀取最新對話；程序死亡可重建。來源畫面新增64筆工作階段快取與相同請求合併，核對 commit／路徑／起始行才保存，返回副本，失敗及錯版不快取，切換即清除。模型每題重新查證的要求不變。
+- 模型清單於同服務記憶體重用最多五分鐘，預設模型設定改變即失效；背景 sessions 重用已取得清單。保留原模型選擇與實際 SDK 不可用錯誤，不自動降級。
+
+### 實際量測
+
+目標為 AI 分類 API commit `af310d1a67a8bb309b84af0391c6c19c37ab6e29`，GPT-6.1-Sol／預設推理。使用 Playwright 可見瀏覽器、真實 HTTP／Docker／模型及固定 picker；未修改或執行被分析專案。
+
+| 情境 | 實際結果 | 證據 |
+| --- | --- | --- |
+| 100筆快取、1項說明準備中送問 | 背景讓出後排隊 **0.198秒**，問答服務 **27.566秒**；回答後補回1項，101／101，失敗0。 | `artifacts/performance/live-events.json`、`http-timings.jsonl` |
+| 最終後端、獨立對話、97筆快取送問 | 排隊 **2.303秒**，問答服務 **21.873秒**；答案精確區分 feedback 保存與模型訓練。回答後64.750秒補齊其餘4項，101／101，失敗0。 | `final-yield-events.json`、`two-groups/http-timings.jsonl`、`final-answer-desktop.png`、`final-answer-mobile.png` |
+| 101筆完整快取首次載入／再次開啟 | **4.602秒／3.343秒**，只取既有說明，沒有新增概述或說明模型回合。交付服務另一次4.0秒就緒。 | `warm-reopen.json`、`final/http-timings.jsonl`、`delivery.json` |
+| 同內容對話讀取5次對照 | 原單次 docker exec 中位數 **929.222ms**；常駐通道連同HTTP中位數 **15.139ms**。每次完整 messages 相同；不是快取舊對話。 | `read_benchmark.py`、`read-benchmark.json` |
+| 模型清單重用 | 同服務首次 **2.054秒**，重開後命中 **0.491ms**。 | `final/http-timings.jsonl` |
+| 跨檔案返回已讀來源 | `find_user_preference → normalize_text → find_user_preference`；最終版返回 **104ms**、新增來源請求 **0**，實看方法原始碼。 | `delivery.json`；先前同情境95ms見 `source-ui-cache.json` |
+
+- 以既有快取複本建立獨立測試 volume，只移除複本的1項或5項功能說明以驗證背景讓出與恢復；原101筆快取保留。這不是完整冷啟動重測，不能用上述時間替代全新專案模型索引／全量準備門檻，也不是所有問題延遲保證。
+- 5項缺漏形成兩組背景準備時，觀察到讓出成功、未完成不計失敗，但前景 SDK 回 `InvalidRequestError`（code -32600，訊息包含 thread／already）。當時多個測試副本共用歷史 SDK thread；推論為測試會話衝突。關閉舊測試 worker、透過既有「新對話」能力建立獨立對話後，完成上述問答與補齊驗收；未修改產品為失敗時自動丟棄歷史，原錯誤證據保留。中止期間已有一項成功內容保存，重新載入為97項，沒有清空已完成結果。
+- 桌面1440×960、手機390×844實看；手機無水平溢位，pageerror 0。固定 picker 與瀏覽器尺寸不代表原生選檔器或實體手機驗收。
+
+### 回歸與交付狀態
+
+| 項目 | 結果 |
+| --- | --- |
+| Docker完整Python | **181 passed，23.10秒**。包含前景讓出、派送前中止、保存後續補齊、慢控制通道仍可離開、常駐讀取取得最新對話／程序死亡恢復、模型清單期限及設定失效。最後一次以唯讀掛載目前 tests 執行；產品程式來自正式映像。 |
+| Playwright定向回歸 | 四輪共18個不同案例都有通過結果；首輪9 passed／1 failed，後三輪7／4／3 passed。最後來源快取4項及排程3項全過。見 `artifacts/frontend/performance-{final,verified,source-final,scheduling-final}/playwright.json` 與 `artifacts/performance/ui-summary.json`。沒有宣稱本輪重新跑過所有UI案例。 |
+| 首輪失敗 | 新來源快取測試攔截了頁面的其他背景HTTP，污染請求計數；改為只攔截該來源測試路徑，未放寬斷言。後續另加入錯版回應不得快取、容量上限及中止不耗重試的回歸。 |
+| 靜態與映像 | Python編譯、修改JS語法及 `git diff --check` 通過。`pua-mvp:local` 最終 config `sha256:458c0d498c1534ccf76c6b8548e59b3f60a4dffba4753c9f5aadbe6bb2924d6e`；依賴層全部cached。 |
+
+- 交付服務：`http://127.0.0.1:8779`，101／101已完成且可讀，載入最終後端及前端；測試用8776／8777／8778 worker已透過leave關閉。其他既有服務要重啟本機服務並重新選取專案，才能取得新的host排程與Docker後端；僅重新整理不會更新host Python。
+- 仍需區分本機快取與新答案：既有說明／來源可快速開啟，新問題仍需模型推理與來源查證，本輪兩個成功樣本約22～28秒；未保證即時回答。沒有用降低模型或跳過查證換取速度。F01～F04完成後移除本輪task.md。

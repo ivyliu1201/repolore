@@ -1,5 +1,5 @@
 import { $, types, edgeNames, textElement, actionButton } from './dom.js';
-import { markdown, uniqueEvidence } from './formatting.js';
+import { markdown, uniqueEvidence, summaryHasFlow } from './formatting.js';
 import { modelSelection, effortLabel } from './models.js';
 import { suggestedQuestions } from './chat.js';
 
@@ -16,7 +16,7 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     $('#detailSummary').textContent = node?.description || '';
     const nodePreparation = node && preparation.states?.get(project.commit + ':' + node.id);
     const cached = node && state.explanations.get(project.commit + ':' + node.id);
-    $('#nodeStatus').textContent = nodePreparation?.status === 'refreshing' ? '更新中 · 舊說明仍可閱讀' : nodePreparation?.status === 'refresh_failed' ? '更新失敗 · 已保留舊說明，可重試' : cached ? cached.reading?.version !== 1 ? '既有說明可讀 · 可更新查證細節' : '說明已就緒 · ' + (node?.type === 'Feature' && !cached.reading.claims?.some(c => c.flow) ? '目前資料不足以列出逐步流程' : '可展開各項依據查證') : nodePreparation?.status === 'failed' ? '說明失敗 · 可重試' : nodePreparation?.status === 'processing' ? '正在準備說明，可先閱讀既有來源' : nodePreparation?.status === 'queued' ? '已排隊 · 目前分析完成後優先準備' : node ? '說明尚未準備' : '專案';
+    $('#nodeStatus').textContent = nodePreparation?.status === 'refreshing' ? '更新中 · 舊說明仍可閱讀' : nodePreparation?.status === 'refresh_failed' ? '更新失敗 · 已保留舊說明，可重試' : cached ? cached.reading?.version !== 1 ? '既有說明可讀 · 查證細節待更新' : '說明已就緒' + (node?.type === 'Feature' && !cached.reading.claims?.some(c => c.flow) ? ' · 目前資料不足以列出逐步流程' : '') : nodePreparation?.status === 'failed' ? '說明失敗 · 可重試' : nodePreparation?.status === 'processing' ? '正在準備說明' : nodePreparation?.status === 'queued' ? '已排隊 · 目前分析完成後優先準備' : node ? '說明尚未準備' : '專案';
     $('#nodeStatus').title = cached ? cached.reading?.version === 1 ? '目前閱讀格式已驗證；來源支持範圍見各項結論，不代表已執行程式。' : '舊格式說明仍保留，來源類型及逐步配對尚待更新。' : '';
     $('#detailDescription').textContent = node?.path || '';
     $('#detailCommit').textContent = project.commit?.slice(0, 12) || ''; $('#detailCommit').title = project.commit || '';
@@ -52,7 +52,7 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
       supporting.append(textElement('summary', '補充說明與逐項依據'));
       // Existing structured summaries already contain the full flow. Preserve
       // their additional claims without presenting the same flow a second time.
-      const completeSummary = /(?:\*\*|#{1,6}\s*)[^\n]*流程|^\s*\d+[.、]\s+/m.test(answer.summary);
+      const completeSummary = summaryHasFlow(answer.summary);
       let flowList;
       for (const claim of answer.reading?.claims || answer.claims || []) {
         const same = answer.summary.includes(claim.text.trim());
@@ -112,7 +112,7 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     }
     nextQuestions.replaceChildren(); nextQuestions.hidden = !askQuestion;
     if (askQuestion) {
-      nextQuestions.append(textElement('h3', '接著想了解什麼？'), textElement('p', '帶著目前脈絡繼續問；點選只填入草稿，不會立即送出。', 'exploration-hint'));
+      nextQuestions.append(textElement('h3', '相關問題'));
       for (const question of suggestedQuestions(node, node ? titleOf(node) : project.name)) {
         nextQuestions.append(actionButton(question, () => askQuestion(question), 'detail-question'));
       }
@@ -157,7 +157,7 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
   }
   async function explainNode(node) {
     const commit = state.project.commit, key = commit + ':' + node.id; if (state.explanations.has(key)) return;
-    if (state.preparing) { if (preparation.states) preparation.setNodeStatus(key, { status: 'queued' }); renderDetails(); $('#nodeExplanation').append(textElement('p', '已要求優先準備；本回合若尚未完成此節點，會在前景問答之後優先處理。可先閱讀來源，完成後自動顯示說明。')); return; }
+    if (state.preparing) { if (preparation.states) preparation.setNodeStatus(key, { status: 'queued' }); renderDetails(); $('#nodeExplanation').append(textElement('p', '已排入優先準備，完成後自動顯示說明。')); return; }
     await runBusy('分析用途與流程中', async () => {
       $('#nodeExplanation').replaceChildren(textElement('p', '分析用途與流程中…'));
       try { await loadExplanation(node, commit); updateExplanationStatus(); notify('說明已完成'); }

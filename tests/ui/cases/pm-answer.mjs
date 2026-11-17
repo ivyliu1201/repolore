@@ -10,6 +10,8 @@ test('PM04 answer flow keeps source-backed order and concise followup has only t
   claims.push(...['技術細節／日期解析：保留原始日期條件。', '技術細節／保存錯誤：保留錯誤回傳。'].map(text => ({
     text, status: 'Verified', kind: 'code', evidence,
   })));
+  // Real model answers can interleave technical notes with flow claims.
+  claims.splice(1, 0, claims.pop());
   let calls = 0;
   await page.route('**/api/ask', route => route.fulfill({ json: {
     answer: { commit: project.commit, summary: '查詢後回傳狀態。', claims, reading: { version: 1, claims }, evidence,
@@ -23,14 +25,15 @@ test('PM04 answer flow keeps source-backed order and concise followup has only t
   await page.locator('#questionInput').press('Enter');
   const first = page.locator('.agent-answer').first();
   await expect(first.locator('.answer-flow ol > li')).toHaveCount(3);
+  await expect(first.locator('.answer-flow')).toHaveCount(1);
   await expect(first.locator('.answer-flow ol > li').nth(1)).toContainText('系統讀取狀態');
   await first.locator('.claim-evidence > summary').first().click();
   await expect(first.locator('.evidence-excerpt')).toContainText("return 'ready'");
   await expect(first).toContainText('尚未查證外部服務');
-  await expect(first.locator('.technical-claim > summary')).toHaveText(['技術細節 · 日期解析', '技術細節 · 保存錯誤']);
+  await expect(first.locator('.technical-claim > summary')).toHaveText(['技術細節 · 保存錯誤', '技術細節 · 日期解析']);
   await expect(first.locator('.technical-claim .answer-point').first()).toBeHidden();
   await first.getByText('技術細節 · 日期解析', { exact: true }).click();
-  await expect(first.locator('.technical-claim .answer-point').first()).toContainText('保留原始日期條件');
+  await expect(first.locator('.technical-claim .answer-point').last()).toContainText('保留原始日期條件');
   await page.locator('#questionInput').fill('只給三個步驟');
   await page.locator('#questionInput').press('Enter');
   const last = page.locator('.agent-answer').last();

@@ -61,6 +61,15 @@ class Storage:
                                       (root, revision)).fetchone()
         return json.loads(row[0]) if row else None
 
+    def select_snapshot(self, root, revision):
+        """Select an existing commit without rewriting its snapshot or search index."""
+        with self.connection:
+            self.connection.execute(
+                "INSERT INTO latest(root, revision) "
+                "SELECT root, revision FROM snapshots WHERE root=? AND revision=? "
+                "ON CONFLICT(root) DO UPDATE SET revision=excluded.revision "
+                "WHERE latest.revision != excluded.revision", (root, revision))
+
     def current_conversation(self, root):
         row = self.connection.execute('SELECT * FROM conversations WHERE root=? AND current=1', (root,)).fetchone()
         return dict(row) if row else self.new_conversation(root)
@@ -143,15 +152,20 @@ class Storage:
         rows = self.connection.execute(
             "SELECT id FROM search WHERE search MATCH ? AND root=? AND revision=? ORDER BY rank LIMIT ?",
             (expression, root, revision, min(max(limit, 1), 50))).fetchall()
-        snapshot = self.snapshot(root, revision)
-        nodes = {n["id"]: n for n in snapshot["nodes"]} if snapshot else {}
+        # Search needs nodes only; avoid decoding every file's parser data and edge.
+        row = self.connection.execute(
+            "SELECT json_extract(payload, '$.nodes') FROM snapshots WHERE root=? AND revision=?",
+            (root, revision)).fetchone()
+        searchable = json.loads(row[0]) if row else []
+        nodes = {n["id"]: n for n in searchable}
         result = [nodes[row[0]] for row in rows if row[0] in nodes]
         # Literal substring also supports Chinese phrases and code-name fragments.
-        if snapshot and len(result) < limit:
+        if searchable and len(result) < limit:
             found = {n["id"] for n in result}
-            for node in snapshot["nodes"]:
+            folded_terms = [term.casefold() for term in terms]
+            for node in searchable:
                 haystack = " ".join(str(node.get(k, "")) for k in ("name", "qualified", "path", "description")).casefold()
-                if node["id"] not in found and any(term.casefold() in haystack for term in terms):
+                if node["id"] not in found and any(term in haystack for term in folded_terms):
                     result.append(node)
                     if len(result) >= min(limit, 50):
                         break

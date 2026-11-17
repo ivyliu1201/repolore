@@ -213,8 +213,8 @@ try {
       await writeFile(path.join(output, 'reading-evidence.json'), JSON.stringify({ project, feature, method, explanations, sourceReads, answers, errors }, null, 2));
       expect(result.error).toBeUndefined(); expect(result.answer.commit).toBe(project.commit); await idle();
       await expect(page.locator('#answerNotification')).toBeVisible();
-      await expect(page.locator('#assistantStatus')).toHaveText('未讀');
-      await page.getByRole('button', { name: '小助理', exact: true }).click();
+      await expect(page.locator('#questionStatus')).toHaveText('未讀');
+      await page.getByRole('button', { name: '問答', exact: true }).click();
       await expect(page.locator('.agent-answer').last()).toContainText('驗證');
       await page.screenshot({ path: path.join(output, 'plan-' + index + '.png') });
     }

@@ -41,6 +41,13 @@ def build_graph(files, revision):
                           "path": path, "line": item["line"], "status": "Verified"})
         edges.extend(dict(edge) for edge in data.get("edges", []))
     symbols = [n for n in nodes if n["type"] in ("Symbol", "Test", "DataModel")]
+    # Keep all candidates: an ambiguous name must never become a verified call.
+    by_symbol, by_default, by_id = {}, {}, {}
+    for symbol in symbols:
+        by_symbol.setdefault((symbol['path'], symbol['qualified']), []).append(symbol)
+        if symbol.get('default_export'):
+            by_default.setdefault(symbol['path'], []).append(symbol)
+        by_id.setdefault(symbol['id'], symbol)
 
     for path, data in files.items():
         imports = {}
@@ -72,13 +79,13 @@ def build_graph(files, revision):
                         continue
                     target_path, imported = targets.pop()
                     qualified = ".".join(filter(None, [imported, *parts[1:]]))
-            candidates = [n for n in symbols if n["path"] == target_path and n["qualified"] == qualified]
+            candidates = by_symbol.get((target_path, qualified), ())
             if qualified == "default":
-                candidates = [n for n in symbols if n["path"] == target_path and n.get("default_export")]
+                candidates = by_default.get(target_path, ())
             if len(candidates) == 1 and not call.get("shadowed"):
                 edges.append({"source": call["source"], "target": candidates[0]["id"], "type": "CALLS",
                               "path": path, "line": call["line"], "status": "Verified"})
-                caller = next((n for n in symbols if n["id"] == call["source"]), None)
+                caller = by_id.get(call['source'])
                 if caller and caller["type"] == "Test":
                     edges.append({**edges[-1], "type": "TESTS"})
     for item in nodes + edges:

@@ -12,7 +12,7 @@ import { createModels, modelSelection } from './modules/models.js';
 const state = { mapViews: new Map(), project: null, nodes: new Map(), selected: null, feature: null, file: null, view: 'mindmap', screen: 'map', zoom: 1, autoFit: true, busy: false, chats: [], context: null, explanations: new Map(), expandedGroups: new Set(), panelOpen: false, source: null, mapScroll: [0, 0], mapPageScroll: 0, detailScroll: 0 };
 const diagram = $('#diagram'), viewport = $('#graphViewport'), panel = $('#detailPanel');
 document.body.append(panel);
-$('.map-surface').insertBefore($('.map-footer'), viewport);
+viewport.before($('.map-footer'));
 let timer, operation = 0;
 state.navigationEpoch = 0;
 state.switching = false;
@@ -44,7 +44,8 @@ const { loadNodeSource, loadSource, appendSource, renderSource } = createSource(
 const { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, resumeConversation, newConversation } = createChat({ state, getPreparationTurn: () => preparation.currentTurn, api,
   runBusy, applyProject, notify, titleOf, renderAnswer, renderClaim, showImpact: entry => showImpact(entry), showAnswerNode });
 const { renderGraph, refreshFlow, focusNode, revealSelection, rememberMap, locateNode } = createGraph({ state, diagram, viewport,
-  features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, returnToAnswer, preparation, refreshExplanation });
+  features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, renderClaim,
+  askQuestion: id => { state.selected = id; openQuestion(); }, returnToAnswer, preparation, refreshExplanation });
 
 function showImpact(entry) {
   if (state.screen === 'map') rememberMap();
@@ -138,7 +139,6 @@ function showScreen(screen, remember = true) {
   if (panel.open) { state.detailScroll = $('.detail-body').scrollTop; panel.close(); }
   state.screen = screen; $('#emptyPage').hidden = Boolean(state.project); $('#appLayout').hidden = !state.project; $('#mainNavigation').hidden = !state.project; $('#appShell').hidden = !state.project;
   document.body.classList.toggle('bounded-screen', screen !== 'map');
-  $('#assistantButton').hidden = !state.project || screen === 'question';
   for (const key of ['map', 'question', 'reader']) $('#' + key + 'Page').hidden = key !== screen;
   panel.hidden = screen !== 'map' || !state.panelOpen;
   $$('[data-screen]').forEach(button => { if (button.dataset.screen === screen) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current'); });
@@ -158,7 +158,13 @@ function chooseNode(id) {
   state.selected = id;
   if (node.type === 'Feature') { state.feature = id; state.file = null; state.view = 'mindmap'; }
   state.panelOpen = false; showScreen('map');
-  requestAnimationFrame(() => focusNode(id));
+  requestAnimationFrame(() => {
+    if (node.type === 'Feature') {
+      $('.map-heading').scrollIntoView({ block: 'start' });
+      $('#featureFlow > h3')?.focus({ preventScroll: true });
+      state.mapPageScroll = window.scrollY;
+    } else focusNode(id);
+  });
 }
 function openDetails(id) {
   const node = state.nodes.get(id); if (id && !node) return;
@@ -211,7 +217,6 @@ async function prepareProject() {
 }
 $('#newConversation').addEventListener('click', newConversation);
 $('#askNode').addEventListener('click', openQuestion);
-$('#assistantButton').addEventListener('click', openQuestion);
 $('#questionGraph').addEventListener('click', () => { state.panelOpen = false; showScreen('map'); });
 $('#answerNotification button').addEventListener('click', () => { showScreen('question'); $('#questionInput').focus(); });
 $('#folderButton').addEventListener('click', () => changeProject('select'));
@@ -250,7 +255,7 @@ $('#techStack').addEventListener('click', event => { if (event.target.closest('s
 function setNavigation(collapsed) { $('#appShell').classList.toggle('nav-collapsed', collapsed); $('#toggleNavigation').setAttribute('aria-expanded', String(!collapsed)); $('#toggleNavigation').setAttribute('aria-label', collapsed ? '展開導覽' : '收合導覽'); $('#toggleNavigation').title = collapsed ? '展開導覽' : '收合導覽'; }
 $('#toggleNavigation').addEventListener('click', () => setNavigation(!$('#appShell').classList.contains('nav-collapsed')));
 const compactNavigation = matchMedia('(max-width:850px)');
-setNavigation(true);
+setNavigation(compactNavigation.matches);
 compactNavigation.addEventListener('change', event => { if (event.matches) setNavigation(true); });
 $('#questionContext').addEventListener('click', () => { state.context = null; renderContext(); if (!state.chats.length) renderConversation(); });
 $('#viewSource').addEventListener('click', () => { const node = state.nodes.get(state.selected); if (node) loadNodeSource(node); });
@@ -260,6 +265,14 @@ $('#closeReader').addEventListener('click', () => showScreen(state.source?.retur
 $('#readerMode').addEventListener('click', () => { state.source.raw = !state.source.raw; renderSource(); });
 $('#wrapSource').addEventListener('click', () => { state.source.wrapped = !state.source.wrapped; renderSource(); });
 document.addEventListener('keydown', event => { if (event.key !== 'Escape') return; if (state.screen === 'reader') showScreen(state.source.returnScreen); else if (state.screen === 'map' && state.panelOpen) closePanel(); });
+document.addEventListener('keydown', event => {
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k' || !state.project || event.isComposing) return;
+  event.preventDefault();
+  if (panel.open || state.impact) return;
+  showScreen('map');
+  $('#quickLocate').scrollIntoView({ block: 'nearest' });
+  $('#quickLocate').focus({ preventScroll: true }); $('#quickLocate').select();
+});
 function saveReadingPosition() {
   if (!state.project || state.switching) return;
   if (state.screen === 'map') rememberMap();

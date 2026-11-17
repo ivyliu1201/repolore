@@ -109,6 +109,25 @@ def test_web_question_reuses_selected_explanation_and_project_overview(repositor
         project.close()
 
 
+def test_unprepared_node_supplies_source_hints_without_claiming_verification(repository):
+    backend = Backend()
+    project, sha = prepare(repository, backend)
+    try:
+        indexed = project.dispatch({'action': 'index'})['project']
+        feature = next(n for n in indexed['nodes'] if n['type'] == 'Feature')
+        project.dispatch({'action': 'ask', 'question': 'What makes this work?', 'node': feature['id']})
+        prompt = backend.calls[-1][1]
+        assert 'source_hints' in prompt
+        assert feature['name'] in prompt and 'service.py' in prompt
+        assert '不是本題已查證' in prompt
+        assert not project.explanations
+        project.dispatch({'action': 'ask', 'question': 'Where should I start?'})
+        assert 'features' in backend.calls[-1][1]
+        assert 'source_hints' not in backend.calls[-1][1].split('先依既有說明')[0]
+    finally:
+        project.close()
+
+
 def test_web_model_failure_keeps_structural_project(repository):
     project, sha = prepare(repository, Backend(fail=True))
     try:

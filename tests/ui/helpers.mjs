@@ -1,5 +1,14 @@
 import { expect } from './runtime.mjs';
 
+export async function openFeatureDetails(page, name) {
+  const card = page.locator('#featureCatalog').getByRole('button', { name, exact: true });
+  if (await card.isVisible()) await card.click();
+  await expect(page.locator('#breadcrumbs')).toContainText(name);
+  const details = page.locator('#featureFlow .flow-read');
+  await details.click();
+  return details;
+}
+
 export async function projectAction(page, selector) {
   if (!await page.locator(selector).isVisible()) await page.locator('#projectSwitchButton').click();
   await page.locator(selector).click();
@@ -53,6 +62,9 @@ export async function resetConversation({ request }) {
 }
 
 export async function expandGroups(page) {
+  if (!await page.locator('#graphViewport').isVisible() && await page.locator('#implementationGraph > summary').isVisible()) {
+    await page.locator('#implementationGraph > summary').click();
+  }
   const names = await page.locator('.relation-group').evaluateAll(ns => ns.map(n => n.getAttribute('aria-label')));
   for (const name of names) await page.getByRole('button', { name, exact: true }).click();
 }

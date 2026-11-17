@@ -1,5 +1,5 @@
 import { test, expect } from '../runtime.mjs';
-import { indexedProject, mockNodeExplanations } from '../helpers.mjs';
+import { indexedProject, mockNodeExplanations, openFeatureDetails } from '../helpers.mjs';
 
 test('Q01 summary sentence is not repeated and grouped citations retain exact ranges', async ({ page }) => {
   const project = await indexedProject(page);
@@ -33,7 +33,7 @@ test('Q03 legacy flow appears once while supporting evidence and full source rem
   } } }));
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  await page.getByRole('button', { name: '查看 ' + feature.name + ' 說明', exact: true }).click();
+  await openFeatureDetails(page, feature.name);
   await expect(page.locator('#nodeExplanation')).toContainText('外部審核服務尚未查證');
   expect((await page.locator('#nodeExplanation').innerText()).match(/batch_status 回傳 ready/g)).toHaveLength(1);
   await page.getByText('補充說明與逐項依據', { exact: true }).click();
@@ -67,12 +67,14 @@ test('Q04 Q05 mobile feature-first reading keeps graph and current analysis stat
   await page.getByRole('button', { name: '查看關係圖', exact: true }).click();
   await expect(page.locator('#graphViewport')).toBeVisible();
   await page.getByRole('button', { name: '返回功能清單', exact: true }).click();
-  const explain = page.locator('#featureCatalog').getByRole('button', { name: '查看 ' + feature.name + ' 說明', exact: true });
+  await page.locator('#featureCatalog').getByRole('button', { name: feature.name, exact: true }).click();
+  const explain = page.locator('#featureFlow .flow-read');
   await explain.click();
   await page.getByRole('button', { name: '關閉詳情', exact: true }).click();
   await expect(explain).toBeFocused();
-  await page.locator('#featureCatalog').getByRole('button', { name: feature.name, exact: true }).click();
   await expect(page.locator('#featureFlow')).toBeVisible();
+  await expect(page.locator('#graphViewport')).toBeHidden();
+  await page.locator('#implementationGraph > summary').click();
   await expect(page.locator('#graphViewport')).toBeVisible();
   await page.locator('#analysisDetails > summary').click();
   await expect(page.locator('#coverage')).toContainText('結構：完成');

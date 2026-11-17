@@ -6,6 +6,7 @@ test('P23 deep narrow map switches to a bounded chat without carrying page scrol
   await page.setViewportSize({width:390,height:844});
   await page.goto('/');
   await expect(page.locator('#questionInput')).toBeEnabled({timeout:90000});
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/,{timeout:90000});
   await page.evaluate(() => scrollTo(0,document.documentElement.scrollHeight));
   expect(await page.evaluate(() => scrollY)).toBeGreaterThan(0);
   const mapScroll=await page.evaluate(() => scrollY);
@@ -28,7 +29,8 @@ test('U03 dialog close and ask controls remain aligned for long titles at suppor
   await mockNodeExplanations(page, route => route.fulfill({ json: { answer: { commit: project.commit, summary: feature.description, evidence: [], risks: [] } } }));
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  const plus = page.getByRole('button', { name: '查看 ' + feature.name + ' 說明', exact: true });
+  await page.getByRole('button', { name: feature.name, exact: true }).click();
+  const plus = page.locator('#featureFlow .flow-read');
   for (const size of [{ width: 1366, height: 768 }, { width: 1600, height: 900 }, { width: 1780, height: 900 }, { width: 1100, height: 760 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(size); await plus.click();
     const close = await page.locator('#closeDetail').boundingBox(), ask = await page.locator('#askNode').boundingBox();
@@ -62,7 +64,11 @@ test.describe('R04 R19 actual window layout', () => {
     const chat = await page.locator('#questionPage').boundingBox();
     expect(chat.x - nav.x - nav.width).toBeLessThanOrEqual(16);
     const welcome = await page.locator('.question-welcome').boundingBox();
-    expect(welcome.x - chat.x).toBeLessThanOrEqual(40);
+    // §17.10 uses a centered reading column inside the adjacent chat workspace.
+    expect(welcome.width).toBeLessThanOrEqual(880);
+    expect(welcome.x).toBeGreaterThanOrEqual(chat.x);
+    expect(welcome.x + welcome.width).toBeLessThanOrEqual(chat.x + chat.width);
+    expect(Math.abs((welcome.x - chat.x) - (chat.x + chat.width - welcome.x - welcome.width))).toBeLessThanOrEqual(20);
     await page.locator('#questionInput').fill('請說明批次狀態的輸入、輸出與流程。\n'.repeat(30));
     await page.locator('#questionInput').press('Enter');
     await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
@@ -139,7 +145,7 @@ test('T07 R01 R02 dense maps, relations and responsive geometry', async ({ page 
     for (const size of [{ width: 1366, height: 768 }, { width: 1780, height: 900 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(size);
       // Q04 defaults to a catalog on narrow overview; explicitly inspect the graph.
-      if (size.width <= 600 && !await page.locator('#graphViewport').isVisible()) await page.locator('#toggleCatalogGraph').click();
+      if (!await page.locator('#graphViewport').isVisible()) await page.locator('#toggleCatalogGraph').click();
       await page.locator('#fitMap').click(); await assertGeometry();
       expect(parseInt(await page.locator('#zoomValue').textContent())).toBeGreaterThanOrEqual(90);
       expect(parseInt(await page.locator('#zoomValue').textContent())).toBeLessThanOrEqual(100);

@@ -107,6 +107,8 @@ test('UX01 compact first viewport and meaningful overview edges', async ({ page 
   await page.goto('/');
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
+  await expect(page.locator('#featureCatalog')).toBeVisible();
+  await page.locator('#toggleCatalogGraph').click();
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeGreaterThan(768);
   const graph = await page.locator('#graphViewport').boundingBox();
   expect(graph.height).toBeGreaterThan(380);
@@ -138,6 +140,7 @@ test('T02 R03 two pages, integrated overview and evidence-backed badges', async 
   project.overview.claims.push({ text: '技術棧／儲存與執行環境：Firebase Authentication、Supabase、Cloudflare Workers、Node.js、Wrangler。', status: 'Verified', evidence: [{ path: 'README.md', start: 1, end: 2 }] });
   await page.setViewportSize({ width: 1366, height: 768 }); await page.reload();
   await expect(page.locator('#techStack')).toBeHidden();
+  await page.locator('#toggleCatalogGraph').click();
   const area = await page.locator('#graphViewport').boundingBox();
   await page.locator('#toggleOverview').click();
   await expect(page.locator('#toggleOverview')).toHaveAttribute('aria-expanded', 'true');
@@ -163,9 +166,11 @@ test('U01 S06 S07 S09 collapsible overview, left navigation and zoom scale', asy
   expect(await page.locator('.project-overview').evaluate(n => getComputedStyle(n).overflowY)).toBe('visible');
   const nav = await page.locator('#mainNavigation').boundingBox(), content = await page.locator('#appLayout').boundingBox();
   expect(nav.x + nav.width).toBeLessThanOrEqual(content.x + 1);
+  await page.locator('#toggleCatalogGraph').click();
+  await expect(page.locator('#toggleNavigation')).toHaveAttribute('aria-expanded', 'true');
   const before = (await page.locator('#graphViewport').boundingBox()).width;
   await page.locator('#toggleNavigation').click();
-  expect((await page.locator('#graphViewport').boundingBox()).width).toBeLessThan(before);
+  expect((await page.locator('#graphViewport').boundingBox()).width).toBeGreaterThan(before);
   await page.getByRole('button', { name: '問答', exact: true }).click();
   await expect(page.locator('#questionPage')).toBeVisible();
   await page.getByRole('button', { name: '功能地圖', exact: true }).click();

@@ -50,6 +50,8 @@ app/web_worker.py → agent / workspace/cache / workspace/readers
 - 路由改動看 http；排程／取消看 coordinator；說明重用看 cache；單項模型執行看 agent。worker 保持流程組裝，不再增加 project 轉接層。
 - 內部直接從 repository／source_policy 匯入其能力；indexer 原本可匯入的名稱維持相容，不再作內部依賴轉接來源。
 - 前端準備與圖資料規則可離開瀏覽器測試；跨頁焦點、捲動、恢復及競態仍由 UI 旅程驗證。閱讀恢復保留在 app.js。
+- 關係建圖先依路徑／限定名稱、預設匯出與 ID 建立查找表；保留歧義候選，不將重名呼叫誤判為已確認。索引命中相同解析器版本的 commit 時僅選取快照，不重寫快照及全文搜尋資料。
+- SQLite 搜尋只投影快照的節點資料，保留 FTS 排序及字面片段補充。前端快速定位按目前節點集合建立名稱／路徑／用途搜尋資料，先呈現 30 筆；與後端檢索分開，不呼叫模型。操作驗收見 spec §17.10。
 - UI 回歸命令仍使用 frontend.spec.mjs；cases 依 project、preparation、graph、chat、source、models、layout 分組，helpers 共用操作及新對話初始化。單 worker 與既有斷言保留。
 - style.css 保持規則及 media query 原順序，以區段註解定位；不以重排覆寫規則改變既有畫面。
 - config 管產品設定、prompts 管模型指令、docs 管架構及驗證；artifacts 是執行產物，不納入版控。舊 prototypes 已依使用者確認移除，可由 Git 歷史查回。
@@ -77,7 +79,7 @@ app/web_worker.py → agent / workspace/cache / workspace/readers
 - 新 worker 將遺留 pending 訊息標為 interrupted。首次追問才以保存的 thread ID 恢復，並重建當前 cwd、MCP 路徑及證據紀錄；失敗不改成新 thread。
 - 開始新對話會重設 SDK thread、暫存 cwd 及來源讀取紀錄；舊對話的讀取紀錄不能驗證新對話的回答，索引與歷史訊息仍保留。
 - 前端恢復產品訊息，不自行讀 SDK 歷史檔或認證資料；SDK 自行維護其既有會話環境。
-- `Workspace` 保存當前操作與唯一等待問題的暫態身分；`GET /api/conversation` 以 `read_conversation` 獨立唯讀 SQLite transaction 取得一致歷史，不經模型鎖／stdin，也不建立 Agent。Docker 存活時走 exec，死亡時只掛產品資料 volume 唯讀，回報中斷；不掛登入或目標來源。訊息 ID 防重及最終答案仍以 SQLite 為準。
+- `Workspace` 保存當前操作與唯一等待問題的暫態身分；`GET /api/conversation` 以 `read_conversation` 獨立唯讀 SQLite transaction 取得一致歷史，不經模型鎖／stdin，也不建立 Agent。`reader_stream=true` 的 Docker 使用常駐唯讀程序，來源／對話逐次查詢，通道失敗後可重建；舊 worker 使用單次 exec。死亡時只掛產品資料 volume 唯讀，回報中斷；不掛登入或目標來源。訊息 ID 防重及最終答案仍以 SQLite 為準。
 - `project.conversation_readonly=true` 協商獨立對話讀取；舊映像未宣告時沿用原同步 conversation 入口，不向它傳送不支援的 CLI 旗標。舊 worker 忙碌時不宣稱可接回。
 - `chat.js` 以有限頻率接回存活工作，終態停止同步；`app.js` 只在 sessionStorage 保存同路徑／commit 的必要閱讀定位與草稿，答案與原始碼不進瀏覽器儲存。
 - R13 導覽先終止原 worker，再開選檔；取消或無效選取以新 worker 恢復原專案。前端 api 中止待回請求，批次遇取消立即退出；整合層只允許目前工作更新忙碌狀態，chat 不渲染過期結果。
@@ -89,7 +91,7 @@ app/web_worker.py → agent / workspace/cache / workspace/readers
 - WebProject 的概述、單項及舊批次說明在 `AgentSession.isolated` 中生成並保存，SDK 使用新 thread，不將通用分析的 thread 或模型設定寫回聊天。原聊天來源紀錄保留，下次提問仍依現行規則重新讀取引用；背景 prepare 沿用既有隔離 sessions。生成規則的精確術語、分工與篇幅見系統 Prompt；使用者行為以 spec §17.8 為準。
 - 保留查證順序、證據分類、不同模式格式、候選符號、建議新增、刪除影響、短答例外、完整功能目錄、敏感內容與新 commit 重驗規則。
 - 模型 MCP 的 `read_source` 可選 `numbered=true`，在原始 `text` 外附 `numbered_text` 供精確引用；沿用同一受控讀取與實際截斷範圍，保留空行。預設回傳、準備資料及 UI 原文不變；不擴大允許檔案、行數或證據紀錄。
-- 網頁問答將所選節點的既有說明（未選取時為專案概述）交給 `AgentSession.ask` 作為定位資料。session 鎖定本題 commit 後才接納同版知識，透過 `chat-knowledge` Prompt 提供摘要、主張及限制；不建立來源已讀紀錄，也不跳過原回答驗證。快取只決定查證起點，完整流程仍須補讀影響結論的必要實作；回答中的 request 保留原問題，不保存整份知識副本。
+- 網頁問答將所選節點的既有說明（未選取時為專案概述）交給 `AgentSession.ask` 作為定位資料。節點尚無說明時，WebProject 從目前節點的 evidence／定義位置組裝內部 `source_hints`；一般問題另提供概述既有 features。session 鎖定本題 commit 後才接納同版知識，透過 `chat-knowledge` Prompt 傳入；不建立來源已讀紀錄，也不跳過原回答驗證。快取只決定查證起點，完整流程仍須補讀影響結論的必要實作；回答中的 request 保留原問題，不保存整份知識副本。
 - 本機 SDK `ThreadStartParams`／`ThreadResumeParams` 提供 base 與 developer 欄位；官方區分替換內建基礎指令與追加指令：[官方設定範例](https://learn.chatgpt.com/docs/config-file/config-sample)。
 - 本產品以 `baseInstructions` 單次注入系統規則，明確傳空 `developerInstructions`，避免同一全文再次注入。這是依上述欄位與文件作出的實作選擇；受控測試檢查實際傳參，真實模型效果仍須獨立驗收。
 - 唯讀及工具限制由程式與 Docker 實施，不能以 Prompt 或事後拒收事件代替；原生 CLI 不宣稱具備 Docker 掛載隔離。
@@ -109,7 +111,8 @@ app/web_worker.py → agent / workspace/cache / workspace/readers
 - 快取原子替換，保存原生成模型／推理選擇、prompt／parser／分析版本及來源 blob、節點位置與依賴。新 commit 對相容結果重新讀證據及驗證後才保存；無法證明有效者重算。舊格式同 commit 保持可讀。
 - 核心 Feature 每組最多四項，與低優先方法分回合；目前選取及所需成員仍優先，無核心功能待處理時維持原有界來源群組。各次 HTTP 回合返回後讓前景問題優先；不將分批完成誤算全量完成。
 - `project.explanation_refresh=true` 才提供單項 `explain.refresh`。worker 僅接受目前 HEAD 的單節點，重新生成與來源驗證後原子替換；更新失敗不移除原快取。前端將更新視為前景工作，等已開始準備回合完成，不與說明並行。
-- UI 分開準備、前景問題與來源狀態，前景最多一個等待問題；Workspace 條件鎖保證當前準備回合後先問答。來源由同容器內不載入 SDK 的受控 SourceTools 入口讀固定 commit；不啟動另一個 Agent。
+- UI 分開準備、前景問題與來源狀態，前景最多一個等待問題；Workspace 在派送前建立背景回合 token。前景問題透過 bridge 的獨立讀取通道寫入該 token 的暫存中止標記，control 監看並關閉該回合 SDK；準備結果仍由原 worker 單點驗證／保存。條件鎖保證背景完全退出後才問答；中止不算節點失敗，回答後補齊缺漏。來源由受控 SourceTools 讀固定 commit，不啟動另一個 Agent。
+- `api.js` 合併相同工作階段／commit／路徑／範圍的來源請求，最多保留64筆成功結果，回傳副本；失敗不保存、專案切換清除，模型來源讀取紀錄完全獨立。`DockerProject` 僅在記憶體保存共享 SDK 環境的模型清單五分鐘，設定改變即失效；背景 sessions 可重用主 session 的清單，實際模型呼叫仍受 SDK 檢查。
 - 部分解析依 parser 版本保留有效索引與錯誤，明確 retry_parser 可重解析。prepared、failed、pending 狀態不混為完成；關頁不承諾繼續發送下一批。
 
 ## 產品閱讀與來源配對

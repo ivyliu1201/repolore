@@ -91,7 +91,13 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
       currentTurn = turn;
       if (!getContext().busy) notify('說明準備中 · 已完成內容可閱讀，也可先提問；選取節點若仍未完成，於本回合後優先處理。');
       let result;
-      try { result = await turn; receive(result); }
+      try {
+        result = await turn;
+        if (result.interrupted) {
+          for (const [key, value] of states) if (value.status === 'queued') states.set(key, {status:'pending'});
+        }
+        receive(result);
+      }
       finally { if (currentTurn === turn) currentTurn = null; }
       onTurnComplete();
       if (!(result.attempted || []).length) break;

@@ -145,7 +145,7 @@ try {
     await save('answers.json', answers);
     if (index === 0) {
       await expect(page.locator('#answerNotification')).toBeVisible({ timeout: 10000 });
-      await expect(page.locator('#assistantStatus')).toHaveText('未讀');
+      await expect(page.locator('#questionStatus')).toHaveText('未讀');
       await page.screenshot({ path: path.join(output, 'notification.png') });
       await page.locator('#answerNotification button').click();
     }

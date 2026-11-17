@@ -13,11 +13,11 @@ def index_repository(repo, database, revision=None, retry=False):
     validate_database(repository.root, database)
     revision = revision or repository.head()
     with Storage(database) as store:
-        previous = store.snapshot(str(repository.root))
         cached = store.snapshot(str(repository.root), revision)
         if cached and cached.get('parser_version') == PARSER_VERSION and not retry:
-            store.save(cached)
+            store.select_snapshot(str(repository.root), revision)
             return status_summary({**cached, "parsed_files": 0})
+        previous = store.snapshot(str(repository.root))
     tree = repository.tree(revision)
     files, errors, excluded = {}, [], []
     parsed = 0

@@ -1,5 +1,5 @@
 import { test, expect } from '../runtime.mjs';
-import { indexedProject } from '../helpers.mjs';
+import { indexedProject, openFeatureDetails } from '../helpers.mjs';
 
 test('PM02 reading questions carry the selected node into an editable draft', async ({ page }, info) => {
   const project = await indexedProject(page);
@@ -8,7 +8,7 @@ test('PM02 reading questions carry the selected node into an editable draft', as
   page.on('request', request => { if (request.url().endsWith('/api/ask')) requests++; });
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  await page.getByRole('button', { name: '查看 ' + feature.name + ' 說明', exact: true }).click();
+  await openFeatureDetails(page, feature.name);
   const suggestions = page.locator('#detailNextQuestions .detail-question');
   await expect(suggestions).toHaveCount(3);
   const question = await suggestions.nth(1).textContent();
@@ -23,7 +23,7 @@ test('PM02 reading questions carry the selected node into an editable draft', as
   // Merely navigating back to this node must not replace an edited draft.
   await page.locator('#questionInput').fill('保留這份尚未送出的草稿');
   await page.getByRole('button', { name: '功能地圖', exact: true }).click();
-  await page.getByRole('button', { name: '查看 ' + feature.name + ' 說明', exact: true }).click();
+  await openFeatureDetails(page, feature.name);
   await page.locator('#askNode').click();
   await expect(page.locator('#questionInput')).toHaveValue('保留這份尚未送出的草稿');
   expect(requests).toBe(0);

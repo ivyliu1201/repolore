@@ -1,4 +1,4 @@
-import { $, icon, types, textElement, actionButton } from './dom.js';
+import { $, icon, textElement, actionButton } from './dom.js';
 import { effortLabel, modelSelection } from './models.js';
 
 export function suggestedQuestions(node, name) {
@@ -144,7 +144,7 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
       '剛才的回答中，哪些部分尚未確認，會影響什麼判斷？',
     ];
     const section = textElement('section', '', 'answer-next-questions');
-    section.append(textElement('h3', '接著可以問'), textElement('p', '點選後可編輯，再送出問題。', 'exploration-hint'));
+    section.append(textElement('h3', '延伸問題'));
     for (const question of questions.filter(question => question !== last.question)) {
       section.append(actionButton(question, () => fillQuestion(question, node?.id || null), 'followup-question'));
     }
@@ -157,7 +157,7 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
       container.replaceChildren();
       const node = state.nodes.get(state.context), name = node ? titleOf(node) : state.project?.name || '這個專案';
       const welcome = textElement('div', '', 'question-welcome'); welcome.innerHTML = icon('chat');
-      welcome.append(textElement('h2', node ? '關於 ' + name : '從專案的哪裡開始？'), textElement('p', node ? '以目前選取的' + (types[node.type] || '節點') + '與來源為脈絡。' : '了解主要功能、實作流程與變更影響。'));
+      welcome.append(textElement('h2', name));
       for (const question of suggestedQuestions(node, name)) welcome.append(actionButton(question, () => fillQuestion(question), 'suggested-question'));
       container.append(welcome);
     } else container.querySelector('.question-welcome')?.remove();
@@ -267,7 +267,6 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
     const status = state.chats.some(entry => entry.status === 'pending') ? '分析中' : state.unread ? '未讀' : state.chats.some(entry => entry.status === 'failed') ? '回答失敗' : state.chats.some(entry => entry.status === 'interrupted') ? '回答中斷' : '';
     $('#questionStatus').textContent = status; $('#questionStatus').title = status;
     $('#questionStatus').setAttribute('aria-label', status);
-    $('#assistantStatus').textContent = status;
   }
   return { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, resumeConversation, newConversation };
 }

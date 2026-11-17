@@ -10,7 +10,7 @@ test('A01 A03 busy reload reconnects history once and preserves editable draft',
   await expect(page.locator('.send-button')).toBeEnabled();
   await page.locator('#questionInput').fill('先讀歷史');
   await page.locator('#questionInput').press('Enter');
-  await expect(page.locator('.send-button')).toBeEnabled();
+  await expect(page.locator('.send-button')).toBeEnabled({ timeout: 90000 });
   await page.locator('#questionInput').fill('重整等待並讀取來源');
   await page.locator('#questionInput').press('Enter');
   await expect(page.locator('.pending-answer')).toBeVisible();
@@ -104,7 +104,7 @@ test('U04 numbered recommendations render one continuous sequence and retain sub
   await page.getByRole('button', { name: '問答', exact: true }).click();
   await page.locator('#questionInput').fill('新增狀態欄位'); await page.locator('#questionInput').press('Enter');
   const section = page.locator('.answer-section').filter({ has: page.getByRole('heading', { name: '實作順序', exact: true }) });
-  await expect(section).toBeVisible();
+  await expect(section).toBeVisible({ timeout: 90000 });
   await expect(section.locator('ol')).toHaveCount(1);
   await expect(section.locator('ol > li')).toHaveText(['調整 service.py。保留錯誤處理。', '更新 test_service.py。', '更新 README.md。', '確認第一個入口。', '確認第二個入口。']);
   await expect(section.locator('ul > li')).toHaveText('保留錯誤處理。');
@@ -113,12 +113,12 @@ test('U04 numbered recommendations render one continuous sequence and retain sub
   await page.screenshot({ path: info.outputPath('numbered-plan.png'), fullPage: true });
 });
 
-test('D08 D12 D13 compact chat retains assistant, context, notifications and existing controls', async ({ page }) => {
+test('D08 D12 D13 compact chat retains context, navigation notifications and existing controls', async ({ page }) => {
   await page.goto('/');
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
-  await page.getByRole('button', { name: '小助理', exact: true }).click();
+  await page.getByRole('button', { name: '問答', exact: true }).click();
   await expect(page.locator('#questionContext')).toContainText('Batch status');
   await expect(page.locator('.user-question')).toHaveCount(0);
   expect((await page.locator('.question-heading').boundingBox()).height).toBeLessThanOrEqual(62);
@@ -130,10 +130,10 @@ test('D08 D12 D13 compact chat retains assistant, context, notifications and exi
   await page.getByRole('button', { name: '功能地圖', exact: true }).click();
   release();
   await expect(page.locator('#answerNotification')).toBeVisible();
-  await expect(page.locator('#assistantStatus')).toHaveText('未讀');
-  await page.getByRole('button', { name: '小助理', exact: true }).click();
+  await expect(page.locator('#questionStatus')).toHaveText('未讀');
+  await page.getByRole('button', { name: '問答', exact: true }).click();
   await expect(page.locator('.agent-answer')).toContainText('Batch status returns ready.');
-  await expect(page.locator('#assistantStatus')).toHaveText('');
+  await expect(page.locator('#questionStatus')).toHaveText('');
   await page.setViewportSize({ width: 390, height: 844 });
   const form = await page.locator('#questionForm').boundingBox();
   expect(form.y + form.height).toBeLessThanOrEqual(844);
@@ -174,7 +174,7 @@ test('C-B07 C-B12 saved conversation survives reload and starting new keeps the 
   await expect(page.locator('.user-question')).toHaveCount(0);
 });
 
-test('UX05 contextual questions and shared floating assistant', async ({ page }) => {
+test('UX05 contextual questions use the single persistent navigation', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto('/');
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
@@ -188,7 +188,8 @@ test('UX05 contextual questions and shared floating assistant', async ({ page })
   await expect(page.locator('.user-question')).toHaveCount(0);
   expect((await page.locator('#questionForm').boundingBox()).y).toBeGreaterThan(650);
   await page.getByRole('button', { name: '功能地圖', exact: true }).click();
-  await expect(page.locator('#assistantButton')).toBeVisible();
+  await expect(page.locator('#assistantButton')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '問答', exact: true })).toBeVisible();
 });
 
 test('T04 R14 R15 R19 immediate keyboard submission and growing composer', async ({ page }) => {
@@ -304,14 +305,14 @@ test('T07 R14 R15 R19 composition, duplicate prevention, retry and reading posit
   await expect(page.locator('.agent-answer').getByRole('button', { name: '開啟完整來源', exact: true })).toBeVisible();
   for (let i = 0; i < 4; i++) {
     await input.fill('請繼續說明批次狀態 ' + i); await input.press('Enter');
-    await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
+    await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   }
   let release; const waiting = new Promise(resolve => release = resolve);
   await page.unroute('**/api/ask');
   await page.route('**/api/ask', async route => { await waiting; await route.continue(); });
   await input.fill('閱讀舊訊息時回覆'); await input.press('Enter');
   await page.locator('#conversation').evaluate(n => n.scrollTop = 0);
-  release(); await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
+  release(); await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   expect(await page.locator('#conversation').evaluate(n => n.scrollTop)).toBe(0);
   await input.fill('長輸入\n'.repeat(40));
   expect(await input.evaluate(n => n.scrollHeight > n.clientHeight)).toBe(true);

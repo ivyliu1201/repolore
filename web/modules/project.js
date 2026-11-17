@@ -34,6 +34,11 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     }
     if (changedProject || !project) resetModels();
     if (changedProject || changedVersion || !project) { state.answerLocation = null; state.preparationResumeAt = 0; }
+    if (changedProject || changedVersion || !project) {
+      $('#mapPage').classList.remove('show-overview-graph');
+      $('#toggleCatalogGraph').textContent = '查看關係圖'; $('#toggleCatalogGraph').setAttribute('aria-pressed', 'false');
+      $('#quickLocate').value = ''; $('#quickLocate').setAttribute('aria-expanded', 'false'); $('#locateResults').hidden = true;
+    }
     for (const key of ['selected', 'feature', 'file', 'context']) if (!state.nodes.has(state[key])) state[key] = null;
     $('#currentProject').textContent = project?.name || '尚未選擇專案'; $('#projectTitle').textContent = project?.name || '';
     $('.project-identity').hidden = !project;
@@ -45,7 +50,8 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     $('#leaveButton').hidden = !project; $('#indexButton').hidden = !project;
     $('#indexButton').textContent = project?.needs_index ? '重試索引與概述' : '重新分析概述';
     $('#projectCommit').textContent = project?.commit?.slice(0, 12) || '尚未索引'; $('#projectCommit').title = project?.commit || '';
-    const description = project?.overview?.summary || (project?.commit ? '概述尚未完成。' : '建立索引中。');
+    $('#mapWorkspace').hidden = !project?.commit;
+    const description = project?.overview?.summary || (project?.commit ? '概述尚未完成。' : '正在建立專案概述。完成後會顯示功能與可查閱的來源。');
     const introduction = description.split(/(?<=[。！？])\s*/u)[0];
     markdown($('.project-description'), introduction);
     markdown($('#overviewFull'), description === introduction ? '' : description);
@@ -82,7 +88,7 @@ export function createProject({ state, viewport, renderConversation, renderDetai
       if (complete === project.nodes.length) $('#cacheState').textContent = '說明快取 ' + complete + ' / ' + complete + ' · 快取齊全';
       else if (state.preparing) $('#cacheState').textContent = preparationStatus;
     }
-    $('#coverageNotice').textContent = coverage?.errors.length || coverage?.excluded.some(item => /\.(vue|py|java|[cm]?[jt]sx?)$/i.test(item.path)) ? '功能辨識不完整：部分程式未納入分析。' : project?.needs_index || coverage?.state === 'partial' || coverage?.semantic_state === 'failed' ? '分析尚未完整或版本待更新，請查看分析狀態。' : '';
+    $('#coverageNotice').textContent = !project?.commit ? '' : coverage?.errors.length || coverage?.excluded.some(item => /\.(vue|py|java|[cm]?[jt]sx?)$/i.test(item.path)) ? '功能辨識不完整：部分程式未納入分析。' : project?.needs_index || coverage?.state === 'partial' || coverage?.semantic_state === 'failed' ? '分析尚未完整或版本待更新，請查看分析狀態。' : '';
     const notice = $('#coverageNotice');
     if (changedVersion) notice.append(textElement('p', '專案版本已更新，舊圖譜與來源定位已清除；歷史回答仍保留原版本。'));
     if (productRisks.length) notice.append(textElement('p', productRisks[0]));

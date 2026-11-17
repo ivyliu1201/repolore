@@ -22,6 +22,7 @@ from app.settings import resolve_model
 from app.source_policy import sensitive
 from app.workspace.cache import ExplanationCache
 from app.workspace.readers import read_source, read_conversation
+from app.workspace.control import marker, preparation_control
 
 
 class WebProject:
@@ -99,6 +100,13 @@ class WebProject:
         context = message['context']
         prefix = load_prompt('chat-context', type=context['type'], name=context['name'], commit=context['commit']) if context else ''
         knowledge = self.explanations.get((context['commit'], context['id'])) if context else self.overview
+        if context and not knowledge and context['commit'] == current['commit']:
+            node = next((n for n in current['nodes'] if n['id'] == context['id']), None)
+            if node:
+                sources = node.get('evidence') or ([{'path': node['path'], 'start': node['line'], 'end': node['end_line']}]
+                                                  if node.get('path') else [])
+                knowledge = {'commit': current['commit'], 'summary': node.get('description', ''),
+                             'source_hints': [{'name': node['name'], 'type': node['type'], 'evidence': sources}]}
         self.active_message = message_id
         try:
             answer = self.session.ask('chat', prefix + question, model=request.get('model'), reasoning_effort=request.get('reasoning_effort'),
@@ -128,7 +136,7 @@ class WebProject:
                 'coverage': status_summary(snapshot),
                 'nodes': snapshot['nodes'], 'edges': snapshot['edges'],
                 'files': [{'path': path, 'language': data['language'], 'line_count': data['line_count']} for path, data in snapshot['files'].items()],
-                'overview': overview, 'explanation_batch_size': MAX_BATCH_NODES, 'preparation_version': 1, 'preparation_priority': True, 'explanation_refresh': True, 'conversation_readonly': True}
+                'overview': overview, 'explanation_batch_size': MAX_BATCH_NODES, 'preparation_version': 1, 'preparation_priority': True, 'explanation_refresh': True, 'conversation_readonly': True, 'reader_stream': True}
 
     def cache_metadata(self, source, node, answer, context_paths=()):
         return self.cache.cache_metadata(source, node, answer, context_paths)
@@ -182,12 +190,17 @@ class WebProject:
         groups = preparation_groups(missing, source.snapshot, priority)
         nodes = [node for group in groups for node in group]
         result = {'answers': [], 'errors': []}
-        if nodes:
-            for part, paths in self.preparation.run(groups, source.revision, request.get('model'), request.get('reasoning_effort')):
-                if part['answers']:
-                    self.save_explanations(source.revision, part['answers'], source, analysis_paths=paths)
-                result['answers'].extend(part['answers'])
-                result['errors'].extend(part['errors'])
+        self.preparation.catalog = getattr(self.session.backend, 'catalog', None)
+        with preparation_control(request.get('_prepare_token'), self.preparation) as cancelled:
+            if nodes:
+                for part, paths in self.preparation.run(groups, source.revision, request.get('model'), request.get('reasoning_effort'), cancelled):
+                    if part['answers']:
+                        self.save_explanations(source.revision, part['answers'], source, analysis_paths=paths)
+                    result['answers'].extend(part['answers'])
+                    result['errors'].extend(part['errors'])
+        if cancelled.is_set():
+            result['errors'] = []
+            result['interrupted'] = True
         derived = []
         with self.session.timings.measure('validation', commit=source.revision, provenance='derived') as timing:
             for node in catalog:
@@ -202,6 +215,8 @@ class WebProject:
         if derived:
             self.save_explanations(source.revision, derived, source, provenance='derived')
         pending = [n for n in missing if n not in nodes and (source.revision, n['id']) not in self.explanations]
+        if cancelled.is_set():
+            pending = [n for n in missing if (source.revision, n['id']) not in self.explanations]
         if not nodes and not generated and not derived:
             result['errors'].extend({'node': n['id'], 'error': '所需的成員說明尚未通過驗證，請重試未完成說明。'} for n in pending)
         return {**result, 'answers': generated + result['answers'] + derived, 'total': len(catalog),
@@ -343,7 +358,26 @@ def main():
     parser.add_argument('--database', default='/data/project.sqlite3')
     parser.add_argument('--source', action='store_true')
     parser.add_argument('--conversation', action='store_true')
+    parser.add_argument('--reader', action='store_true')
     args = parser.parse_args()
+    if args.reader:
+        for line in sys.stdin:
+            try:
+                request = json.loads(line)
+                if request['action'] == 'yield_preparation':
+                    marker(request['token']).touch()
+                    payload = {}
+                elif request['action'] == 'conversation':
+                    payload = read_conversation(args.repository, args.database)
+                elif request['action'] == 'source':
+                    payload = read_source(args.repository, args.database, request)
+                else:
+                    raise ValueError('Unsupported reader action')
+                result = {'ok': True, **payload}
+            except (ValueError, KeyError, OSError, RuntimeError):
+                result = {'ok': False, 'error': '讀取失敗，可重試'}
+            print(json.dumps(result, ensure_ascii=False), flush=True)
+        return
     if args.source or args.conversation:
         try:
             result = {'ok': True, **(read_conversation(args.repository, args.database) if args.conversation

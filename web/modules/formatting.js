@@ -42,6 +42,7 @@ export function markdown(container, value, firstLine = 1) {
 }
 export function uniqueEvidence(items) { return [...new Map(items.map(item => [[item.path, item.start, item.end].join(':'), item])).values()]; }
 export function flowText(text) { return text.replace(/^流程／/, '').replace(/^\s*[0-9０-９]+(?:[.．](?![0-9０-９])|[、)）])\s*/, ''); }
+export function summaryHasFlow(summary) { return /(?:\*\*|#{1,6}\s*)[^\n]*流程|^\s*\d+[.、]\s+/m.test(summary); }
 export function claimLabel(claim) {
   const kinds = { code: '程式依據', mixed: '程式與文件依據', document: '文件依據', inferred: '推論', unresolved: '待確認' };
   return kinds[claim.kind] || (claim.status === 'Unresolved' ? '待確認' : claim.status === 'Inferred' ? '推論' :
@@ -132,7 +133,6 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
         const step = document.createElement('li'); step.append(renderClaim(claim, answer.commit, true, citations));
         flowList.append(step);
       } else {
-        flowList = null;
         container.append(renderClaim(claim, answer.commit, true, citations));
       }
     }

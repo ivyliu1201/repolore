@@ -126,7 +126,7 @@ class AgentSession:
         if mode == 'chat' and knowledge and knowledge.get('commit') == revision:
             # Saved prose helps locate relevant evidence; it never creates read
             # ranges or bypasses the normal source/answer validation below.
-            reference = {key: knowledge[key] for key in ('commit', 'summary', 'claims', 'risks') if key in knowledge}
+            reference = {key: knowledge[key] for key in ('commit', 'summary', 'claims', 'risks', 'features', 'source_hints') if key in knowledge}
             question = load_prompt('chat-knowledge', knowledge=json.dumps(reference, ensure_ascii=False), question=question)
         if progress:
             progress.begin(revision, log)

@@ -1,8 +1,8 @@
 import { $, $$, icon, types, edgeNames, textElement, actionButton } from './dom.js';
 import { featureGraph as projectFeatureGraph, impactItems, groupRelations } from './graph-data.js';
-import { claimLabel, flowText } from './formatting.js';
+import { claimLabel, flowText, markdown, summaryHasFlow } from './formatting.js';
 
-export function createGraph({ state, diagram, viewport, features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, returnToAnswer, preparation, refreshExplanation }) {
+export function createGraph({ state, diagram, viewport, features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, renderClaim, askQuestion, returnToAnswer, preparation, refreshExplanation }) {
   let width = 1000, height = 530;
   let flowKey = null, flowAnswer = null;
   function featureAnswer(feature) {
@@ -15,19 +15,32 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     label.dataset.featureAction = feature.id;
     return label;
   }
+  function featureState(feature) {
+    const answer = featureAnswer(feature);
+    return featureSteps(feature).length ? '流程可讀' : answer ? '說明可讀' : '簡介可讀';
+  }
   function renderFlow(feature) {
     // Preparation may finish while the overview is open; update labels without
     // rebuilding the graph or moving the user's reading position.
     for (const label of $$('[data-feature-action]')) {
       label.textContent = featureSteps(state.nodes.get(label.dataset.featureAction)).length ? '查看流程 →' : '探索功能 →';
     }
+    for (const label of $$('[data-feature-state]')) {
+      const feature = state.nodes.get(label.dataset.featureState);
+      if (feature) label.textContent = featureState(feature);
+    }
     const key = state.project?.commit + ':' + (feature?.id || '');
     const answer = featureAnswer(feature);
+    markdown($('#featureDescription'), answer?.summary || feature?.description || '');
+    const documentScope = '文件支持，實作未確認';
+    if (answer && feature.description?.includes(documentScope) && !answer.summary.includes(documentScope)) {
+      $('#featureDescription').append(textElement('p', '功能目錄的來源限制：' + documentScope, 'coverage-warning'));
+    }
     const status = preparation.states?.get(key)?.status;
     if (flowKey === key + ':' + status && flowAnswer === answer) return;
     const container = $('#featureFlow'), active = document.activeElement;
     const focusAction = container.dataset.featureKey === key && container.contains(active)
-      ? active.classList.contains('flow-refresh') ? '.flow-refresh' : active.classList.contains('flow-read') ? '.flow-read' : null
+      ? active.classList.contains('flow-refresh') ? '.flow-refresh' : active.classList.contains('flow-read') ? '.flow-read' : active.classList.contains('flow-ask') ? '.flow-ask' : null
       : null;
     const restoreActionFocus = () => {
       if (!focusAction || state.panelOpen || state.screen !== 'map' || $('#detailPanel')?.open) return;
@@ -39,10 +52,33 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     container.dataset.featureKey = key; container.replaceChildren(); container.hidden = !feature;
     if (!feature) return;
     const steps = featureSteps(feature);
-    container.append(textElement('h3', '如何運作'));
+    const completeSummary = answer && summaryHasFlow(answer.summary);
+    const heading = textElement('h3', completeSummary ? '來源與延伸閱讀' : '如何運作'); heading.tabIndex = -1;
+    container.append(heading);
     const actions = textElement('div', '', 'feature-reading-actions');
-    actions.append(actionButton(answer ? '閱讀功能說明' : '閱讀簡介與來源', () => openDetails(feature.id), 'folder-button flow-read'));
+    actions.append(actionButton('詢問此功能', () => askQuestion(feature.id), 'folder-button flow-ask'));
+    actions.append(actionButton(steps.length ? '完整節點資料' : answer ? '閱讀功能說明' : '閱讀簡介與來源', () => openDetails(feature.id), 'flow-read'));
     container.append(actions);
+    const claims = answer?.reading?.claims || answer?.claims || [];
+    const risks = [...new Set([...(answer?.risks || []), ...claims.filter(c => c.status === 'Unresolved').map(c => c.text)])];
+    if (risks.length) {
+      const limits = textElement('section', '', 'feature-risks');
+      limits.append(textElement('h4', '限制與待確認'));
+      const list = document.createElement('ul');
+      risks.forEach(risk => list.append(textElement('li', risk))); limits.append(list); container.append(limits);
+    }
+    const sameSummary = claim => answer.summary.includes(claim.text.trim());
+    for (const claim of claims.filter(c => !c.flow && c.status !== 'Unresolved' && !sameSummary(c) && !c.text.startsWith('技術細節／'))) {
+      container.append(renderClaim(claim, answer.commit));
+    }
+    const extra = claims.filter(c => c.status !== 'Unresolved' && (c.flow ? completeSummary : sameSummary(c) || c.text.startsWith('技術細節／')));
+    if (extra.length) {
+      const supporting = textElement('details', '', 'feature-supporting');
+      supporting.append(textElement('summary', '結論依據與技術補充'));
+      const citations = new Map();
+      for (const claim of extra) supporting.append(renderClaim(claim, answer.commit, !answer.summary.includes(claim.text.trim()), citations));
+      container.append(supporting);
+    }
     if ((!steps.length || answer?.reading?.version !== 1) && state.project.explanation_refresh) {
       const update = actionButton(status === 'refreshing' ? '正在更新流程說明…' : status === 'refresh_failed' ? '更新失敗，重試流程說明' : '更新此功能流程說明', () => refreshExplanation(feature), 'folder-button flow-refresh');
       update.disabled = state.busy || status === 'refreshing';
@@ -52,18 +88,19 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     if (!steps.length) {
       const message = answer
         ? answer.reading?.version === 1
-          ? '已完成此功能說明，但目前證據不足以呈現逐步流程；先閱讀已確認內容與限制，再查閱來源。'
-          : '已有此功能的說明，尚未逐步對應來源；可先閱讀用途與限制，需要流程時再更新。'
+          ? '已完成此功能說明，但目前證據不足以呈現逐步流程。'
+          : '已有此功能的說明，尚未逐步對應來源。'
         : status === 'failed'
-          ? '此功能說明未完成；可先閱讀簡介與來源，再重試說明。'
+          ? '此功能說明未完成，簡介與來源仍可閱讀。'
           : status === 'processing' || status === 'queued'
-            ? '此功能說明正在準備或等待目前回合完成；可先閱讀上方用途與既有來源。'
-            : '此功能的詳細說明尚未準備完成；可先閱讀上方用途與既有來源。';
+            ? '此功能說明正在準備或等待目前回合完成。'
+            : '此功能的詳細說明尚未準備完成。';
       container.append(textElement('p', message, 'feature-reading-guide'));
       restoreActionFocus();
       return;
     }
-    container.append(textElement('p', '先依序了解每步的動作與結果，再展開「對應實作與來源」深入查證。這是閱讀順序，不代表函式呼叫。', 'feature-reading-guide'));
+    if (completeSummary) { restoreActionFocus(); return; }
+    container.append(textElement('p', '流程順序不代表函式呼叫關係。', 'feature-reading-guide'));
     const list = document.createElement('ol');
     for (const step of steps) {
       const item = document.createElement('li');
@@ -74,7 +111,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       for (const evidence of step.evidence) related.append(evidenceButton(evidence, answer.commit));
       for (const node of nodes) related.append(actionButton('查看實作 · ' + titleOf(node), () => openDetails(node.id), 'source-row'));
       item.append(related);
-      if (!nodes.length) related.append(textElement('p', '此步驟尚無可定位的實作符號，可查閱來源。'));
+      if (!nodes.length) related.append(textElement('p', '此步驟尚無可定位的實作符號。'));
       list.append(item);
     }
     container.append(list);
@@ -97,20 +134,45 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     if (feature) for (const group of featureGraph(feature).groups) if (group.members.some(n => n.id === id)) state.expandedGroups.add(group.id);
     chooseNode(id);
   }
+  let searchNodes, searchIndex = [], searchMatches = [], searchLimit = 30;
+  function closeSearch() { $('#locateResults').hidden = true; $('#quickLocate').setAttribute('aria-expanded', 'false'); }
+  function renderSearch() {
+    const results = $('#locateResults'); results.replaceChildren();
+    results.append(textElement('p', searchMatches.length ? '找到 ' + searchMatches.length + ' 個結果 · 目前顯示 ' + Math.min(searchLimit, searchMatches.length) : '目前已載入的功能／方法名稱、路徑與用途無相符項目；不代表專案沒有此能力。', 'locate-count'));
+    for (const { node } of searchMatches.slice(0, searchLimit)) results.append(actionButton(node.name + ' · ' + (node.path || '功能') + (node.line ? ':' + node.line : ''), () => {
+      closeSearch(); $('#quickLocate').value = ''; locateNode(node.id);
+    }, 'source-row locate-result'));
+    if (searchMatches.length > searchLimit) results.append(actionButton('顯示更多結果', () => {
+      const previous = searchLimit; searchLimit += 30; renderSearch();
+      results.querySelectorAll('.locate-result')[previous]?.focus();
+    }, 'locate-more'));
+  }
   $('#quickLocate').addEventListener('input', () => {
-    const query = $('#quickLocate').value.trim().toLocaleLowerCase(), results = $('#locateResults');
-    results.replaceChildren(); results.hidden = !query;
-    if (!query) return;
-    const matches = [...state.nodes.values()].filter(n => ['Feature', 'Symbol'].includes(n.type) && (n.name + ' ' + n.path).toLocaleLowerCase().includes(query));
-    if (!matches.length) results.append(textElement('p', '目前已載入的功能／方法名稱與路徑無相符項目；不代表專案沒有此能力。'));
-    for (const node of matches) results.append(actionButton(node.name + ' · ' + (node.path || '功能') + (node.line ? ':' + node.line : ''), () => {
-      results.hidden = true; $('#quickLocate').value = ''; locateNode(node.id);
-    }, 'source-row'));
+    const query = $('#quickLocate').value.trim().toLocaleLowerCase();
+    closeSearch(); if (!query) return;
+    if (searchNodes !== state.nodes) {
+      searchNodes = state.nodes;
+      searchIndex = [...state.nodes.values()].filter(n => ['Feature', 'Symbol'].includes(n.type)).map(node => ({node,
+        name: node.name.toLocaleLowerCase(), text: [node.name, node.qualified, node.path, node.description].filter(Boolean).join(' ').toLocaleLowerCase()}));
+    }
+    const terms = query.split(/\s+/);
+    const score = item => item.name === query ? 0 : item.name.startsWith(query) ? 1 : item.name.includes(query) ? 2 : 3;
+    searchMatches = searchIndex.filter(item => terms.every(term => item.text.includes(term))).sort((a,b) => score(a)-score(b));
+    searchLimit = 30; renderSearch(); $('#locateResults').hidden = false; $('#quickLocate').setAttribute('aria-expanded', 'true');
   });
   $('#quickLocate').addEventListener('keydown', event => {
-    if (event.key === 'Escape') { $('#locateResults').hidden = true; event.stopPropagation(); }
+    if (event.key === 'Escape') { closeSearch(); event.stopPropagation(); }
     if (event.key === 'ArrowDown') { event.preventDefault(); $('#locateResults button')?.focus(); }
   });
+  $('#locateResults').addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.stopPropagation(); closeSearch(); $('#quickLocate').focus(); }
+    if (!['ArrowDown','ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    const buttons = [...$('#locateResults').querySelectorAll('button')], index = buttons.indexOf(document.activeElement);
+    if (event.key === 'ArrowUp' && index === 0) $('#quickLocate').focus();
+    else buttons[Math.max(0, Math.min(buttons.length-1, index + (event.key === 'ArrowDown' ? 1 : -1)))]?.focus();
+  });
+  document.addEventListener('pointerdown', event => { if (!event.target.closest('.quick-locate')) closeSearch(); });
   function renderSupplementary(graph) {
     const section = $('#supplementaryRelations');
     const wasOpen = section.open; section.replaceChildren(); section.hidden = !graph?.extra.length;
@@ -208,7 +270,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     select.append(core, textElement('span', root ? state.project.name : titleOf(node), 'node-label'));
     if (root || node.type !== 'Feature') select.append(textElement('span', root ? '專案' : types[node.type] || node.type, 'node-caption'));
     if (!root && node.type !== 'Feature' && node.path) select.append(textElement('span', node.path, 'node-path'));
-    if (!root && node.description) select.append(textElement('span', node.description, 'node-description'));
+    if (!root && node.description && node.id !== state.feature) select.append(textElement('span', node.description, 'node-description'));
     if (node.type === 'Feature') select.append(featureAction(node));
     const explain = actionButton('查看說明', () => openDetails(root ? null : node.id), 'node-explain');
     explain.dataset.explain = root ? 'project' : node.id; explain.setAttribute('aria-label', '查看 ' + (root ? state.project.name : titleOf(node)) + ' 說明');
@@ -233,17 +295,20 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     const focused = Boolean(state.feature || state.located || state.impact || state.answerLocation);
     $('#mapPage').classList.toggle('catalog-mode', !focused);
     $('#mapPage').classList.toggle('has-catalog', features().length > 0);
+    $('#catalogHeading').hidden = focused || !features().length;
+    $('#catalogMeta').textContent = features().length + ' 項';
     const list = $('#featureCatalog'); list.replaceChildren();
     if (!focused) for (const feature of features()) {
       const item = textElement('article', '', 'catalog-item');
       item.dataset.node = feature.id;
       const select = actionButton('', () => chooseNode(feature.id), 'catalog-select');
       select.setAttribute('aria-label', titleOf(feature));
-      select.append(textElement('strong', titleOf(feature)), textElement('span', feature.description || ''), featureAction(feature));
-      const explain = actionButton('查看說明', () => openDetails(feature.id), 'catalog-explain');
-      explain.dataset.explain = feature.id;
-      explain.setAttribute('aria-label', '查看 ' + titleOf(feature) + ' 說明');
-      item.append(select, explain); list.append(item);
+      const mark = textElement('span', '', 'catalog-icon'); mark.innerHTML = icon('map');
+      select.append(mark, textElement('strong', titleOf(feature)), textElement('span', feature.description || ''), featureAction(feature));
+      const meta = textElement('div', '', 'catalog-meta');
+      const status = textElement('span', featureState(feature)); status.dataset.featureState = feature.id;
+      meta.append(textElement('span', featureFiles(feature).length + ' 份來源'), status);
+      item.append(select, meta); list.append(item);
     }
     const overviewPanel = $('.project-overview');
     if (focused !== overviewPanel.classList.contains('focused')) {
@@ -257,6 +322,13 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     renderImpact();
     $('#quickLocate').disabled = Boolean(state.impact);
     const catalog = features(), feature = state.impact ? null : state.nodes.get(state.feature);
+    const graphPanel = $('#implementationGraph'), featureKey = [project?.commit, feature?.id || ''].join(':');
+    graphPanel.querySelector(':scope > summary').hidden = !feature;
+    if (graphPanel.dataset.feature !== featureKey) {
+      graphPanel.dataset.feature = featureKey;
+      graphPanel.open = !feature || !matchMedia('(max-width:600px)').matches;
+    }
+    if (state.located || state.impact || state.answerLocation) graphPanel.open = true;
     const graph = feature ? featureGraph(feature) : null;
     const displayable = catalog.length || state.located || state.impact?.items?.some(item => item.node);
     $('#graphEmpty').hidden = Boolean(project?.commit && displayable);
@@ -264,7 +336,6 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     $('#relationsButton').disabled = !state.selected;
     $('#graphLegend').textContent = feature ? '虛線：功能來源對照　箭頭：已查證直接關係' : '';
     $('#featureSummary').hidden = !feature;
-    $('#featureDescription').textContent = feature?.description || '';
     renderFlow(feature);
     renderSupplementary(graph);
     const key = [project?.commit, state.impact ? 'impact:' + state.impact.entry.id : feature?.id || 'project'].join(':'), newLayer = state.mapKey !== key;
@@ -398,6 +469,16 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     state.mapScroll = [viewport.scrollLeft, 0];
   }
   $('#zoomOut').addEventListener('click', () => setZoom(state.zoom - .1));
+  $('#implementationGraph').addEventListener('toggle', () => {
+    if ($('#implementationGraph').open && state.screen === 'map') {
+      renderGraph(state.mapScroll);
+      const node = diagram.querySelector('.graph-node.selected') || diagram.querySelector('.graph-node.feature');
+      if (state.feature && node) {
+        viewport.scrollLeft = Math.max(0, Number.parseFloat(node.style.left) - viewport.clientWidth / 2);
+        state.mapScroll = [viewport.scrollLeft, 0];
+      }
+    }
+  });
   $('#zoomIn').addEventListener('click', () => setZoom(state.zoom + .1));
   $('#zoomScale').addEventListener('input', event => setZoom(Number(event.target.value) / 100));
   $('#fitMap').addEventListener('click', fitMap);

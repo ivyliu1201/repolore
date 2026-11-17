@@ -42,7 +42,22 @@ test('Preparation refuses late cache results after navigation without DOM', asyn
   await expect(fixture.preparation.prepareExplanations()).rejects.toMatchObject({ name: 'AbortError' });
   expect(fixture.explanations.size).toBe(0);
 });
-import { projectAction, mockNodeExplanations, indexedProject, expandGroups } from '../helpers.mjs';
+
+test('F01 interrupted preparation retains cache without spending a failure retry', async () => {
+  let turns=0;
+  const answer=id=>({node:id,answer:{commit:'current',summary:id}});
+  const fixture=preparationFixture(async (url,request)=>{
+    if(request.cached_only) return {answers:[answer('cached')],next:['retry','success']};
+    turns++;
+    expect(request.exclude).toEqual([]);
+    if(turns<3) return {interrupted:true,answers:[],errors:[],attempted:['retry','success'],next:['retry','success']};
+    return {answers:[answer('retry'),answer('success')],attempted:['retry','success'],next:[]};
+  });
+  await fixture.preparation.prepareExplanations();
+  expect(turns).toBe(3);
+  expect(fixture.preparation.result).toMatchObject({complete:3,failed:0,total:3});
+});
+import { projectAction, mockNodeExplanations, indexedProject, expandGroups, openFeatureDetails } from '../helpers.mjs';
 
 test('A09 cold project does not report empty preparation as completed', async ({ page }) => {
   const project = await indexedProject(page);
@@ -75,7 +90,7 @@ test('A11 explicit single-node refresh keeps old prose after failure and replace
   });
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
-  await page.getByRole('button',{name:'查看 '+feature.name+' 說明',exact:true}).click();
+  await openFeatureDetails(page, feature.name);
   await expect(page.locator('#nodeStatus')).toContainText('既有說明可讀');
   await page.locator('#retryExplanation').click();
   await expect(page.locator('#nodeStatus')).toContainText('更新失敗');
@@ -108,7 +123,7 @@ test('P01 real batch HTTP prepares all nodes with fewer requests and reuses save
   expect(failures).toEqual([]);
   await info.attach('batch-http-counts', { body: JSON.stringify({ nodes: project.nodes.length, requests: batches.length }), contentType: 'application/json' });
   const count = batches.length;
-  await page.getByRole('button', { name: '查看 Batch status 說明', exact: true }).click();
+  await openFeatureDetails(page, 'Batch status');
   await expect(page.locator('#nodeExplanation')).toContainText('處理流程');
   expect(batches.length).toBe(count);
   await page.keyboard.press('Escape');
@@ -164,7 +179,7 @@ test('U01 prepares every explanation automatically and opens prepared content wi
   expect(maximum).toBe(1);
   await expect(page.locator('#statusMessage')).toContainText('可以開始問答');
   await expect(page.locator('#cacheState')).toContainText(`${requests.length} / ${requests.length}`);
-  await page.getByRole('button', { name: '查看 Batch status 說明', exact: true }).click();
+  await openFeatureDetails(page, 'Batch status');
   await expect(page.locator('#nodeExplanation')).toContainText('已準備的節點說明。');
   expect(requests.length).toBe(project.nodes.length);
 });
@@ -209,7 +224,7 @@ test('U02 repeated feature introduction appears once before and after explanatio
   });
   await page.goto('/');
   await expect.poll(() => started).toBe(true);
-  await page.getByRole('button', { name: '查看 ' + feature.name + ' 說明', exact: true }).click();
+  await openFeatureDetails(page, feature.name);
   try {
     expect((await page.locator('#descriptionTab').innerText()).split(description).length - 1).toBe(1);
   } finally { release(); }
@@ -271,7 +286,7 @@ test('B04 B05 negotiated preparation permits questions and source reading betwee
   });
   await page.goto('/');
   await expect.poll(() => turns).toBe(1);
-  await page.getByRole('button', { name: '查看 ' + nodes[0].name + ' 說明', exact: true }).click();
+  await openFeatureDetails(page, nodes[0].name);
   await expect(page.locator('#nodeExplanation')).toContainText('已驗證的節點用途');
   await page.locator('#flowList .evidence-button').first().click();
   await expect(page.locator('#sourceCode')).toContainText('batch_status');
