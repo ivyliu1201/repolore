@@ -1,9 +1,13 @@
 import { $, types, edgeNames, textElement, actionButton } from './dom.js';
 import { markdown, uniqueEvidence } from './formatting.js';
 import { modelSelection, effortLabel } from './models.js';
+import { suggestedQuestions } from './chat.js';
 
-export function createDetails({ state, preparation, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode, allNodes, evidenceButton, renderClaim, refreshFlow, loadNodeSource, chooseNode }) {
+export function createDetails({ state, preparation, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode, allNodes, evidenceButton, renderClaim, refreshFlow, loadNodeSource, chooseNode, askQuestion }) {
   const { prepareExplanations, hasMissingExplanations } = preparation;
+  const nextQuestions = textElement('section', '', 'detail-next-questions');
+  nextQuestions.id = 'detailNextQuestions';
+  $('#implementationSources').before(nextQuestions);
   function renderDetails() {
     const node = state.nodes.get(state.selected), project = state.project; if (!project) return;
     $('#detailTitle').textContent = node ? titleOf(node) : project.name; $('#detailKind').textContent = node ? (types[node.type] || '節點') + '說明' : '專案說明';
@@ -12,7 +16,8 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     $('#detailSummary').textContent = node?.description || '';
     const nodePreparation = node && preparation.states?.get(project.commit + ':' + node.id);
     const cached = node && state.explanations.get(project.commit + ':' + node.id);
-    $('#nodeStatus').textContent = nodePreparation?.status === 'refreshing' ? '更新中 · 舊說明仍可閱讀' : nodePreparation?.status === 'refresh_failed' ? '更新失敗 · 已保留舊說明，可重試' : cached ? cached.reading?.version !== 1 ? '舊說明可讀 · 尚未驗證目前閱讀格式' : '目前格式已驗證 · ' + (cached.reading.claims?.some(c => c.flow) ? '查證範圍見各項結論' : '尚無可支持的逐步流程') : nodePreparation?.status === 'failed' ? '說明失敗 · 可重試' : nodePreparation?.status === 'processing' ? '說明分析中' : nodePreparation?.status === 'queued' ? '已排隊 · 等待本回合結果或後續優先準備' : node ? '說明尚未準備' : '專案';
+    $('#nodeStatus').textContent = nodePreparation?.status === 'refreshing' ? '更新中 · 舊說明仍可閱讀' : nodePreparation?.status === 'refresh_failed' ? '更新失敗 · 已保留舊說明，可重試' : cached ? cached.reading?.version !== 1 ? '既有說明可讀 · 可更新查證細節' : '說明已就緒 · ' + (node?.type === 'Feature' && !cached.reading.claims?.some(c => c.flow) ? '目前資料不足以列出逐步流程' : '可展開各項依據查證') : nodePreparation?.status === 'failed' ? '說明失敗 · 可重試' : nodePreparation?.status === 'processing' ? '正在準備說明，可先閱讀既有來源' : nodePreparation?.status === 'queued' ? '已排隊 · 目前分析完成後優先準備' : node ? '說明尚未準備' : '專案';
+    $('#nodeStatus').title = cached ? cached.reading?.version === 1 ? '目前閱讀格式已驗證；來源支持範圍見各項結論，不代表已執行程式。' : '舊格式說明仍保留，來源類型及逐步配對尚待更新。' : '';
     $('#detailDescription').textContent = node?.path || '';
     $('#detailCommit').textContent = project.commit?.slice(0, 12) || ''; $('#detailCommit').title = project.commit || '';
     const evidence = node?.evidence || (node ? [{ path: node.path, start: node.line, end: node.end_line }] : project.overview?.evidence || []);
@@ -104,6 +109,13 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     if (related.length) {
       $('#relatedCalls').append(textElement('h3', '相關關係'));
       for (const edge of related) { const target = state.nodes.get(edge.source === node.id ? edge.target : edge.source); if (target) $('#relatedCalls').append(actionButton((edge.source === node.id ? '' : '被') + edgeNames[edge.type] + ' · ' + titleOf(target), () => chooseNode(target.id), 'source-row')); }
+    }
+    nextQuestions.replaceChildren(); nextQuestions.hidden = !askQuestion;
+    if (askQuestion) {
+      nextQuestions.append(textElement('h3', '接著想了解什麼？'), textElement('p', '帶著目前脈絡繼續問；點選只填入草稿，不會立即送出。', 'exploration-hint'));
+      for (const question of suggestedQuestions(node, node ? titleOf(node) : project.name)) {
+        nextQuestions.append(actionButton(question, () => askQuestion(question), 'detail-question'));
+      }
     }
     setBusy(state.busy);
   }

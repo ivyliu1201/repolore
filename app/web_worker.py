@@ -98,10 +98,11 @@ class WebProject:
                     'status': 'complete', 'project': current}
         context = message['context']
         prefix = load_prompt('chat-context', type=context['type'], name=context['name'], commit=context['commit']) if context else ''
+        knowledge = self.explanations.get((context['commit'], context['id'])) if context else self.overview
         self.active_message = message_id
         try:
             answer = self.session.ask('chat', prefix + question, model=request.get('model'), reasoning_effort=request.get('reasoning_effort'),
-                                      progress=QuestionProgress(self.database, message_id, message['updated_at']))
+                                      progress=QuestionProgress(self.database, message_id, message['updated_at']), knowledge=knowledge)
             with Storage(self.database) as store:
                 store.finish_message(self.saved_conversation['id'], message_id, answer=answer, model=self.session.model)
             return {'answer': answer, 'model': self.session.model, 'reasoning_effort': self.session.reasoning_effort, 'message_id': message_id,

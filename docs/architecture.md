@@ -89,6 +89,7 @@ app/web_worker.py → agent / workspace/cache / workspace/readers
 - WebProject 的概述、單項及舊批次說明在 `AgentSession.isolated` 中生成並保存，SDK 使用新 thread，不將通用分析的 thread 或模型設定寫回聊天。原聊天來源紀錄保留，下次提問仍依現行規則重新讀取引用；背景 prepare 沿用既有隔離 sessions。生成規則的精確術語、分工與篇幅見系統 Prompt；使用者行為以 spec §17.8 為準。
 - 保留查證順序、證據分類、不同模式格式、候選符號、建議新增、刪除影響、短答例外、完整功能目錄、敏感內容與新 commit 重驗規則。
 - 模型 MCP 的 `read_source` 可選 `numbered=true`，在原始 `text` 外附 `numbered_text` 供精確引用；沿用同一受控讀取與實際截斷範圍，保留空行。預設回傳、準備資料及 UI 原文不變；不擴大允許檔案、行數或證據紀錄。
+- 網頁問答將所選節點的既有說明（未選取時為專案概述）交給 `AgentSession.ask` 作為定位資料。session 鎖定本題 commit 後才接納同版知識，透過 `chat-knowledge` Prompt 提供摘要、主張及限制；不建立來源已讀紀錄，也不跳過原回答驗證。快取只決定查證起點，完整流程仍須補讀影響結論的必要實作；回答中的 request 保留原問題，不保存整份知識副本。
 - 本機 SDK `ThreadStartParams`／`ThreadResumeParams` 提供 base 與 developer 欄位；官方區分替換內建基礎指令與追加指令：[官方設定範例](https://learn.chatgpt.com/docs/config-file/config-sample)。
 - 本產品以 `baseInstructions` 單次注入系統規則，明確傳空 `developerInstructions`，避免同一全文再次注入。這是依上述欄位與文件作出的實作選擇；受控測試檢查實際傳參，真實模型效果仍須獨立驗收。
 - 唯讀及工具限制由程式與 Docker 實施，不能以 Prompt 或事後拒收事件代替；原生 CLI 不宣稱具備 Docker 掛載隔離。

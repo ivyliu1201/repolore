@@ -91,13 +91,13 @@ try {
     const before = cacheDigests(), calls = telemetry();
     await page.getByRole('button', {name:feature.name, exact:true}).click();
     await page.getByRole('button', {name:'查看 ' + feature.name + ' 說明', exact:true}).click();
-    await expect(page.locator('#nodeStatus')).toContainText('舊說明可讀');
+    await expect(page.locator('#nodeStatus')).toContainText('既有說明可讀');
     await page.screenshot({path:path.join(output, 'legacy-before.png')});
     const refreshed = page.waitForResponse(r => r.url().endsWith('/api/explain'), {timeout:300000});
     await page.locator('#retryExplanation').click();
     const updated = await (await refreshed).json();
     expect(updated.error).toBeUndefined();
-    await expect(page.locator('#nodeStatus')).toContainText('目前格式已驗證');
+    await expect(page.locator('#nodeStatus')).toContainText('說明已就緒');
     await page.screenshot({path:path.join(output, 'legacy-after.png')});
     const after = cacheDigests();
     expect(after.filter(x => x.node !== feature.id)).toEqual(before.filter(x => x.node !== feature.id));

@@ -359,6 +359,8 @@ details[open]>summary {
 .feature-flow p { margin:6px 0; color:#51607b; font-size:13px; }
 .feature-flow ol { margin:12px 0; padding-left:24px; }
 .feature-flow li { margin:12px 0; line-height:1.7; }
+.feature-flow li > strong { font-weight:400; }
+.feature-flow li::marker { color:var(--blue);font-weight:700; }
 .feature-flow .claim-status { display:block; font-size:12px; color:#51607b; }
 .claim-evidence { margin:8px 0; font-size:13px; overflow-wrap:anywhere; }
 .claim-evidence summary { cursor:pointer; color:#3158a6; }
@@ -864,7 +866,7 @@ details[open]>summary {
   font-size:14px;
   margin-bottom:22px
 }
-.suggested-question {
+.suggested-question,.detail-question,.followup-question {
   display:block;
   width:100%;
   margin:10px 0;
@@ -877,7 +879,7 @@ details[open]>summary {
   font-size:14px;
   overflow-wrap:anywhere
 }
-.suggested-question:hover {
+.suggested-question:hover,.detail-question:hover,.followup-question:hover {
   background:#f1efff;
   border-color:#bdb1e4
 }
@@ -1331,6 +1333,15 @@ body:has(dialog[open]) { overflow:hidden }
 @media (max-width: 600px) { .map-heading, .map-actions { flex-wrap: wrap; } .quick-locate { flex: 1; } }
 
 /* Keep product reading prominent; inspection metadata stays available on demand. */
+.feature-reading-actions { display:flex;flex-wrap:wrap;gap:8px;margin:8px 0; }
+.detail-next-questions { margin-top:24px;padding-top:16px;border-top:1px solid var(--line); }
+.detail-question,.followup-question { max-width:100%; }
+.exploration-hint { color:var(--muted);font-size:13px;line-height:1.6; }
+.answer-next-questions { margin-top:20px;padding-top:12px;border-top:1px solid var(--line); }
+.answer-flow > ol { padding-left:26px; }
+.answer-flow > ol > li { padding-left:6px;margin:16px 0; }
+.answer-flow > ol > li::marker { color:var(--blue);font-weight:700; }
+.answer-flow .answer-point { margin-top:0; }
 #overviewMore { margin:6px 0;font-size:13px;color:var(--muted); }
 #overviewMore > summary,.claim-sources > summary,.supporting-claims > summary { cursor:pointer;color:#3158a6; }
 #overviewFull p,#overviewRisks p { margin:8px 0;line-height:1.6; }

@@ -1,6 +1,18 @@
 import { $, icon, types, textElement, actionButton } from './dom.js';
 import { effortLabel, modelSelection } from './models.js';
 
+export function suggestedQuestions(node, name) {
+  const questions = {
+    Symbol: [`${name} 的輸入、輸出與主要流程是什麼？`, `${name} 由誰呼叫，又依賴哪些方法？`, `${name} 在哪些條件下會失敗，呼叫端如何處理？`],
+    API: [`${name} 接受什麼請求，會回傳什麼結果？`, `${name} 從收到請求到產生回應，經過哪些處理？`, `${name} 有哪些驗證條件與錯誤回應？`],
+    File: [`${name} 負責什麼，與其他檔案如何分工？`, `閱讀 ${name} 時應先看哪個入口，接著追哪些方法？`, `${name} 的輸入從哪裡來，處理結果交給誰？`],
+    Module: [`${name} 負責哪一部分功能，包含哪些主要元件？`, `理解 ${name} 應先讀哪個檔案，為什麼？`, `${name} 與其他模組如何交換資料？`],
+    DataModel: [`${name} 表達什麼資料，主要欄位各有什麼用途？`, `${name} 在哪裡建立、讀取與更新？`, `${name} 有哪些資料限制與驗證規則？`],
+    Test: [`${name} 驗證什麼行為，成功條件是什麼？`, `${name} 涵蓋哪些正常與失敗情境？`, `${name} 還有哪些行為無法從現有測試確認？`],
+  };
+  return questions[node?.type] || [`${name} 服務誰、能完成什麼？`, `使用 ${name} 時，從開始到完成會經過哪些步驟？`, `了解 ${name} 時，有哪些限制或尚未確認的地方？`];
+}
+
 export function createChat({ state, getPreparationTurn, api, runBusy, applyProject, notify, titleOf, renderAnswer, renderClaim, showImpact, showAnswerNode }) {
   const jump = actionButton('閱讀新答案開頭', () => {
     const entry = state.chats.find(item => item.id === jump.dataset.message);
@@ -98,6 +110,46 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
     });
   }
   function renderContext() { const node = state.nodes.get(state.context); $('#questionContext').hidden = !node; $('#questionContext').textContent = node ? titleOf(node) + ' ×' : ''; $('#questionGraph').hidden = !node; }
+  function fillQuestion(question, nodeId = state.context) {
+    state.context = state.nodes.has(nodeId) ? nodeId : null;
+    renderContext();
+    $('#questionInput').value = question;
+    resizeInput(); $('#questionInput').focus();
+    $('#questionInput').dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  function renderFollowups() {
+    const last = state.chats.at(-1);
+    for (const entry of state.chats) {
+      if (entry !== last || entry.status !== 'complete') entry.element?.querySelector('.answer-next-questions')?.remove();
+    }
+    if (last?.status !== 'complete' || last.element.querySelector('.answer-next-questions')) return;
+    // Historical answers cannot silently attach an old node to the current commit.
+    const current = last.answer?.commit === state.project?.commit;
+    const node = current ? state.nodes.get(last.node) : null;
+    const answer = last.answer || {};
+    const change = answer.candidates?.length || answer.impact?.length;
+    const flow = (answer.reading?.claims || answer.claims || []).some(claim => claim.flow || /^流程[／/]/.test(claim.text))
+      || /流程|從開始到完成|經過哪些步驟/.test(last.question);
+    const questions = change ? [
+      '如何驗證剛才建議的修改？請列出正常、失敗與邊界情境。',
+      '剛才的修改需要保留哪些既有行為，哪些呼叫端可能受影響？',
+      '請把剛才的修改建議整理成三個最重要的步驟。',
+    ] : flow ? [
+      '剛才的流程分別由哪些方法負責？請附來源。',
+      '如果其中一步失敗，使用者會看到什麼，資料會如何處理？請區分已確認與待查證的部分。',
+      '請把剛才的流程整理成三個最重要的步驟。',
+    ] : [
+      '剛才提到的行為對應哪些實作？請附來源。',
+      '請用一個具體例子說明剛才的行為，區分來源已確認的結果與假設。',
+      '剛才的回答中，哪些部分尚未確認，會影響什麼判斷？',
+    ];
+    const section = textElement('section', '', 'answer-next-questions');
+    section.append(textElement('h3', '接著可以問'), textElement('p', '點選後可編輯，再送出問題。', 'exploration-hint'));
+    for (const question of questions.filter(question => question !== last.question)) {
+      section.append(actionButton(question, () => fillQuestion(question, node?.id || null), 'followup-question'));
+    }
+    last.element.append(section);
+  }
   function renderConversation() {
     const container = $('#conversation');
     if (!state.chats.length) {
@@ -106,8 +158,7 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
       const node = state.nodes.get(state.context), name = node ? titleOf(node) : state.project?.name || '這個專案';
       const welcome = textElement('div', '', 'question-welcome'); welcome.innerHTML = icon('chat');
       welcome.append(textElement('h2', node ? '關於 ' + name : '從專案的哪裡開始？'), textElement('p', node ? '以目前選取的' + (types[node.type] || '節點') + '與來源為脈絡。' : '了解主要功能、實作流程與變更影響。'));
-      const questions = node?.type === 'Symbol' ? [`${name} 的輸入、輸出與主要流程是什麼？`, `${name} 呼叫了哪些方法？有哪些依賴？`, `修改 ${name} 時需要檢查哪些測試與來源？`] : [`${name} 服務誰、能完成什麼？`, `使用 ${name} 時，從開始到完成會經過哪些步驟？`, `了解 ${name} 時，有哪些限制或尚未確認的地方？`];
-      for (const question of questions) welcome.append(actionButton(question, () => { $('#questionInput').value = question; resizeInput(); $('#questionInput').focus(); }, 'suggested-question'));
+      for (const question of suggestedQuestions(node, name)) welcome.append(actionButton(question, () => fillQuestion(question), 'suggested-question'));
       container.append(welcome);
     } else container.querySelector('.question-welcome')?.remove();
     for (const entry of state.chats) {
@@ -140,6 +191,7 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
       const elapsed = textElement('span', '', 'answer-elapsed'); entry.element.append(elapsed);
       elapsed.textContent = '已用 ' + Math.floor(((entry.finished ?? performance.now()) - entry.started) / 1000) + ' 秒';
     }
+    renderFollowups();
   }
   function resizeInput() {
     if (state.screen !== 'question') return;

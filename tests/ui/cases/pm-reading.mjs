@@ -1,0 +1,77 @@
+import { test, expect } from '../runtime.mjs';
+import { indexedProject } from '../helpers.mjs';
+
+test('PM02 reading questions carry the selected node into an editable draft', async ({ page }, info) => {
+  const project = await indexedProject(page);
+  const feature = project.nodes.find(node => node.type === 'Feature');
+  let requests = 0;
+  page.on('request', request => { if (request.url().endsWith('/api/ask')) requests++; });
+  await page.goto('/');
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
+  await page.getByRole('button', { name: '查看 ' + feature.name + ' 說明', exact: true }).click();
+  const suggestions = page.locator('#detailNextQuestions .detail-question');
+  await expect(suggestions).toHaveCount(3);
+  const question = await suggestions.nth(1).textContent();
+  await suggestions.nth(1).click();
+  await expect(page.locator('#detailPanel')).toBeHidden();
+  await expect(page.locator('#questionContext')).toContainText(feature.name);
+  await expect(page.locator('#questionInput')).toHaveValue(question);
+  await expect(page.locator('#questionInput')).toBeFocused();
+  await expect(page.locator('.user-question')).toHaveCount(0);
+  expect(requests).toBe(0);
+
+  // Merely navigating back to this node must not replace an edited draft.
+  await page.locator('#questionInput').fill('保留這份尚未送出的草稿');
+  await page.getByRole('button', { name: '功能地圖', exact: true }).click();
+  await page.getByRole('button', { name: '查看 ' + feature.name + ' 說明', exact: true }).click();
+  await page.locator('#askNode').click();
+  await expect(page.locator('#questionInput')).toHaveValue('保留這份尚未送出的草稿');
+  expect(requests).toBe(0);
+  await page.screenshot({ path: info.outputPath('node-question-draft.png') });
+});
+
+test('PM03 method reading and answer followups preserve explicit context without submitting', async ({ page }, info) => {
+  const project = await indexedProject(page);
+  const method = project.nodes.find(node => node.type === 'Symbol' && node.name === 'batch_status');
+  const requestNodes = [];
+  let requests = 0;
+  page.on('request', request => { if (request.url().endsWith('/api/ask')) { requests++; requestNodes.push(request.postDataJSON().node); } });
+  await page.goto('/');
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
+  await page.locator('#quickLocate').fill('batch_status');
+  await page.locator('#locateResults button').first().click();
+  await page.locator('.graph-node.selected .node-explain').click();
+  await expect(page.locator('#detailNextQuestions')).toContainText('輸入、輸出');
+  await expect(page.locator('#detailNextQuestions')).toContainText('在哪些條件下會失敗');
+  await expect(page.locator('#detailNextQuestions')).not.toContainText('服務誰');
+  await page.locator('#detailNextQuestions .detail-question').first().click();
+  await expect(page.locator('.suggested-question')).toHaveCount(3);
+  await expect(page.locator('.suggested-question').last()).toContainText('失敗');
+  await page.locator('#questionInput').press('Enter');
+  await expect(page.locator('.agent-answer').last()).toContainText('Batch status returns ready.', { timeout: 90000 });
+  const next = page.locator('.answer-next-questions');
+  await expect(next).toHaveCount(1);
+  await expect(next.locator('.followup-question')).toHaveCount(3);
+  await expect(next).not.toContainText('輸入、輸出與主要流程是什麼');
+  await expect(next).not.toContainText('從開始到完成會經過哪些步驟');
+  await expect(next).toContainText('哪些方法負責');
+  await expect(next).toContainText('失敗');
+  await page.locator('#questionContext').click();
+  await expect(page.locator('#questionContext')).toBeHidden();
+  const followup = await next.locator('.followup-question').last().textContent();
+  await next.locator('.followup-question').last().click();
+  await expect(page.locator('#questionInput')).toHaveValue(followup);
+  await expect(page.locator('#questionContext')).toContainText('batch_status');
+  await expect(page.locator('.user-question')).toHaveCount(1);
+  expect(requests).toBe(1);
+  await page.locator('#questionInput').press('Enter');
+  await expect(page.locator('.agent-answer')).toHaveCount(2);
+  await expect(page.locator('.agent-answer').last()).toContainText('Batch status returns ready.', { timeout: 90000 });
+  expect(requestNodes).toEqual([method.id, method.id]);
+  await expect(page.locator('.answer-next-questions')).toHaveCount(1);
+  await expect(page.locator('.agent-answer').first().locator('.answer-next-questions')).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.followup-question').first().scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath('method-followup-mobile.png') });
+});

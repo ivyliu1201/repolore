@@ -104,7 +104,9 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     }
     if (includeText && claim.text.startsWith('技術細節／')) {
       const details = textElement('details', '', 'technical-claim');
-      details.append(textElement('summary', '技術細節'), block);
+      const subject = claim.text.slice('技術細節／'.length).split(/[：:。；\n]/, 1)[0].trim();
+      const label = subject.length > 42 ? subject.slice(0, 42) + '…' : subject;
+      details.append(textElement('summary', '技術細節' + (label ? ' · ' + label : '')), block);
       return details;
     }
     return block;
@@ -119,8 +121,20 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     const claims = allClaims.filter(claim => !inSummary(claim));
     for (const claim of allClaims.filter(inSummary)) container.append(renderClaim(claim, answer.commit, false, citations));
     const points = claims.filter(claim => claim.status !== 'Unresolved');
+    let flowList = null;
     for (const claim of (concise ? [] : points)) {
-      container.append(renderClaim(claim, answer.commit, true, citations));
+      if (claim.flow) {
+        if (!flowList) {
+          const section = textElement('section', '', 'answer-flow');
+          section.append(textElement('h3', '運作流程'));
+          flowList = document.createElement('ol'); section.append(flowList); container.append(section);
+        }
+        const step = document.createElement('li'); step.append(renderClaim(claim, answer.commit, true, citations));
+        flowList.append(step);
+      } else {
+        flowList = null;
+        container.append(renderClaim(claim, answer.commit, true, citations));
+      }
     }
     const risks = [...new Set([...(answer.risks || []), ...claims.filter(claim => claim.status === 'Unresolved').map(claim => claim.text)])];
     const riskSection = textElement('section', '', 'answer-risks');

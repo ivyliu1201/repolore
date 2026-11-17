@@ -38,7 +38,8 @@ const preparation = createPreparation({
   },
 });
 const { renderDetails, loadExplanation, explainNode, refreshExplanation, prepareExplanations, hasMissingExplanations, updateExplanationStatus } = createDetails({ state, preparation, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode,
-  allNodes, evidenceButton, renderClaim, refreshFlow: () => refreshFlow(), loadNodeSource: node => loadNodeSource(node), chooseNode: openDetails });
+  allNodes, evidenceButton, renderClaim, refreshFlow: () => refreshFlow(), loadNodeSource: node => loadNodeSource(node), chooseNode: openDetails,
+  askQuestion: question => openQuestion(question) });
 const { loadNodeSource, loadSource, appendSource, renderSource } = createSource({ state, api, runBusy: runSource, notify, showScreen });
 const { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, resumeConversation, newConversation } = createChat({ state, getPreparationTurn: () => preparation.currentTurn, api,
   runBusy, applyProject, notify, titleOf, renderAnswer, renderClaim, showImpact: entry => showImpact(entry), showAnswerNode });
@@ -166,6 +167,7 @@ function openDetails(id) {
     state.mapScroll = [viewport.scrollLeft, 0]; state.mapPageScroll = window.scrollY;
     state.detailTrigger = id || 'project';
     state.detailFromSupplementary = document.activeElement?.classList.contains('supplementary-node');
+    state.detailFromFlowRead = document.activeElement?.classList.contains('flow-read');
   }
   state.selected = id; state.panelOpen = true; state.detailScroll = 0;
   renderGraph(state.mapScroll);
@@ -179,6 +181,7 @@ function closePanel() {
   requestAnimationFrame(() => {
     viewport.scrollTo(...state.mapScroll); window.scrollTo(0, state.mapPageScroll);
     if (state.detailReturnFocus?.isConnected) { state.detailReturnFocus.focus({ preventScroll: true }); return; }
+    if (state.detailFromFlowRead && $('#featureFlow .flow-read')) { $('#featureFlow .flow-read').focus({ preventScroll: true }); return; }
     $$(state.detailFromSupplementary ? '.supplementary-node' : '.node-explain,.catalog-explain').find(button => button.dataset.explain === state.detailTrigger && button.getClientRects().length)?.focus({ preventScroll: true });
   });
 }
@@ -188,7 +191,11 @@ async function ensureIndex() {
   notify(state.project.commit ? '更新中 · 顯示保存版本 ' + state.project.commit.slice(0, 12) : '建立索引與分析概述中');
   const result = await api('/api/index', modelSelection(state)); applyProject(result.project); notify(result.project.needs_index ? '部分分析尚未完成，可檢視分析狀態後重試' : '索引與概述已完成');
 }
-function openQuestion() { state.context = state.selected; state.panelOpen = false; showScreen('question'); $('#questionInput').focus(); }
+function openQuestion(question) {
+  state.context = state.selected; state.panelOpen = false; showScreen('question');
+  if (typeof question === 'string') $('#questionInput').value = question;
+  resizeInput(); $('#questionInput').focus();
+}
 async function restoreProject() {
   const conversation = await resumeConversation();
   if (state.remoteWork?.alive === false) { notify('後端已停止；請重新選取專案後重試', true); return; }
@@ -200,7 +207,7 @@ async function prepareProject() {
   const epoch = state.navigationEpoch;
   state.preparing = true; setBusy(state.project?.preparation_version !== 1);
   try { await prepareExplanations(); }
-  finally { if (epoch === state.navigationEpoch) { state.preparing = false; setBusy(state.busy); } }
+  finally { if (epoch === state.navigationEpoch) { state.preparing = false; setBusy(state.busy); refreshFlow(); } }
 }
 $('#newConversation').addEventListener('click', newConversation);
 $('#askNode').addEventListener('click', openQuestion);

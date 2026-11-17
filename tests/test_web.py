@@ -73,6 +73,42 @@ def test_web_question_keeps_session_and_updates_commit(repository):
         project.close()
 
 
+def test_web_question_reuses_selected_explanation_and_project_overview(repository):
+    class DistinctKnowledge(Backend):
+        def run(self, mode, question, tools):
+            answer = super().run(mode, question, tools)
+            if mode == 'explain':
+                answer['summary'] = 'Selected node knowledge: returns the batch status.'
+                answer['risks'] = ['The external caller is not confirmed.']
+            return answer
+
+    backend = DistinctKnowledge()
+    project, sha = prepare(repository, backend)
+    try:
+        indexed = project.dispatch({'action': 'index'})['project']
+        selected = next(n['id'] for n in indexed['nodes'] if n['type'] == 'Symbol')
+        cached = project.dispatch({'action': 'explain', 'node': selected, 'commit': sha})['answer']
+        reply = project.dispatch({'action': 'ask', 'question': 'What does this return?', 'node': selected})
+        prompt = backend.calls[-1][1]
+        assert cached['summary'] in prompt and cached['risks'][0] in prompt
+        assert 'service.py' in prompt and 'read_source' in prompt
+        assert reply['answer']['commit'] == sha
+        assert cached['summary'] not in reply['answer']['request']
+        assert project.conversation()['messages'][-1]['question'] == 'What does this return?'
+
+        project.dispatch({'action': 'ask', 'question': 'Introduce the project.'})
+        assert indexed['overview']['summary'] in backend.calls[-1][1]
+        assert cached['summary'] not in backend.calls[-1][1]
+
+        repository[2]('service.py', "def batch_status():\n    return 'finished'\n")
+        second = repository[3]()
+        reply = project.dispatch({'action': 'ask', 'question': 'What changed?', 'node': selected})
+        assert reply['answer']['commit'] == second
+        assert cached['summary'] not in backend.calls[-1][1]
+    finally:
+        project.close()
+
+
 def test_web_model_failure_keeps_structural_project(repository):
     project, sha = prepare(repository, Backend(fail=True))
     try:

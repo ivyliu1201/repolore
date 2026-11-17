@@ -5,27 +5,65 @@ import { claimLabel, flowText } from './formatting.js';
 export function createGraph({ state, diagram, viewport, features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, returnToAnswer, preparation, refreshExplanation }) {
   let width = 1000, height = 530;
   let flowKey = null, flowAnswer = null;
+  function featureAnswer(feature) {
+    const answer = feature && state.explanations.get(state.project?.commit + ':' + feature.id);
+    return answer?.commit === state.project?.commit ? answer : null;
+  }
+  function featureSteps(feature) { return (featureAnswer(feature)?.reading?.claims || []).filter(claim => claim.flow); }
+  function featureAction(feature) {
+    const label = textElement('span', featureSteps(feature).length ? '查看流程 →' : '探索功能 →', 'node-action');
+    label.dataset.featureAction = feature.id;
+    return label;
+  }
   function renderFlow(feature) {
+    // Preparation may finish while the overview is open; update labels without
+    // rebuilding the graph or moving the user's reading position.
+    for (const label of $$('[data-feature-action]')) {
+      label.textContent = featureSteps(state.nodes.get(label.dataset.featureAction)).length ? '查看流程 →' : '探索功能 →';
+    }
     const key = state.project?.commit + ':' + (feature?.id || '');
-    const answer = feature && state.explanations.get(key);
+    const answer = featureAnswer(feature);
     const status = preparation.states?.get(key)?.status;
     if (flowKey === key + ':' + status && flowAnswer === answer) return;
+    const container = $('#featureFlow'), active = document.activeElement;
+    const focusAction = container.dataset.featureKey === key && container.contains(active)
+      ? active.classList.contains('flow-refresh') ? '.flow-refresh' : active.classList.contains('flow-read') ? '.flow-read' : null
+      : null;
+    const restoreActionFocus = () => {
+      if (!focusAction || state.panelOpen || state.screen !== 'map' || $('#detailPanel')?.open) return;
+      const previous = container.querySelector(focusAction);
+      const target = previous && !previous.disabled ? previous : container.querySelector('.flow-read');
+      target?.focus({ preventScroll: true });
+    };
     flowKey = key + ':' + status; flowAnswer = answer;
-    const container = $('#featureFlow'); container.replaceChildren(); container.hidden = !feature;
+    container.dataset.featureKey = key; container.replaceChildren(); container.hidden = !feature;
     if (!feature) return;
-    const steps = answer?.commit === state.project.commit ? (answer.reading?.claims || []).filter(c => c.flow) : [];
+    const steps = featureSteps(feature);
     container.append(textElement('h3', '如何運作'));
+    const actions = textElement('div', '', 'feature-reading-actions');
+    actions.append(actionButton(answer ? '閱讀功能說明' : '閱讀簡介與來源', () => openDetails(feature.id), 'folder-button flow-read'));
+    container.append(actions);
     if ((!steps.length || answer?.reading?.version !== 1) && state.project.explanation_refresh) {
       const update = actionButton(status === 'refreshing' ? '正在更新流程說明…' : status === 'refresh_failed' ? '更新失敗，重試流程說明' : '更新此功能流程說明', () => refreshExplanation(feature), 'folder-button flow-refresh');
       update.disabled = state.busy || status === 'refreshing';
-      container.append(update);
+      actions.append(update);
       if (status === 'refresh_failed') container.append(textElement('p', '更新未完成，舊說明與來源仍保留。'));
     }
     if (!steps.length) {
-      container.append(textElement('p', '此功能尚無逐步流程。可選「查看說明」閱讀既有內容，或更新流程說明。'));
+      const message = answer
+        ? answer.reading?.version === 1
+          ? '已完成此功能說明，但目前證據不足以呈現逐步流程；先閱讀已確認內容與限制，再查閱來源。'
+          : '已有此功能的說明，尚未逐步對應來源；可先閱讀用途與限制，需要流程時再更新。'
+        : status === 'failed'
+          ? '此功能說明未完成；可先閱讀簡介與來源，再重試說明。'
+          : status === 'processing' || status === 'queued'
+            ? '此功能說明正在準備或等待目前回合完成；可先閱讀上方用途與既有來源。'
+            : '此功能的詳細說明尚未準備完成；可先閱讀上方用途與既有來源。';
+      container.append(textElement('p', message, 'feature-reading-guide'));
+      restoreActionFocus();
       return;
     }
-    container.append(textElement('p', '以下是有來源支持的閱讀順序，不代表函式呼叫；直接關係仍以圖中箭頭為準。'));
+    container.append(textElement('p', '先依序了解每步的動作與結果，再展開「對應實作與來源」深入查證。這是閱讀順序，不代表函式呼叫。', 'feature-reading-guide'));
     const list = document.createElement('ol');
     for (const step of steps) {
       const item = document.createElement('li');
@@ -40,9 +78,10 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       list.append(item);
     }
     container.append(list);
+    restoreActionFocus();
   }
   function featureGraph(feature) {
-    const flow = state.explanations.get(state.project.commit + ':' + feature.id)?.reading?.claims?.filter(c => c.flow) || [];
+    const flow = featureSteps(feature);
     return projectFeatureGraph(feature, { files: featureFiles(feature), nodes: state.nodes,
       edges: state.project.edges || [], flow, located: state.located });
   }
@@ -170,7 +209,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     if (root || node.type !== 'Feature') select.append(textElement('span', root ? '專案' : types[node.type] || node.type, 'node-caption'));
     if (!root && node.type !== 'Feature' && node.path) select.append(textElement('span', node.path, 'node-path'));
     if (!root && node.description) select.append(textElement('span', node.description, 'node-description'));
-    if (node.type === 'Feature') select.append(textElement('span', '查看流程 →', 'node-action'));
+    if (node.type === 'Feature') select.append(featureAction(node));
     const explain = actionButton('查看說明', () => openDetails(root ? null : node.id), 'node-explain');
     explain.dataset.explain = root ? 'project' : node.id; explain.setAttribute('aria-label', '查看 ' + (root ? state.project.name : titleOf(node)) + ' 說明');
     button.append(select, explain); button.classList.toggle('selected', node?.id === state.selected); select.setAttribute('aria-pressed', String(node?.id === state.selected)); diagram.append(button);
@@ -200,7 +239,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       item.dataset.node = feature.id;
       const select = actionButton('', () => chooseNode(feature.id), 'catalog-select');
       select.setAttribute('aria-label', titleOf(feature));
-      select.append(textElement('strong', titleOf(feature)), textElement('span', feature.description || ''), textElement('span', '查看流程 →', 'node-action'));
+      select.append(textElement('strong', titleOf(feature)), textElement('span', feature.description || ''), featureAction(feature));
       const explain = actionButton('查看說明', () => openDetails(feature.id), 'catalog-explain');
       explain.dataset.explain = feature.id;
       explain.setAttribute('aria-label', '查看 ' + titleOf(feature) + ' 說明');

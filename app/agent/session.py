@@ -103,7 +103,7 @@ class AgentSession:
     def reasoning_effort(self):
         return getattr(self.backend, 'reasoning_effort', None)
 
-    def ask(self, mode, question, revision=None, model=None, reasoning_effort=None, explanation_nodes=None, progress=None):
+    def ask(self, mode, question, revision=None, model=None, reasoning_effort=None, explanation_nodes=None, progress=None, knowledge=None):
         if mode not in {"overview", "explain", "explain_batch", "prepare", "analyze", "chat"}:
             raise ValueError("Unknown question mode")
         if mode in {'explain_batch', 'prepare'} and not explanation_nodes:
@@ -122,6 +122,12 @@ class AgentSession:
                 store.save(requested)
         log = Path(self._temporary.name) / (revision + ".jsonl")
         tools = SourceTools(self.repository.root, self.database, revision, log)
+        request = question
+        if mode == 'chat' and knowledge and knowledge.get('commit') == revision:
+            # Saved prose helps locate relevant evidence; it never creates read
+            # ranges or bypasses the normal source/answer validation below.
+            reference = {key: knowledge[key] for key in ('commit', 'summary', 'claims', 'risks') if key in knowledge}
+            question = load_prompt('chat-knowledge', knowledge=json.dumps(reference, ensure_ascii=False), question=question)
         if progress:
             progress.begin(revision, log)
         backend = self.get_backend()
@@ -184,7 +190,7 @@ class AgentSession:
                     add_features(snapshot, answer["features"])
                     snapshot["semantic_state"] = "complete"
                     store.save(snapshot, select=False)
-            return answer_result(answer, question, snapshot)
+            return answer_result(answer, request, snapshot)
         except Exception:
             if mode != 'overview':
                 raise

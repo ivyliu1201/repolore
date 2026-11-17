@@ -64,7 +64,8 @@ def test_question_progress_counts_only_current_reads_and_hides_completed(reposit
     entered, release = threading.Event(), threading.Event()
     class ReadingBackend(ModelBackend):
         def run(self, mode, question, tools, model=None):
-            if mode == 'chat' and question == 'Progress':
+            # The model prompt also carries same-commit saved knowledge.
+            if mode == 'chat' and question.splitlines()[-1] == 'Progress':
                 tools.read_source('service.py', 1, 2)
                 entered.set()
                 assert release.wait(10)
@@ -139,7 +140,7 @@ def test_live_conversation_read_does_not_wait_or_repeat_running_message(reposito
     entered, release = threading.Event(), threading.Event()
     class SlowBackend(ModelBackend):
         def run(self, mode, question, tools, model=None):
-            if mode == 'chat' and question == 'Slow question':
+            if mode == 'chat' and question.splitlines()[-1] == 'Slow question':
                 entered.set()
                 assert release.wait(10)
             return super().run(mode, question, tools, model)

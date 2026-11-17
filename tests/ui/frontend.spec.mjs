@@ -11,5 +11,8 @@ import './cases/layout.mjs';
 import './cases/round2.mjs';
 import './cases/first-use.mjs';
 import './cases/precision.mjs';
+import './cases/pm-graph.mjs';
+import './cases/pm-reading.mjs';
+import './cases/pm-answer.mjs';
 
 test.beforeEach(resetConversation);

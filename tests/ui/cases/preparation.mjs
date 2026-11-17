@@ -76,12 +76,13 @@ test('A11 explicit single-node refresh keeps old prose after failure and replace
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
   await page.getByRole('button',{name:'查看 '+feature.name+' 說明',exact:true}).click();
-  await expect(page.locator('#nodeStatus')).toContainText('舊說明可讀');
+  await expect(page.locator('#nodeStatus')).toContainText('既有說明可讀');
   await page.locator('#retryExplanation').click();
   await expect(page.locator('#nodeStatus')).toContainText('更新失敗');
   await expect(page.locator('#nodeExplanation')).toContainText('舊版可讀說明');
   await page.locator('#retryExplanation').click();
-  await expect(page.locator('#nodeStatus')).toContainText('目前格式已驗證');
+  await expect(page.locator('#nodeStatus')).toContainText('說明已就緒');
+  await expect(page.locator('#nodeStatus')).toHaveAttribute('title', /目前閱讀格式已驗證/);
   await expect(page.locator('#nodeExplanation')).toContainText('新的查證流程');
   expect(updates).toBe(2);
 });

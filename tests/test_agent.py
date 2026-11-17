@@ -130,6 +130,22 @@ def test_agent_rejects_missing_or_unread_source(repository, backend):
         session.close()
 
 
+def test_cached_knowledge_does_not_authorize_unread_citations(repository):
+    repo, database, sha = setup_project(repository)
+    backend = Backend(read=False)
+    session = AgentSession(repo, database, backend)
+    cached = {'commit': sha, 'summary': 'The cached result is ready.',
+              'claims': [{'text': 'Returns ready.', 'status': 'Verified',
+                          'evidence': [{'path': 'service.py', 'start': 1, 'end': 2}]}],
+              'risks': []}
+    try:
+        with pytest.raises(ValueError, match='尚未讀取'):
+            session.ask('chat', 'What does this return?', knowledge=cached)
+        assert cached['summary'] in backend.calls[-1][1]
+    finally:
+        session.close()
+
+
 def test_model_failure_keeps_static_index(repository):
     repo, database, sha = setup_project(repository)
     session = AgentSession(repo, database, Backend(fail=True))
