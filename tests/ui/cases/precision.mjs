@@ -35,6 +35,7 @@ test('Q03 legacy flow appears once while supporting evidence and full source rem
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await openFeatureReading(page, feature.name);
   await expect(page.locator('#featureFlow')).toContainText('外部審核服務尚未查證');
+  await page.locator('#featureDescription').getByText('查看完整流程', { exact: true }).click();
   expect((await page.locator('#featureSummary').innerText()).match(/batch_status 回傳 ready/g)).toHaveLength(1);
   await page.getByText('結論依據與技術補充', { exact: true }).click();
   const citation = page.locator('#featureFlow .claim-evidence').first();

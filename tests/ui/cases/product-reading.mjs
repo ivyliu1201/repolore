@@ -64,15 +64,15 @@ test('R03 adjacent semantic claims share a heading while preserving order and so
   await page.evaluate(async () => {
     const { createAnswerRenderer } = await import('/modules/formatting.js');
     const target = document.createElement('article'); target.id = 'grouped-reading'; document.body.append(target);
-    const claims = ['生效條件／第一個條件。', '生效條件／第二個條件。', '其他使用者／不共享。', '生效條件／另一個情境。'].map((text, i) =>
+    const claims = ['生效條件／第一個條件。', '生效條件／第二個條件。', '其他使用者／不共享。', '生效條件／另一個情境。', '舉例／尚有一本可借。'].map((text, i) =>
       ({ text, status: 'Verified', kind: 'code', evidence: [{ path: 'service.py', start: i + 1, end: i + 1 }] }));
     createAnswerRenderer({ loadSource() {}, readExcerpt: async () => ({}) }).renderAnswer({ commit:'pinned', summary:'判斷依據如下。', claims, risks:[] }, target);
   });
-  await expect(page.locator('#grouped-reading .claim-heading')).toHaveText(['生效條件', '其他使用者', '生效條件']);
+  await expect(page.locator('#grouped-reading .claim-heading')).toHaveText(['生效條件', '其他使用者', '生效條件', '舉例']);
   await expect(page.locator('#grouped-reading .answer-claim-group').first().locator('.answer-point')).toHaveCount(2);
-  await expect(page.locator('#grouped-reading .answer-point > div > p')).toHaveText(['第一個條件。', '第二個條件。', '不共享。', '另一個情境。']);
+  await expect(page.locator('#grouped-reading .answer-point > div > p')).toHaveText(['第一個條件。', '第二個條件。', '不共享。', '另一個情境。', '尚有一本可借。']);
   expect(await page.locator('#grouped-reading .claim-evidence').evaluateAll(nodes => nodes.map(node => node.dataset.evidence)))
-    .toEqual(['pinned:service.py:1:1', 'pinned:service.py:2:2', 'pinned:service.py:3:3', 'pinned:service.py:4:4']);
+    .toEqual(['pinned:service.py:1:1', 'pinned:service.py:2:2', 'pinned:service.py:3:3', 'pinned:service.py:4:4', 'pinned:service.py:5:5']);
 });
 
 for (const edited of [false, true]) test('R06 new conversation resets context and ' + (edited ? 'preserves a draft typed while waiting' : 'clears only the unchanged old draft'), async ({ page }) => {

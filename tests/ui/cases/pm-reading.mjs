@@ -12,23 +12,30 @@ test('PM02 reading questions carry the selected node into an editable draft', as
   await page.locator('#featureFlow .flow-ask').click();
   const suggestions = page.locator('.suggested-question');
   await expect(suggestions).toHaveCount(3);
+  await expect(suggestions.first()).toContainText('舉一個例子');
+  await expect(suggestions.last()).toContainText('限制');
   const question = await suggestions.nth(1).textContent();
   await suggestions.nth(1).click();
   await expect(page.locator('#detailPanel')).toBeHidden();
   await expect(page.locator('#questionContext')).toContainText(feature.name);
-  await expect(page.locator('#questionInput')).toHaveValue(question);
+  await expect(page.locator('#questionInput')).toHaveValue(feature.name + '：' + question);
   await expect(page.locator('#questionInput')).toBeFocused();
   await expect(page.locator('.user-question')).toHaveCount(0);
   expect(requests).toBe(0);
 
   // Merely navigating back to this node must not replace an edited draft.
   await page.locator('#questionInput').fill('保留這份尚未送出的草稿');
-  await page.getByRole('button', { name: '功能地圖', exact: true }).click();
+  await page.getByRole('button', { name: '回到功能介紹', exact: true }).click();
+  await expect(page.locator('#featureFlow .flow-ask')).toBeFocused();
   await openFeatureReading(page, feature.name);
   await page.locator('#featureFlow .flow-ask').click();
   await expect(page.locator('#questionInput')).toHaveValue('保留這份尚未送出的草稿');
   expect(requests).toBe(0);
   await page.screenshot({ path: info.outputPath('node-question-draft.png') });
+  await suggestions.first().click();
+  await page.getByRole('button', { name: '送出問題' }).click();
+  await expect(page.locator('.answer-next-questions .followup-question').first()).toContainText('前提');
+  expect(requests).toBe(1);
 });
 
 test('PM03 method reading and answer followups preserve explicit context without submitting', async ({ page }, info) => {

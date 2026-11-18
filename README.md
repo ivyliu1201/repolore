@@ -1,6 +1,6 @@
-# Project Understanding Agent
+# RepoLore
 
-在瀏覽器選取本機 Git 專案，用功能地圖了解程式流程，也能詢問變更會影響哪些檔案。回答附上 commit、檔案與行號，點選引用即可核對原始碼。支援 Python、Java／Spring 與 Vue／JavaScript／TypeScript。
+剛接手一個專案，可以先用 RepoLore 看懂它能做什麼。選一張功能卡，讀用途和使用限制，再依需要展開流程，或用自己的話追問。想核對某個判斷時，點回答裡的來源就能讀到對應版本的原始碼。
 
 ## Windows 快速開始
 
@@ -8,9 +8,11 @@
 
 1. 開啟本儲存庫的 **Releases**，展開最新 Windows 版的「顯示 PowerShell 安裝指令」，按程式碼右上角的複製按鈕。
 2. 從開始功能表開啟 **Windows PowerShell**，貼上並按 Enter。會自動下載、核對版本、安裝並建立桌面捷徑。如果出現 Codex 官方登入頁，完成授權後就會開啟 Agent。
-3. 在首頁按 **選擇本機資料夾**。選取有 commit 的 Git 專案後，可點選功能卡片，或試問「這個功能從哪裡進入？請列出檔案與行號」。
+3. 在首頁按 **選擇本機資料夾**。看到功能清單後，點一張卡片，再按 **詢問此功能**。可以先問「什麼時候會用到這個功能？請舉一個例子」，再追問「哪段程式決定這個結果？」
 
 **下次使用，雙擊桌面的「Project Understanding Agent」。** 使用期間請保留啟動視窗，結束時按 Ctrl+C。若瀏覽器沒有開啟，將視窗中的本機網址貼到瀏覽器即可。
+
+目前支援 Python、Java／Spring 與 Vue／JavaScript／TypeScript。查程式流程或變更影響時，回答可附上 commit、檔案與行號。
 
 <details><summary>手動安裝 ZIP，或在捷徑受限的裝置上啟動</summary>
 

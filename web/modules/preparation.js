@@ -23,7 +23,9 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
       let remaining = group.map(node => node.id);
       while (remaining.length) {
         const batch = remaining.slice(0, batchSize);
-        notify('準備節點說明 ' + complete + ' / ' + nodes.length + ' · ' + titleOf(getContext().nodes.get(batch[0])));
+        const progress = '正在整理說明 ' + complete + ' / ' + nodes.length;
+        setProgress(progress + ' · ' + titleOf(getContext().nodes.get(batch[0])));
+        notify(progress + '，完成後即可提問');
         try {
           if (batchSize === 1) {
             await loadExplanation(getContext().nodes.get(batch[0]), commit, selection);
@@ -50,7 +52,7 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
     }
     const progress = '說明快取 ' + complete + ' / ' + nodes.length;
     const completion = failures.length ? ' · ' + failures.length + ' 個未完成，可重試。' + failures[0] : ' · 快取齊全';
-    notify(project.needs_index ? '部分索引待完成，請查看分析狀態' : '可以開始問答' + (failures.length ? ' · 部分說明未完成，可重試' : ''), Boolean(failures.length));
+    notify(project.needs_index ? '部分內容尚未整理完成，請查看「分析狀態」' : '可以開始問答' + (failures.length ? ' · 部分說明未完成，可在「分析狀態」重試' : ''), Boolean(failures.length));
     setProgress((project.needs_index ? '部分索引待完成 · ' : '目前版本 · ') + progress + completion);
     updateExplanationStatus();
     if (getContext().panelOpen) onDetailsChanged();
@@ -72,7 +74,6 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
       const complete = project.nodes.filter(node => explanations.has(commit + ':' + node.id)).length;
       const status = '說明快取 ' + complete + ' / ' + project.nodes.length + ' · ' + failures.size + ' 個失敗 · ' + (project.nodes.length - complete - failures.size) + ' 個待處理 · 已用 ' + Math.floor((performance.now() - started) / 1000) + ' 秒';
       setProgress(status);
-      if (!getContext().busy) notify(status);
       if (getContext().panelOpen && (previousAnswer !== explanations.get(selectedKey) || previousStatus !== states.get(selectedKey)?.status)) onDetailsChanged();
       updateExplanationStatus();
       refreshFlow();
@@ -89,7 +90,7 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
       const priority = project.preparation_priority && getContext().selected ? { priority_node: getContext().selected } : {};
       const turn = api('/api/prepare', { commit, exclude: [...failures.keys()].filter(id => failedAttempts.get(id) >= 2), ...priority, ...selection });
       currentTurn = turn;
-      if (!getContext().busy) notify('說明準備中 · 已完成內容可閱讀，也可先提問；選取節點若仍未完成，於本回合後優先處理。');
+      if (!getContext().busy) notify('正在補齊說明，可以先閱讀功能或提問');
       let result;
       try {
         result = await turn;
@@ -108,7 +109,7 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
     const complete = project.nodes.filter(node => explanations.has(commit + ':' + node.id)).length;
     const status = '說明快取 ' + complete + ' / ' + project.nodes.length + (complete === project.nodes.length ? ' · 快取齊全' : ' · 未完成，可重試');
     setProgress(status);
-    if (!getContext().busy) notify('可以開始問答' + (complete !== project.nodes.length ? ' · 部分說明未完成，可重試' : ''), complete !== project.nodes.length);
+    if (!getContext().busy) notify('可以開始問答' + (complete !== project.nodes.length ? ' · 部分說明未完成，可在「分析狀態」重試' : ''), complete !== project.nodes.length);
     resultSummary = { complete, total: project.nodes.length, failed: failures.size, seconds: (performance.now() - started) / 1000 };
     updateExplanationStatus();
   }

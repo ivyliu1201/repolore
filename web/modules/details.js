@@ -30,7 +30,8 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     if (answer && node && project.explanation_refresh) { $('#retryExplanation').hidden = false; $('#retryExplanation').textContent = '更新此節點說明'; }
     else $('#retryExplanation').textContent = '重試說明';
     if (answer) {
-      markdown($('#nodeExplanation'), answer.summary);
+      const summary = answer.summary || '';
+      markdown($('#nodeExplanation'), summary);
       // Keep the original source-backed prose; section controls only change presentation.
       const explanation = $('#nodeExplanation'); let section = null;
       for (const element of [...explanation.children]) {
@@ -52,10 +53,10 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
       supporting.append(textElement('summary', '補充說明與逐項依據'));
       // Existing structured summaries already contain the full flow. Preserve
       // their additional claims without presenting the same flow a second time.
-      const completeSummary = summaryHasFlow(answer.summary);
+      const completeSummary = summaryHasFlow(summary);
       let flowList;
       for (const claim of answer.reading?.claims || answer.claims || []) {
-        const same = answer.summary.includes(claim.text.trim());
+        const same = summary.includes(claim.text.trim());
         if (claim.flow && !completeSummary && !same) {
           if (!flowList) {
             flowList = document.createElement('ol'); flowList.className = 'explanation-flow';
@@ -102,7 +103,7 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     else if (node && node.type !== 'Feature') { $('#nodeExplanation').append(textElement('p', nodePreparation?.error || (state.busy ? '等待目前分析完成後，可載入此節點說明。' : '尚未取得此版本的用途與流程說明。'))); $('#retryExplanation').hidden = false; }
     // Suppress only an exact introduction already present in the rendered prose.
     const introduction = (node?.description || '').trim();
-    $('#detailSummary').hidden = Boolean(answer || introduction && $('#nodeExplanation').textContent.includes(introduction));
+    $('#detailSummary').hidden = Boolean(answer?.summary || introduction && $('#nodeExplanation').textContent.includes(introduction));
     $('#sourcePairingNotice').hidden = !answer || !$('#flowList').children.length || Boolean($('#nodeExplanation .inline-evidence')) || Boolean(answer.reading?.claims?.some(c => c.flow));
     $('#relatedCalls').replaceChildren();
     const related = (project.edges || []).filter(edge => ['CALLS', 'IMPORTS', 'HANDLES', 'READS', 'WRITES', 'TESTS'].includes(edge.type) && (edge.source === node?.id || edge.target === node?.id));

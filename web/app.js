@@ -125,8 +125,17 @@ async function changeProject(action) {
       state.switching = false; setBusy(true);
       if (action === 'leave') { notify('已返回專案選擇'); return; }
       if (result.cancelled) {
-        if (state.project) await loadConversation();
-        notify('已取消選擇；未完成的分析可重試'); return;
+        if (state.project) {
+          await loadConversation();
+          notify(state.project.needs_index || hasMissingExplanations()
+            ? '已保留原專案，可在「分析狀態」重試未完成的內容'
+            : '已取消選擇，可以繼續閱讀原專案');
+          $('#projectSwitchButton').focus();
+        } else {
+          notify('已取消選擇，可重新選擇資料夾');
+          $('#folderButton').focus();
+        }
+        return;
       }
       await restoreProject();
     });
@@ -169,7 +178,7 @@ function chooseNode(id) {
   requestAnimationFrame(() => {
     if (node.type === 'Feature') {
       $('.map-heading').scrollIntoView({ block: 'start' });
-      $('#featureFlow > h3')?.focus({ preventScroll: true });
+      $('#featureTitle').focus({ preventScroll: true });
       state.mapPageScroll = window.scrollY;
     } else focusNode(id);
   });
@@ -200,9 +209,11 @@ function closePanel() {
 }
 function overview() { rememberMap(); const feature = state.feature; state.selected = state.feature = state.file = state.located = null; state.view = 'mindmap'; state.panelOpen = false; showScreen('map', false); if (feature) requestAnimationFrame(() => focusNode(feature)); }
 async function ensureIndex() {
-  if (!state.project?.needs_index) { notify('已載入保存的索引與概述'); return; }
-  notify(state.project.commit ? '更新中 · 顯示保存版本 ' + state.project.commit.slice(0, 12) : '建立索引與分析概述中');
-  const result = await api('/api/index', modelSelection(state)); applyProject(result.project); notify(result.project.needs_index ? '部分分析尚未完成，可檢視分析狀態後重試' : '索引與概述已完成');
+  if (!state.project?.needs_index) { notify('已載入上次整理的專案介紹'); return; }
+  notify(state.project.commit ? '正在更新專案介紹，目前顯示上次整理的版本' : '正在閱讀專案，整理主要功能');
+  const result = await api('/api/index', modelSelection(state));
+  applyProject(result.project);
+  notify(result.project.needs_index ? '部分內容尚未整理完成，可在「分析狀態」重試' : '專案介紹已就緒');
 }
 function openQuestion(question) {
   state.context = state.selected; state.panelOpen = false; showScreen('question');
@@ -224,7 +235,19 @@ async function prepareProject() {
 }
 $('#newConversation').addEventListener('click', newConversation);
 $('#askNode').addEventListener('click', openQuestion);
-$('#questionGraph').addEventListener('click', () => { state.panelOpen = false; showScreen('map'); });
+$('#questionGraph').addEventListener('click', () => {
+  const node = state.nodes.get(state.context);
+  if (!node) return;
+  state.panelOpen = false;
+  if (node.type === 'Feature' && state.feature === node.id && !state.impact) {
+    state.selected = node.id;
+    showScreen('map');
+    requestAnimationFrame(() => $('#featureFlow .flow-ask')?.focus({ preventScroll: true }));
+  } else {
+    state.impact = state.answerLocation = null;
+    locateNode(node.id);
+  }
+});
 $('#answerNotification button').addEventListener('click', () => { showScreen('question'); $('#questionInput').focus(); });
 $('#folderButton').addEventListener('click', () => changeProject('select'));
 $('#leaveButton').addEventListener('click', () => changeProject('leave'));
@@ -264,7 +287,7 @@ $('#toggleNavigation').addEventListener('click', () => setNavigation(!$('#appShe
 const compactNavigation = matchMedia('(max-width:850px)');
 setNavigation(compactNavigation.matches);
 compactNavigation.addEventListener('change', event => { if (event.matches) setNavigation(true); });
-$('#questionContext').addEventListener('click', () => { state.context = null; renderContext(); if (!state.chats.length) renderConversation(); });
+$('#questionContext').addEventListener('click', () => { state.context = null; renderContext(); if (!state.chats.length) renderConversation(); $('#questionInput').focus(); });
 $('#viewSource').addEventListener('click', () => { const node = state.nodes.get(state.selected); if (node) loadNodeSource(node); });
 $('#retryExplanation').addEventListener('click', () => { const node = state.nodes.get(state.selected); if (node) state.explanations.has(state.project.commit + ':' + node.id) ? refreshExplanation(node) : explainNode(node); });
 $('#nextSource').addEventListener('click', () => runSource('讀取後續內容中', async () => { const scroll = $('.reader-scroll').scrollTop; await appendSource(); renderSource(); $('.reader-scroll').scrollTop = scroll; notify('來源已載入'); }));
@@ -321,6 +344,7 @@ async function restoreReadingPosition() {
 window.addEventListener('pagehide', saveReadingPosition);
 api('/api/project').then(async result => {
   applyProject(result.project);
+  notify('');
   if (result.project) {
     await restoreReadingPosition();
     runBusy('載入專案中', async () => {
@@ -329,4 +353,8 @@ api('/api/project').then(async result => {
       if (state.restoreChatScroll !== undefined) { $('#conversation').scrollTop = state.restoreChatScroll; delete state.restoreChatScroll; }
     });
   }
-}).catch(error => { if (error.name !== 'AbortError') notify(error.message, true); });
+}).catch(error => {
+  if (error.name === 'AbortError') return;
+  if (!state.project) applyProject(null);
+  notify(error.message, true);
+});

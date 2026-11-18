@@ -1,6 +1,50 @@
 import { test, expect } from '../runtime.mjs';
 import { indexedProject, mockNodeExplanations, openFeatureReading } from '../helpers.mjs';
 
+test('first visit explains what a project opens and reveals folder requirements on demand', async ({ page }) => {
+  await page.route('**/api/project', route => route.fulfill({ json: { project: null } }));
+  await page.goto('/');
+  const landing = page.locator('#emptyPage');
+  const requirements = landing.locator('details');
+  await expect(landing).toContainText('功能怎麼運作');
+  await expect(requirements.locator('p')).toBeHidden();
+  await page.getByRole('button', { name: '選擇本機資料夾' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(requirements.locator('summary')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(requirements.locator('p')).toContainText('commit');
+  await expect(requirements.locator('p')).toContainText('唯讀分析已提交內容');
+  await page.keyboard.press('Enter');
+  await expect(requirements.locator('p')).toBeHidden();
+});
+
+test('cancelling the first folder picker leaves a clear way to start again', async ({ page }) => {
+  await page.route('**/api/project', route => route.fulfill({ json: { project: null } }));
+  await page.route('**/api/select-folder', route => route.fulfill({ json: { project: null, cancelled: true } }));
+  await page.goto('/');
+  const choose = page.getByRole('button', { name: '選擇本機資料夾' });
+  await choose.click();
+  await expect(page.locator('#statusMessage')).toHaveText('已取消選擇，可重新選擇資料夾');
+  await expect(choose).toBeFocused();
+  await expect(choose).toBeEnabled();
+});
+
+test('folder selection waits for the saved workspace and is available after a load error', async ({ page }) => {
+  let release;
+  const pending = new Promise(resolve => release = resolve);
+  await page.route('**/api/project', async route => {
+    await pending;
+    await route.fulfill({ status: 503, json: { error: '無法載入專案' } });
+  });
+  try {
+    await page.goto('/');
+    await expect(page.locator('#statusMessage')).toContainText('正在開啟工作區');
+    await expect(page.locator('#folderButton')).toBeHidden();
+  } finally { release(); }
+  await expect(page.locator('#statusMessage')).toContainText('無法載入專案');
+  await expect(page.getByRole('button', { name: '選擇本機資料夾' })).toBeVisible();
+});
+
 test('U06 flow numbering is shown once for fullwidth and halfwidth prefixes', async ({ page }, info) => {
   const project = await indexedProject(page), feature = project.nodes.find(n => n.type === 'Feature');
   const text = ['1. 選檔', '2．確認', '３．保存', '4、顯示結果', '5）返回清單', '3.5 MB 的檔案仍保留數值', '未編號的後續步驟'];

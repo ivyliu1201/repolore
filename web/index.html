@@ -30,7 +30,7 @@
   </svg>
   <header class="topbar">
     <a class="brand" href="./"><span class="brand-mark"><svg><use href="#i-map"/></svg></span>RepoLore</a>
-    <div class="project-identity"><span class="identity-dot"></span><strong id="currentProject">尚未選擇專案</strong><span id="projectPath" class="identity-caption"></span></div>
+    <div class="project-identity" hidden><span class="identity-dot"></span><strong id="currentProject">尚未選擇專案</strong><span id="projectPath" class="identity-caption"></span></div>
     
     <div id="modelControl" class="model-control" hidden>
       <span id="modelLabel">模型</span><button type="button" id="modelSelect" aria-label="模型與推理程度" aria-haspopup="menu" aria-expanded="false" aria-controls="modelMenu">Codex 預設 · 預設 ▾</button>
@@ -42,8 +42,17 @@
     </div>
     <div id="projectSwitch" class="project-switch" hidden><button type="button" id="projectSwitchButton" class="folder-button" aria-expanded="false" aria-controls="projectSwitchMenu">切換專案 ▾</button><div id="projectSwitchMenu" hidden><button type="button" class="return-button" id="leaveButton" hidden>返回專案選擇</button></div></div>
   </header>
-  <div id="statusLine" class="status-line" role="status" aria-live="polite"><span id="statusMessage"></span><span id="elapsed"></span></div>
-  <section id="emptyPage" class="empty-page"><svg><use href="#i-map"/></svg><h1>開啟專案</h1><p>選擇已有 commit 的本機 Git 資料夾。</p><p>唯讀分析已提交內容，不修改或執行專案。</p><button type="button" class="folder-button" id="folderButton"><svg><use href="#i-folder"/></svg>選擇本機資料夾</button></section>
+  <div id="statusLine" class="status-line" role="status" aria-live="polite"><span id="statusMessage">正在開啟工作區</span><span id="elapsed"></span></div>
+  <section id="emptyPage" class="empty-page" hidden>
+    <svg aria-hidden="true"><use href="#i-map"/></svg>
+    <h1>開啟專案</h1>
+    <p>先了解專案能做什麼，再探索功能怎麼運作，或直接用自己的話提問。</p>
+    <button type="button" class="folder-button" id="folderButton"><svg aria-hidden="true"><use href="#i-folder"/></svg>選擇本機資料夾</button>
+    <details id="folderRequirements">
+      <summary>可以選擇哪些資料夾？</summary>
+      <p>選擇至少儲存過一個版本（commit）的本機 Git 專案。RepoLore 唯讀分析已提交內容，不會修改或執行專案。</p>
+    </details>
+  </section>
   <div id="appShell" class="app-shell" hidden>
   <nav id="mainNavigation" class="main-navigation" aria-label="專案導覽" hidden>
     <button type="button" id="toggleNavigation" aria-label="收合導覽" title="收合導覽" aria-expanded="true"><svg><use href="#i-menu"/></svg><span class="nav-label">導覽</span></button>
@@ -62,7 +71,7 @@
           <div class="map-workspace" id="mapWorkspace"><div class="map-surface">
           <div class="map-heading"><nav class="breadcrumb" id="breadcrumbs" aria-label="目前位置"></nav><div class="map-actions"><div class="quick-locate"><label class="sr-only" for="quickLocate">快速定位功能或方法</label><input id="quickLocate" type="search" placeholder="搜尋功能、方法或用途" autocomplete="off" aria-controls="locateResults" aria-expanded="false" aria-keyshortcuts="Control+k Meta+k"><div id="locateResults" hidden></div></div><button type="button" id="relationsButton" class="icon-button tertiary-button" aria-label="定位選取節點" title="定位選取節點" disabled><svg aria-hidden="true"><use href="#i-fit"/></svg></button></div></div>
           <div id="catalogHeading" class="catalog-heading"><div><h2>功能</h2><p id="catalogMeta"></p></div><button type="button" id="toggleCatalogGraph" aria-pressed="false">查看關係圖</button></div>
-          <div class="canvas-heading" id="featureSummary" hidden><h2 id="featureTitle"></h2><div id="featureDescription"></div></div>
+          <div class="canvas-heading" id="featureSummary" hidden><h2 id="featureTitle" tabindex="-1"></h2><div id="featureDescription"></div></div>
           <section id="featureFlow" class="feature-flow" aria-label="功能流程導覽" hidden></section>
           <section id="impactScope" class="impact-scope" aria-label="回答影響範圍" hidden></section>
           <section id="featureCatalog" aria-label="功能清單"></section>

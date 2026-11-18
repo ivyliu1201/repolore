@@ -69,7 +69,7 @@ test('A09 cold project does not report empty preparation as completed', async ({
     await gate; indexed = true; await route.fulfill({json:{project}});
   });
   await page.goto('/');
-  await expect(page.locator('#statusLine')).toContainText('建立索引');
+  await expect(page.locator('#statusLine')).toContainText('正在閱讀專案');
   await expect(page.locator('#cacheState')).toHaveText('尚未索引');
   await expect(page.locator('#cacheState')).not.toContainText('已完成');
   release();
@@ -170,6 +170,7 @@ test('U01 prepares every explanation automatically and opens prepared content wi
     await expect.poll(() => requests.length).toBe(1);
     await expect(page.locator('#statusLine')).toHaveClass(/busy/);
     await expect(page.locator('#statusMessage')).toContainText('0 /');
+    await expect(page.locator('#statusMessage')).toContainText('完成後即可提問');
   } finally { release(); }
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   const { project } = await (await page.request.get('/api/project')).json();
@@ -284,6 +285,7 @@ test('B04 B05 negotiated preparation permits questions and source reading betwee
   });
   await page.goto('/');
   await expect.poll(() => turns).toBe(1);
+  await expect(page.locator('#statusMessage')).toContainText('可以先閱讀功能或提問');
   await openFeatureReading(page, nodes[0].name);
   await expect(page.locator('#featureDescription')).toContainText('已驗證的節點用途');
   await page.locator('#featureFlow .feature-sources > summary').click();

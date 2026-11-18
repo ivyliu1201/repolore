@@ -132,7 +132,8 @@ test('T07 R05 R10 R11 R12 R13 source, cache, cancellation and timing regression'
   await page.getByRole('button', { name: '查看來源', exact: true }).click();
   await expect(page.locator('#documentContent h1')).toHaveText('批次查詢說明');
   while (await page.locator('#nextSource').isVisible()) {
-    await page.locator('#nextSource').click(); await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
+    await page.locator('#nextSource').click();
+    await expect(page.locator('#nextSource')).toBeEnabled();
   }
   await expect(page.locator('#documentContent')).toContainText('最後一段文件。');
   expect(await page.evaluate(() => window.unsafeDocument)).toBeUndefined();

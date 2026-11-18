@@ -60,7 +60,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     const block = textElement('section', '', 'answer-point');
     if (includeText) {
       const body = document.createElement('div');
-      const section = !claim.flow && claim.text.match(/^(生效條件|其他使用者|影響範圍|失敗情況|判斷依據|程式已實作|文件約定)／([\s\S]+)$/);
+      const section = !claim.flow && claim.text.match(/^(舉例|生效條件|其他使用者|影響範圍|失敗情況|判斷依據|程式已實作|文件約定)／([\s\S]+)$/);
       if (section) block.append(textElement('h4', section[1], 'claim-heading'));
       markdown(body, claim.flow ? flowText(claim.text) : section ? section[2] : claim.text); block.append(body);
     }

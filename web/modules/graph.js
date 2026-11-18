@@ -3,6 +3,52 @@ import { featureGraph as projectFeatureGraph, impactItems, groupRelations } from
 import { claimLabel, flowText, markdown, summaryHasFlow, uniqueEvidence } from './formatting.js';
 import { effortLabel } from './models.js';
 
+function readingDisclosure(title, section) {
+  const details = textElement('details', '', 'feature-disclosure');
+  details.dataset.readingSection = section;
+  details.append(textElement('summary', title));
+  return details;
+}
+
+// Earlier explanations sometimes stored method inputs, outputs and the entire
+// flow in the feature summary. Only move explicitly titled sections.
+function renderFeatureIntroduction(container, summary, description) {
+  container.replaceChildren();
+  if (!summary) {
+    markdown(container, description || '尚無功能用途說明。');
+    return;
+  }
+  const flow = readingDisclosure('查看完整流程', 'summary-flow');
+  const technical = readingDisclosure('查看技術細節', 'summary-technical');
+  let target = container, lines = [], fenced = false, inPurpose = true, hasPurpose = false;
+  function flush() {
+    const content = document.createDocumentFragment();
+    markdown(content, lines.join('\n'));
+    if (inPurpose && content.textContent.trim()) hasPurpose = true;
+    target.append(content);
+    lines = [];
+  }
+  for (const line of summary.split('\n')) {
+    if (/^\s*`{3}/.test(line)) fenced = !fenced;
+    const heading = !fenced && line.trim().match(/^(?:#{1,6}\s+(.+)|\*\*([^*]+)\*\*)$/);
+    if (!heading) { lines.push(line); continue; }
+    flush();
+    const title = (heading[1] || heading[2]).replace(/[：:]$/, '').trim();
+    inPurpose = /^(?:這個方法是什麼|這個功能是什麼|功能用途|用途)$/.test(title);
+    if (/^(?:處理流程|使用流程|運作流程|操作流程|主要流程|業務流程|如何運作|流程)$/.test(title)) target = flow;
+    else if (/^(?:資料輸入|資料輸出|輸入參數|輸出結果|程式實作|實作細節|技術細節)$/.test(title)) target = technical;
+    else target = container;
+    if (!inPurpose) target.append(textElement('h3', title));
+  }
+  flush();
+  if (!hasPurpose && description?.trim() && !container.textContent.includes(description.trim())) {
+    const intro = document.createDocumentFragment();
+    markdown(intro, description); container.prepend(intro);
+  } else if (!container.textContent.trim()) markdown(container, '尚無功能用途說明。');
+  if (flow.children.length > 1) container.append(flow);
+  if (technical.children.length > 1) container.append(technical);
+}
+
 export function createGraph({ state, diagram, viewport, features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, renderClaim, askQuestion, returnToAnswer, preparation, refreshExplanation }) {
   let width = 1000, height = 530;
   let flowKey = null, flowAnswer = null;
@@ -32,19 +78,22 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     }
     const key = state.project?.commit + ':' + (feature?.id || '');
     const answer = featureAnswer(feature);
-    $('#featureTitle').textContent = feature ? titleOf(feature) : '';
-    markdown($('#featureDescription'), answer?.summary || feature?.description || '');
-    const documentScope = '文件支持，實作未確認';
-    if (answer && feature.description?.includes(documentScope) && !answer.summary.includes(documentScope)) {
-      $('#featureDescription').append(textElement('p', '功能目錄的來源限制：' + documentScope, 'coverage-warning'));
-    }
+    const summary = answer?.summary || '';
     const status = preparation.states?.get(key)?.status;
     if (flowKey === key + ':' + status && flowAnswer === answer) return;
     const container = $('#featureFlow'), active = document.activeElement;
-    const focusAction = container.dataset.featureKey === key && container.contains(active)
+    const sameFeature = container.dataset.featureKey === key;
+    const openSections = sameFeature ? $$('.feature-disclosure[open]').map(details => details.dataset.readingSection) : [];
+    const focusedSection = sameFeature && active.tagName === 'SUMMARY' && active.parentElement.dataset.readingSection;
+    const focusAction = sameFeature && container.contains(active)
       ? active.classList.contains('flow-refresh') ? '.flow-refresh' : active.classList.contains('flow-ask') ? '.flow-ask' : null
       : null;
     const restoreActionFocus = () => {
+      for (const details of $$('.feature-disclosure')) {
+        if (openSections.includes(details.dataset.readingSection)) details.open = true;
+        if (focusedSection === details.dataset.readingSection && state.screen === 'map' && !state.panelOpen)
+          details.querySelector('summary').focus({ preventScroll: true });
+      }
       if (!focusAction || state.panelOpen || state.screen !== 'map' || $('#detailPanel')?.open) return;
       const previous = container.querySelector(focusAction);
       const target = previous && !previous.disabled ? previous : container.querySelector('.flow-ask');
@@ -52,9 +101,16 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     };
     flowKey = key + ':' + status; flowAnswer = answer;
     container.dataset.featureKey = key; container.replaceChildren(); container.hidden = !feature;
+    $('#featureTitle').textContent = feature ? titleOf(feature) : '';
+    $('#featureDescription').replaceChildren();
     if (!feature) return;
+    renderFeatureIntroduction($('#featureDescription'), summary, feature.description);
+    const documentScope = '文件支持，實作未確認';
+    if (feature.description?.includes(documentScope) && !$('#featureDescription').innerText.includes(documentScope)) {
+      $('#featureDescription').append(textElement('p', documentScope, 'coverage-warning'));
+    }
     const steps = featureSteps(feature);
-    const completeSummary = answer && summaryHasFlow(answer.summary);
+    const completeSummary = summaryHasFlow(summary);
     const heading = textElement('h3', completeSummary ? '來源與延伸閱讀' : '如何運作'); heading.tabIndex = -1;
     container.append(heading);
     const actions = textElement('div', '', 'feature-reading-actions');
@@ -68,17 +124,22 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       const list = document.createElement('ul');
       risks.forEach(risk => list.append(textElement('li', risk))); limits.append(list); container.append(limits);
     }
-    const sameSummary = claim => answer.summary.includes(claim.text.trim());
+    const sameSummary = claim => summary.includes(claim.text.trim());
     for (const claim of claims.filter(c => !c.flow && c.status !== 'Unresolved' && !sameSummary(c) && !c.text.startsWith('技術細節／'))) {
       container.append(renderClaim(claim, answer.commit));
     }
+    const appendix = document.createDocumentFragment();
     const extra = claims.filter(c => c.status !== 'Unresolved' && (c.flow ? completeSummary : sameSummary(c) || c.text.startsWith('技術細節／')));
     if (extra.length) {
       const supporting = textElement('details', '', 'feature-supporting');
       supporting.append(textElement('summary', '結論依據與技術補充'));
       const citations = new Map();
-      for (const claim of extra) supporting.append(renderClaim(claim, answer.commit, !answer.summary.includes(claim.text.trim()), citations));
-      container.append(supporting);
+      for (const claim of extra) {
+        const content = claim.text.startsWith('技術細節／')
+          ? { ...claim, text: claim.text.slice('技術細節／'.length) } : claim;
+        supporting.append(renderClaim(content, answer.commit, !sameSummary(claim), citations));
+      }
+      appendix.append(supporting);
     }
     if (state.project.explanation_refresh) {
       const update = iconButton(status === 'refreshing' ? '正在更新流程說明' : status === 'refresh_failed' ? '更新失敗，重試流程說明' : '更新此功能流程說明', 'refresh', () => refreshExplanation(feature), 'tertiary-button flow-refresh');
@@ -86,18 +147,18 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       actions.append(update);
       if (status === 'refreshing' || status === 'refresh_failed') container.append(textElement('p', status === 'refreshing' ? '更新中，舊說明仍可閱讀。' : '更新失敗，舊說明與來源仍保留。', 'feature-reading-status'));
     }
-    const appendix = document.createDocumentFragment();
     const sourceList = uniqueEvidence([...(answer?.evidence || []), ...(feature.evidence || [])]);
-    if (sourceList.length) {
+    if (sourceList.length || answer?.generation) {
       const sources = textElement('details', '', 'feature-sources');
-      sources.append(textElement('summary', '功能來源 · ' + sourceList.length));
+      sources.append(textElement('summary', sourceList.length ? '功能來源 · ' + sourceList.length : '說明產生資訊'));
       for (const evidence of sourceList) sources.append(evidenceButton(evidence, state.project.commit));
+      if (steps.length) sources.append(textElement('p', '流程順序不代表函式呼叫關係。', 'feature-reading-guide'));
+      if (answer?.generation) sources.append(textElement('p', '模型：' + (answer.generation.model || '預設') + ' · 推理：' + effortLabel(answer.generation.reasoning_effort), 'feature-generation'));
       appendix.append(sources);
     }
-    if (answer?.generation) appendix.append(textElement('p', '模型：' + (answer.generation.model || '預設') + ' · 推理：' + effortLabel(answer.generation.reasoning_effort), 'feature-generation'));
     if (!steps.length) {
       const message = answer
-        ? answer.reading?.version === 1
+        ? completeSummary ? '既有說明包含流程，尚未逐步對應來源。' : answer.reading?.version === 1
           ? '已完成此功能說明，但目前證據不足以呈現逐步流程。'
           : '已有此功能的說明，尚未逐步對應來源。'
         : status === 'failed'
@@ -111,21 +172,26 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       return;
     }
     if (completeSummary) { container.append(appendix); restoreActionFocus(); return; }
-    container.append(textElement('p', '流程順序不代表函式呼叫關係。', 'feature-reading-guide'));
     const list = document.createElement('ol');
     for (const step of steps) {
       const item = document.createElement('li');
       const text = flowText(step.text);
       item.append(textElement('strong', text), textElement('span', claimLabel(step), 'claim-status'));
       const nodes = [...state.nodes.values()].filter(n => ['Symbol', 'API', 'DataModel'].includes(n.type) && step.evidence.some(e => e.path === n.path && n.line <= e.end && n.end_line >= e.start));
-      const related = document.createElement('details'); related.append(textElement('summary', '對應實作與來源 · ' + nodes.length));
+      const related = document.createElement('details'); related.append(textElement('summary', '查看這一步的來源與實作'));
       for (const evidence of step.evidence) related.append(evidenceButton(evidence, answer.commit));
       for (const node of nodes) related.append(actionButton('查看實作 · ' + titleOf(node), () => openDetails(node.id), 'source-row'));
       item.append(related);
       if (!nodes.length) related.append(textElement('p', '此步驟尚無可定位的實作符號。'));
       list.append(item);
     }
-    container.append(list, appendix);
+    // A short flow fits next to its purpose. Keep a long saved explanation
+    // available in full, without trying to paraphrase its verified claims.
+    if (steps.reduce((size, step) => size + flowText(step.text).length, 0) > 160) {
+      const fullFlow = readingDisclosure('查看完整流程（' + steps.length + ' 步）', 'claim-flow');
+      fullFlow.append(list); container.append(fullFlow);
+    } else container.append(list);
+    container.append(appendix);
     restoreActionFocus();
   }
   function featureGraph(feature) {

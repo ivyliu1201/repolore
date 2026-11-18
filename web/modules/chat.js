@@ -3,7 +3,7 @@ import { effortLabel, modelSelection } from './models.js';
 
 export function suggestedQuestions(node, name) {
   const questions = {
-    Feature: [`${name} 在哪些條件下不會生效，或產生不同結果？`, `如果要修改 ${name}，哪些實作與測試必須一起檢查？`, `${name} 哪些環節仍缺少來源，會影響什麼判斷？`],
+    Feature: ['什麼時候會用到這個功能？請舉一個例子。', '開始前要準備什麼？完成後怎麼知道成功了？', '什麼情況會讓結果不同？有哪些限制要留意？'],
     Symbol: [`修改 ${name} 時，哪些呼叫端與測試需要一併確認？`, `${name} 由誰呼叫，又依賴哪些方法？`, `${name} 在哪些條件下會失敗，呼叫端如何處理？`],
     API: [`${name} 接受什麼請求，會回傳什麼結果？`, `${name} 從收到請求到產生回應，經過哪些處理？`, `${name} 有哪些驗證條件與錯誤回應？`],
     File: [`${name} 負責什麼，與其他檔案如何分工？`, `閱讀 ${name} 時應先看哪個入口，接著追哪些方法？`, `${name} 的輸入從哪裡來，處理結果交給誰？`],
@@ -112,7 +112,15 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
       notify('已開始新對話，索引仍保留');
     });
   }
-  function renderContext() { const node = state.nodes.get(state.context); $('#questionContext').hidden = !node; $('#questionContext').textContent = node ? titleOf(node) + ' ×' : ''; $('#questionGraph').hidden = !node; }
+  function renderContext() {
+    const node = state.nodes.get(state.context), chip = $('#questionContext');
+    chip.hidden = !node;
+    chip.textContent = node ? titleOf(node) + ' ×' : '';
+    chip.setAttribute('aria-label', node ? '移除提問範圍：' + titleOf(node) : '');
+    const back = $('#questionGraph');
+    back.hidden = !node;
+    back.textContent = node?.type === 'Feature' ? '回到功能介紹' : '返回關係圖';
+  }
   function fillQuestion(question, nodeId = state.context) {
     state.context = state.nodes.has(nodeId) ? nodeId : null;
     renderContext();
@@ -131,19 +139,21 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
     const node = current ? state.nodes.get(last.node) : null;
     const answer = last.answer || {};
     const change = answer.candidates?.length || answer.impact?.length;
-    const flow = (answer.reading?.claims || answer.claims || []).some(claim => claim.flow || /^流程[／/]/.test(claim.text))
+    const claims = answer.reading?.claims || answer.claims || [];
+    const flow = claims.some(claim => claim.flow || /^流程[／/]/.test(claim.text))
       || /流程|從開始到完成|經過哪些步驟/.test(last.question);
+    const example = /舉例|舉.{0,4}例子|具體例子/.test(last.question) || claims.some(claim => /^舉例／/.test(claim.text));
     const questions = change ? [
       '如何驗證剛才建議的修改？請列出正常、失敗與邊界情境。',
       '剛才的修改需要保留哪些既有行為，哪些呼叫端可能受影響？',
       '請把剛才的修改建議整理成三個最重要的步驟。',
     ] : flow ? [
-      '剛才的流程分別由哪些方法負責？請附來源。',
-      '如果其中一步失敗，使用者會看到什麼，資料會如何處理？請區分已確認與待查證的部分。',
       '請把剛才的流程整理成三個最重要的步驟。',
+      '如果其中一步失敗，使用者會看到什麼，資料會如何處理？請區分已確認與待查證的部分。',
+      '剛才的流程分別由哪些方法負責？請附來源。',
     ] : [
+      example ? '剛才的例子需要哪些前提？實際使用前該確認什麼？' : '請用一個具體例子說明剛才的行為，區分來源已確認的結果與假設。',
       '剛才提到的行為對應哪些實作？請附來源。',
-      '請用一個具體例子說明剛才的行為，區分來源已確認的結果與假設。',
       '剛才的回答中，哪些部分尚未確認，會影響什麼判斷？',
     ];
     const section = textElement('section', '', 'answer-next-questions');
@@ -160,8 +170,11 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
       container.replaceChildren();
       const node = state.nodes.get(state.context), name = node ? titleOf(node) : state.project?.name || '這個專案';
       const welcome = textElement('div', '', 'question-welcome'); welcome.innerHTML = icon('chat');
-      welcome.append(textElement('h2', name));
-      for (const question of suggestedQuestions(node, name)) welcome.append(actionButton(question, () => fillQuestion(question), 'suggested-question'));
+      welcome.append(textElement('h2', name), textElement('p', '選一題作為草稿，或直接輸入你的問題。'));
+      for (const question of suggestedQuestions(node, name)) {
+        const draft = node?.type === 'Feature' ? name + '：' + question : question;
+        welcome.append(actionButton(question, () => fillQuestion(draft), 'suggested-question'));
+      }
       container.append(welcome);
     } else container.querySelector('.question-welcome')?.remove();
     for (const entry of state.chats) {

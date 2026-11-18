@@ -9,8 +9,15 @@ test('M01 selecting a feature starts at its purpose and flow instead of skipping
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, {timeout:90000});
   await page.getByRole('button',{name:feature.name,exact:true}).click();
   await expect(page.locator('#featureFlow > h3')).toBeInViewport();
-  await expect(page.locator('#featureFlow > h3')).toBeFocused();
-  await expect(page.locator('#featureFlow > ol > li')).toHaveCount(6);
+  await expect(page.locator('#featureTitle')).toBeFocused();
+  const steps = page.locator('#featureFlow ol > li');
+  await expect(steps.first()).toBeHidden();
+  const disclosure = page.getByText('查看完整流程（6 步）', { exact: true });
+  await expect(disclosure).toBeInViewport();
+  await disclosure.focus();
+  await disclosure.press('Enter');
+  await expect(steps).toHaveCount(6);
+  await expect(steps.first()).toBeVisible();
   await expect(page.locator('#featureDescription')).toBeInViewport();
   await page.screenshot({path:info.outputPath('flow-start.png')});
 });

@@ -57,9 +57,9 @@ test('A05 A06 all five flow steps are visible and repeated citations share a pre
     summary: '完整資料流程。', reading: { claims }, claims, risks: [] }, project,
     message_id: route.request().postDataJSON().message_id, status: 'complete' } }));
   await page.goto('/');
-  await expect(page.locator('.send-button')).toBeEnabled({timeout:90000});
   await page.locator('[data-screen="question"]').click();
   await page.locator('#questionInput').fill('從上傳到保存的完整流程');
+  await expect(page.getByRole('button', { name: '送出問題' })).toBeEnabled({timeout:90000});
   await page.locator('#questionInput').press('Enter');
   const answer = page.locator('.agent-answer').last();
   for (const claim of claims) await expect(answer.getByText(claim.text, {exact:true})).toBeVisible();
@@ -184,7 +184,8 @@ test('UX05 contextual questions use the single persistent navigation', async ({ 
   await expect(page.locator('#questionContext')).toContainText('Batch status');
   await expect(page.locator('.suggested-question')).toHaveCount(3);
   await page.locator('.suggested-question').first().click();
-  await expect(page.locator('#questionInput')).toHaveValue(/Batch status/);
+  await expect(page.locator('#questionInput')).toHaveValue(/Batch status.*舉一個例子/);
+  await expect(page.locator('#questionContext')).toContainText('Batch status');
   await expect(page.locator('.user-question')).toHaveCount(0);
   expect((await page.locator('#questionForm').boundingBox()).y).toBeGreaterThan(650);
   await page.getByRole('button', { name: '功能地圖', exact: true }).click();
