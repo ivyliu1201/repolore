@@ -9,6 +9,8 @@ MAX_BATCH_NODES = 5
 MAX_BATCH_LINES = 400
 MAX_BATCH_BYTES = 24000
 PREPARATION_VERSION = 'source-groups-6-reading'
+# Bump only when previously generated introductions need a new presentation.
+PRODUCT_READING_VERSION = 2
 MAX_PREPARATION_NODES = 16
 
 

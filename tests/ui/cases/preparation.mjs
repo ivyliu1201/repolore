@@ -43,6 +43,26 @@ test('Preparation refuses late cache results after navigation without DOM', asyn
   expect(fixture.explanations.size).toBe(0);
 });
 
+test('a failed background rewrite keeps the old explanation and stops after two attempts', async () => {
+  let attempts = 0;
+  const fixture = preparationFixture(async (url, request) => {
+    if (request.cached_only) return {
+      answers: ['cached', 'retry', 'success'].map(node => ({
+        node, answer: { commit: 'current', summary: node }, needs_style_refresh: node === 'retry',
+      })),
+      pending: ['retry'], next: ['retry'],
+    };
+    attempts++;
+    return { answers: [], errors: [{ node: 'retry', error: '來源驗證失敗' }], attempted: ['retry'], next: ['retry'] };
+  });
+  await fixture.preparation.prepareExplanations();
+  expect(attempts).toBe(2);
+  expect(fixture.explanations.get('current:retry')).toMatchObject({ summary: 'retry', generation: { needs_style_refresh: true } });
+  expect(fixture.preparation.states.get('current:retry').status).toBe('refresh_failed');
+  expect(fixture.preparation.result).toMatchObject({ complete: 2, total: 3, failed: 1 });
+  expect(fixture.preparation.hasMissingExplanations()).toBe(true);
+});
+
 test('F01 interrupted preparation retains cache without spending a failure retry', async () => {
   let turns=0;
   const answer=id=>({node:id,answer:{commit:'current',summary:id}});

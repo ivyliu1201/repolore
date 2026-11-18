@@ -4,7 +4,7 @@ import json
 from copy import deepcopy
 from pathlib import Path
 
-from app.agent.explanations import PREPARATION_VERSION, source_ranges, validate_explanations, node_prompt
+from app.agent.explanations import PREPARATION_VERSION, PRODUCT_READING_VERSION, source_ranges, validate_explanations, node_prompt
 from app.agent.prompt_loader import load_prompt
 from app.agent.schema import ANSWER_SCHEMA
 from app.agent.session import answer_result
@@ -23,6 +23,16 @@ class ExplanationCache:
         self.explanation_efforts = {(item['commit'], item['node']): item.get('reasoning_effort') for item in saved_explanations}
         self.explanation_metadata = {(item['commit'], item['node']): item.get('metadata') for item in saved_explanations}
 
+    def needs_style_refresh(self, revision, node):
+        key = (revision, node['id'])
+        metadata = self.explanation_metadata.get(key) or {}
+        return (node['type'] == 'Feature' and key in self.explanations
+                and metadata.get('product_reading_version', 0) < PRODUCT_READING_VERSION)
+
+    def pending_nodes(self, revision, nodes):
+        return [node for node in nodes if (revision, node['id']) not in self.explanations
+                or self.needs_style_refresh(revision, node)]
+
     def cache_metadata(self, source, node, answer, context_paths=()):
         paths = {item['path'] for claim in answer['claims'] for item in claim['evidence']}
         paths.update(item['path'] for item in source_ranges(node, source.snapshot))
@@ -38,7 +48,8 @@ class ExplanationCache:
             paths.update(catalog[edge[key]]['path'] for edge in related for key in ('source', 'target') if edge[key] in catalog)
             if paths == before:
                 break
-        return {'analysis': PREPARATION_VERSION, 'parser': PARSER_VERSION,
+        reading = {'product_reading_version': PRODUCT_READING_VERSION} if node['type'] == 'Feature' else {}
+        return {**reading, 'analysis': PREPARATION_VERSION, 'parser': PARSER_VERSION,
                 'prompt': hashlib.sha256((load_prompt('system') + '\n' + load_prompt('prepare')).encode()).hexdigest(),
                 'node': {key: value for key, value in node.items() if key != 'commit'},
                 'sources': {path: source.snapshot['files'][path]['blob'] for path in sorted(paths)},

@@ -148,16 +148,22 @@ class WebProject:
         if request.get('cached_only'):
             with self.session.timings.measure('cache', commit=source.revision) as timing:
                 reused = self.reuse_explanations(source)
-                timing.update(reused=len(reused), hits=len(self.cached_answers(source.revision)),
+                cached = self.cached_answers(source.revision)
+                missing = self.cache.pending_nodes(source.revision, catalog)
+                pending_ids = {node['id'] for node in missing}
+                for item in cached:
+                    if item['node'] in pending_ids:
+                        item['needs_style_refresh'] = True
+                timing.update(reused=len(reused), hits=len(cached),
                               total=len(catalog), files=len(source.snapshot['files']),
                               bytes=sum(entry['size'] for entry in source.snapshot['files'].values()))
-            return {'answers': self.cached_answers(source.revision), 'errors': [],
-                    'total': len(catalog), 'pending': [n['id'] for n in catalog if (source.revision, n['id']) not in self.explanations],
-                    'next': [n['id'] for group in preparation_groups([n for n in catalog if (source.revision, n['id']) not in self.explanations], source.snapshot) for n in group]}
+            return {'answers': cached, 'errors': [],
+                    'total': len(catalog), 'pending': [n['id'] for n in missing],
+                    'next': [n['id'] for group in preparation_groups(missing, source.snapshot, priority) for n in group]}
         excluded = request.get('exclude', [])
         if not isinstance(excluded, list) or any(not isinstance(n, str) for n in excluded):
             raise ValueError('無效的排除節點清單')
-        missing = [n for n in catalog if (source.revision, n['id']) not in self.explanations and n['id'] not in excluded]
+        missing = self.cache.pending_nodes(source.revision, (n for n in catalog if n['id'] not in excluded))
         generated = []
         with self.session.timings.measure('validation', commit=source.revision, provenance='rules') as timing:
             for node in missing:
@@ -169,7 +175,7 @@ class WebProject:
             timing.update(completed=len(generated), failed=0)
         if generated:
             self.save_explanations(source.revision, generated, source, provenance='rules')
-            missing = [n for n in missing if (source.revision, n['id']) not in self.explanations]
+            missing = self.cache.pending_nodes(source.revision, missing)
         groups = preparation_groups(missing, source.snapshot, priority)
         nodes = [node for group in groups for node in group]
         result = {'answers': [], 'errors': []}
@@ -197,15 +203,14 @@ class WebProject:
             timing.update(completed=len(derived), failed=0)
         if derived:
             self.save_explanations(source.revision, derived, source, provenance='derived')
-        pending = [n for n in missing if n not in nodes and (source.revision, n['id']) not in self.explanations]
-        if cancelled.is_set():
-            pending = [n for n in missing if (source.revision, n['id']) not in self.explanations]
+        remaining = self.cache.pending_nodes(source.revision, missing)
+        pending = remaining if cancelled.is_set() else [n for n in remaining if n not in nodes]
         if not nodes and not generated and not derived:
             result['errors'].extend({'node': n['id'], 'error': '所需的成員說明尚未通過驗證，請重試未完成說明。'} for n in pending)
         return {**result, 'answers': generated + result['answers'] + derived, 'total': len(catalog),
                 'attempted': [item['node'] for item in generated + derived] + [n['id'] for n in nodes],
                 'pending': [n['id'] for n in pending],
-                'next': [n['id'] for group in preparation_groups([n for n in missing if (source.revision, n['id']) not in self.explanations], source.snapshot) for n in group]}
+                'next': [n['id'] for group in preparation_groups(remaining, source.snapshot, priority) for n in group]}
 
     def explain_batch(self, request, source):
         ids = request['nodes']
@@ -230,12 +235,13 @@ class WebProject:
                 errors.extend({'node': node['id'], 'error': '此批說明未完成，請檢查模型與連線後重試。'} for node in nodes)
             else:
                 if result['answers']:
-                    self.save_explanations(revision, result['answers'])
+                    self.save_explanations(revision, result['answers'], source)
                 errors.extend(result['errors'])
         attempted = {node['id'] for node in nodes}
         return {'answers': [{'node': node, 'answer': self.explanations[(revision, node)],
                              'model': self.explanation_models[(revision, node)],
-                             'reasoning_effort': self.explanation_efforts[(revision, node)]}
+                             'reasoning_effort': self.explanation_efforts[(revision, node)],
+                             **({'needs_style_refresh': True} if self.cache.needs_style_refresh(revision, catalog[node]) else {})}
                             for node in ids if (revision, node) in self.explanations], 'errors': errors,
                 'pending': [node for node in ids if (revision, node) not in self.explanations and node not in attempted]}
 
@@ -290,7 +296,10 @@ class WebProject:
                 question = node_prompt(selected)
                 answer = self.session.ask('explain', question, revision=revision, model=request.get('model'), reasoning_effort=effort)
                 self.save_explanations(revision, [{'node': selected['id'], 'answer': answer}], source)
-            return {'answer': self.explanations[key], 'model': self.explanation_models[key], 'reasoning_effort': self.explanation_efforts[key]}
+            result = {'answer': self.explanations[key], 'model': self.explanation_models[key], 'reasoning_effort': self.explanation_efforts[key]}
+            if self.cache.needs_style_refresh(revision, selected):
+                result['needs_style_refresh'] = True
+            return result
         if action == 'source':
             return self.read_source(request)
         if action == 'ask':

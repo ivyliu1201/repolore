@@ -1,10 +1,40 @@
 """Publish the project's commit-scoped index and overview, including rollback on failure."""
+from functools import partial
 import json
 
+from app.agent.explanations import PRODUCT_READING_VERSION
 from app.agent.prompt_loader import load_prompt
 from app.graph import add_features
 from app.indexer import PARSER_VERSION, index_repository, status_summary
 from app.storage import Storage
+
+
+def needs_reading_update(overview):
+    version = (overview or {}).get('product_reading_version')
+    return overview is not None and (type(version) is not int or version < PRODUCT_READING_VERSION)
+
+
+def preserve_feature_catalog(answer, snapshot, original):
+    """Only descriptions may change during a same-commit reading upgrade."""
+    rewritten = answer['features']
+    if [item['name'] for item in rewritten] != [item['name'] for item in original]:
+        raise ValueError('新版說明的功能清單與原專案不同，已保留原版。')
+    for new, old in zip(rewritten, original):
+        if not new['description'].strip() or any(not any(
+                source['path'] == citation['path'] and source['start'] <= citation['start']
+                and citation['end'] <= source['end'] for source in old['evidence'])
+                for citation in new['evidence']):
+            raise ValueError('新版功能說明超出原有來源範圍，已保留原版。')
+        new['evidence'] = old['evidence']
+    def projected_ids(features):
+        projection = dict(snapshot)
+        add_features(projection, features)
+        return [node['id'] for node in projection['nodes'] if node['type'] == 'Feature']
+
+    # A parser upgrade can replace the structural snapshot before this turn.
+    # Compare both sets of descriptions against that same structure.
+    if projected_ids(rewritten) != projected_ids(original):
+        raise ValueError('新版說明未保留原有功能節點，已保留原版。')
 
 
 class ProjectCatalog:
@@ -38,7 +68,8 @@ class ProjectCatalog:
                     'overview': None}
         overview = self.overview if self.overview and self.overview['commit'] == snapshot['commit'] else None
         return {'commit': snapshot['commit'], 'head': head,
-                'needs_index': snapshot['commit'] != head or snapshot.get('parser_version') != PARSER_VERSION or overview is None,
+                'needs_index': (snapshot['commit'] != head or snapshot.get('parser_version') != PARSER_VERSION
+                                or overview is None or needs_reading_update(overview)),
                 'coverage': status_summary(snapshot),
                 'nodes': snapshot['nodes'], 'edges': snapshot['edges'],
                 'files': [{'path': path, 'language': data['language'], 'line_count': data['line_count']} for path, data in snapshot['files'].items()],
@@ -56,13 +87,21 @@ class ProjectCatalog:
             if not cached or cached.get('parser_version') != PARSER_VERSION or retry_parser:
                 with session.timings.measure('index', commit=revision):
                     index_repository(self.repository.root, self.database, revision, retry=retry_parser is True)
-            else:
+            elif previous is None or previous['commit'] != revision:
                 with Storage(self.database) as store:
-                    store.save(cached)
-            if refresh_overview or not self.overview or self.overview['commit'] != revision:
-                answer = session.ask('overview', load_prompt('overview-web'), revision=revision,
+                    store.select_snapshot(str(self.repository.root), revision)
+            upgrade = self.overview and self.overview['commit'] == revision and needs_reading_update(self.overview)
+            if refresh_overview or not self.overview or self.overview['commit'] != revision or upgrade:
+                prompt = load_prompt('overview-web')
+                check = None
+                if upgrade:
+                    original = self.overview['features']
+                    prompt += '\n' + json.dumps({'existing_features': original}, ensure_ascii=False)
+                    check = partial(preserve_feature_catalog, original=original)
+                answer = session.ask('overview', prompt, revision=revision, check_overview=check,
                                      model=model, reasoning_effort=reasoning_effort)
-                answer.update(model=session.model, reasoning_effort=session.reasoning_effort)
+                answer.update(model=session.model, reasoning_effort=session.reasoning_effort,
+                              product_reading_version=PRODUCT_READING_VERSION)
                 pending = self.overview_path.with_suffix('.pending.json')
                 pending.write_text(json.dumps(answer, ensure_ascii=False), encoding='utf-8')
                 pending.replace(self.overview_path)

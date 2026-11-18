@@ -461,6 +461,55 @@ def test_preparation_rejects_wrong_evidence_and_retries_only_missing(repository)
     project.close()
 
 
+def test_old_feature_reading_remains_available_until_verified_replacement(repository):
+    backend = PreparationBackend()
+    project, revision = prepare(repository, backend)
+    nodes = project.dispatch({'action': 'index'})['project']['nodes']
+    feature = next(node['id'] for node in nodes if node['type'] == 'Feature')
+    request = {'action': 'prepare', 'commit': revision}
+    while project.dispatch(request)['pending']:
+        pass
+    path = project.explanations_path
+    project.close()
+
+    saved = json.loads(path.read_text(encoding='utf-8'))
+    for item in saved:
+        item.pop('metadata', None)  # Existing installations may predate metadata altogether.
+        if item['node'] == feature:
+            item['answer']['summary'] = '原有功能說明'
+    path.write_text(json.dumps(saved), encoding='utf-8')
+
+    project = WebProject(repository[0], repository[1], backend)
+    try:
+        before = len(backend.calls)
+        cached = project.dispatch({**request, 'cached_only': True})
+        assert cached['next'] == cached['pending'] == [feature]
+        assert {a['node'] for a in cached['answers'] if a.get('needs_style_refresh')} == {feature}
+        single = {'action': 'explain', 'commit': revision, 'node': feature}
+        assert project.dispatch(single)['needs_style_refresh']
+        assert len(backend.calls) == before
+
+        backend.damage = lambda items: items[0]['evidence'][0].update(end=999)
+        failed = project.dispatch(request)
+        assert [error['node'] for error in failed['errors']] == [feature]
+        assert project.dispatch(single)['answer']['summary'] == '原有功能說明'
+        assert not project.dispatch({**request, 'exclude': [feature]})['attempted']
+
+        backend.damage = None
+        refreshed = project.dispatch(request)
+        assert refreshed['attempted'] == [feature] and not refreshed['errors']
+        assert not project.dispatch(single).get('needs_style_refresh')
+        assert project.dispatch(single)['answer']['summary'] != '原有功能說明'
+        assert len(backend.calls) == before + 2
+    finally:
+        project.close()
+    reopened = WebProject(repository[0], repository[1], backend)
+    try:
+        assert not reopened.dispatch({**request, 'cached_only': True})['pending']
+    finally:
+        reopened.close()
+
+
 def test_reuse_revalidates_current_commit_and_invalidates_changed_source(repository):
     backend = PreparationBackend()
     project, first = prepare(repository, backend)

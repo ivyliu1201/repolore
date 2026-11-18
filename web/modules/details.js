@@ -134,7 +134,8 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     if (state.explanations.has(key) && !refresh) return;
     const result = await api('/api/explain', { node: node.id, commit, ...selection, ...(refresh ? { refresh: true } : {}) });
     if (result.answer.commit !== commit || state.project?.commit !== commit) throw new Error('說明版本已改變，未套用更新');
-    state.explanations.set(key, { ...result.answer, generation: { model: result.model, reasoning_effort: result.reasoning_effort } });
+    state.explanations.set(key, { ...result.answer, generation: { model: result.model, reasoning_effort: result.reasoning_effort,
+      ...(result.needs_style_refresh ? { needs_style_refresh: true } : {}) } });
     if (state.panelOpen && state.selected === node.id && state.project.commit === commit) renderDetails();
   }
   async function refreshExplanation(node) {

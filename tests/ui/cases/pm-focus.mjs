@@ -1,6 +1,51 @@
 import { test, expect } from '../runtime.mjs';
 import { indexedProject, mockNodeExplanations } from '../helpers.mjs';
 
+test('a feature awaiting plain-language copy leads with its catalog purpose and retains the full original', async ({ page }) => {
+  const project = await indexedProject(page), feature = project.nodes.find(node => node.type === 'Feature');
+  project.preparation_version = 1;
+  feature.description = '一次登記多筆收入或支出。';
+  const evidence = [{ path: 'service.py', start: 1, end: 2 }];
+  const oldSummary = 'Worker 驗證非空陣列後產生 UUID，最後寫入交易。';
+  const risk = '中途失敗時，前面已記下的帳目可能保留。';
+  const old = { commit: project.commit, summary: oldSummary, evidence, risks: [risk], claims: [
+    { text: 'createBatchTransactions 呼叫 Worker。', status: 'Verified', kind: 'code', evidence },
+  ] };
+  let release, started = false;
+  const waiting = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/project', route => route.fulfill({ json: { project } }));
+  await page.route('**/api/prepare', async route => {
+    if (route.request().postDataJSON().cached_only) return route.fulfill({ json: {
+      answers: project.nodes.map(node => node.id === feature.id
+        ? { node: node.id, answer: old, needs_style_refresh: true }
+        : { node: node.id, answer: { commit: project.commit, summary: node.name } }),
+      next: [feature.id], pending: [feature.id],
+    } });
+    started = true; await waiting;
+    const summary = '把同一天的幾筆收支一起記下來。';
+    return route.fulfill({ json: { answers: [{ node: feature.id, answer: {
+      commit: project.commit, summary, risks: [risk], evidence, claims: [{ text: summary, kind: 'code', status: 'Verified', evidence }],
+    } }], attempted: [feature.id], pending: [], next: [] } });
+  });
+  await page.goto('/');
+  try {
+    await expect.poll(() => started).toBe(true);
+    await page.locator('#featureCatalog').getByRole('button', { name: feature.name, exact: true }).click();
+    await expect(page.locator('#featureDescription')).toHaveText(feature.description);
+    await expect(page.locator('.feature-risks')).toContainText(risk);
+    await expect(page.locator('#featureFlow .feature-reading-status')).toHaveText('正在整理白話說明。');
+    const prior = page.locator('#featureFlow .feature-supporting');
+    await expect(prior.getByText(oldSummary, { exact: true })).toBeHidden();
+    await prior.locator(':scope > summary').press('Enter');
+    await expect(prior.getByText(oldSummary, { exact: true })).toBeVisible();
+    await expect(prior.locator('.claim-evidence')).toHaveAttribute('data-evidence', project.commit + ':service.py:1:2');
+  } finally { release(); }
+  await expect(page.locator('#featureDescription')).toHaveText('把同一天的幾筆收支一起記下來。');
+  await expect(page.locator('#featureFlow')).not.toContainText(oldSummary);
+  await expect(page.locator('#featureFlow')).not.toContainText('把同一天的幾筆收支一起記下來。');
+  await expect(page.locator('#featureFlow .feature-risks')).toContainText(risk);
+});
+
 test('PM10 feature reading has one catalog entry, visible limits and contextual question', async ({ page }, info) => {
   const project = await indexedProject(page), feature = project.nodes.find(n => n.type === 'Feature');
   const evidence = [{path:'service.py',start:1,end:2}];

@@ -3,8 +3,14 @@
 export function createPreparation({ getContext, api, explanations, titleOf, loadExplanation,
   notify, setProgress, onDetailsChanged, onTurnComplete, updateExplanationStatus, refreshFlow }) {
   let states, currentTurn = null, resultSummary;
+  function needsPreparation(commit, id) {
+    const answer = explanations.get(commit + ':' + id);
+    return !answer || answer.generation?.needs_style_refresh === true;
+  }
   function hasMissingExplanations() {
-    return [...getContext().nodes.values()].some(node => !explanations.has(getContext().project.commit + ':' + node.id));
+    const { nodes, project } = getContext();
+    return [...nodes.keys()].some(id => project.preparation_version === 1
+      ? needsPreparation(project.commit, id) : !explanations.has(project.commit + ':' + id));
   }
   async function prepareExplanations() {
     const project = getContext().project;
@@ -37,7 +43,9 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
           for (const id of batch) {
             const item = result.answers?.find(answer => answer.node === id);
             if (item?.answer?.commit === commit) {
-              explanations.set(commit + ':' + id, item.answer); complete++;
+              const answer = item.needs_style_refresh ? { ...item.answer, generation: {
+                ...item.answer.generation, needs_style_refresh: true } } : item.answer;
+              explanations.set(commit + ':' + id, answer); complete++;
             } else if (pending.has(id)) continue;
             else failures.push(result.errors?.find(error => error.node === id)?.error || '節點說明未完成，可重試。');
           }
@@ -68,10 +76,23 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
       if (!valid()) { const error = new Error('專案已切換'); error.name = 'AbortError'; throw error; }
       const selectedKey = commit + ':' + getContext().selected;
       const previousAnswer = explanations.get(selectedKey), previousStatus = states.get(selectedKey)?.status;
-      for (const item of result.answers || []) if (item.answer?.commit === commit) { explanations.set(commit + ':' + item.node, { ...item.answer, generation: { model: item.model, reasoning_effort: item.reasoning_effort } }); failures.delete(item.node); states.set(commit + ':' + item.node, { status: 'complete' }); }
-      for (const item of result.errors || []) { failures.set(item.node, item.error); failedAttempts.set(item.node, (failedAttempts.get(item.node) || 0) + 1); states.set(commit + ':' + item.node, { status: 'failed', error: item.error }); }
+      for (const item of result.answers || []) {
+        if (item.answer?.commit !== commit) continue;
+        const key = commit + ':' + item.node;
+        const generation = { model: item.model, reasoning_effort: item.reasoning_effort };
+        if (item.needs_style_refresh) generation.needs_style_refresh = true;
+        explanations.set(key, { ...item.answer, generation });
+        if (!item.needs_style_refresh) failures.delete(item.node);
+        states.set(key, { status: item.needs_style_refresh ? 'pending' : 'complete' });
+      }
+      for (const item of result.errors || []) {
+        const key = commit + ':' + item.node;
+        failures.set(item.node, item.error);
+        failedAttempts.set(item.node, (failedAttempts.get(item.node) || 0) + 1);
+        states.set(key, { status: explanations.has(key) ? 'refresh_failed' : 'failed', error: item.error });
+      }
       next = result.next || [];
-      const complete = project.nodes.filter(node => explanations.has(commit + ':' + node.id)).length;
+      const complete = project.nodes.filter(node => !needsPreparation(commit, node.id)).length;
       const status = '說明快取 ' + complete + ' / ' + project.nodes.length + ' · ' + failures.size + ' 個失敗 · ' + (project.nodes.length - complete - failures.size) + ' 個待處理 · 已用 ' + Math.floor((performance.now() - started) / 1000) + ' 秒';
       setProgress(status);
       if (getContext().panelOpen && (previousAnswer !== explanations.get(selectedKey) || previousStatus !== states.get(selectedKey)?.status)) onDetailsChanged();
@@ -79,14 +100,15 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
       refreshFlow();
     };
     receive(await api('/api/prepare', { commit, cached_only: true }));
-    while (valid() && project.nodes.some(node => !explanations.has(commit + ':' + node.id) && (failedAttempts.get(node.id) || 0) < 2)) {
+    while (valid() && project.nodes.some(node => needsPreparation(commit, node.id) && (failedAttempts.get(node.id) || 0) < 2)) {
       while (valid() && (getContext().foregroundWork || performance.now() < (getContext().resumeAt || 0))) {
         if (getContext().foregroundWork) await getContext().foregroundWork;
         else await new Promise(resolve => setTimeout(resolve, Math.min(250, getContext().resumeAt - performance.now())));
       }
       if (!valid()) return;
       for (const id of next) if ((failedAttempts.get(id) || 0) < 2) states.set(commit + ':' + id, { status: 'queued' });
-      if (getContext().panelOpen && !explanations.has(commit + ':' + getContext().selected)) onDetailsChanged();
+      if (getContext().panelOpen && needsPreparation(commit, getContext().selected)) onDetailsChanged();
+      if (next.includes(getContext().selected)) refreshFlow();
       const priority = project.preparation_priority && getContext().selected ? { priority_node: getContext().selected } : {};
       const turn = api('/api/prepare', { commit, exclude: [...failures.keys()].filter(id => failedAttempts.get(id) >= 2), ...priority, ...selection });
       currentTurn = turn;
@@ -106,7 +128,7 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
       await new Promise(resolve => setTimeout(resolve, 0));
     }
     if (!valid()) return;
-    const complete = project.nodes.filter(node => explanations.has(commit + ':' + node.id)).length;
+    const complete = project.nodes.filter(node => !needsPreparation(commit, node.id)).length;
     const status = '說明快取 ' + complete + ' / ' + project.nodes.length + (complete === project.nodes.length ? ' · 快取齊全' : ' · 未完成，可重試');
     setProgress(status);
     if (!getContext().busy) notify('可以開始問答' + (complete !== project.nodes.length ? ' · 部分說明未完成，可在「分析狀態」重試' : ''), complete !== project.nodes.length);

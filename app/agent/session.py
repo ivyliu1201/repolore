@@ -103,7 +103,8 @@ class AgentSession:
     def reasoning_effort(self):
         return getattr(self.backend, 'reasoning_effort', None)
 
-    def ask(self, mode, question, revision=None, model=None, reasoning_effort=None, explanation_nodes=None, progress=None, knowledge=None):
+    def ask(self, mode, question, revision=None, model=None, reasoning_effort=None, explanation_nodes=None,
+            progress=None, knowledge=None, check_overview=None):
         if mode not in {"overview", "explain", "explain_batch", "prepare", "analyze", "chat"}:
             raise ValueError("Unknown question mode")
         if mode in {'explain_batch', 'prepare'} and not explanation_nodes:
@@ -187,12 +188,14 @@ class AgentSession:
             with Storage(self.database) as store:
                 snapshot = store.snapshot(str(self.repository.root), revision)
                 if mode == 'overview':
+                    if check_overview is not None:
+                        check_overview(answer, snapshot)
                     add_features(snapshot, answer["features"])
                     snapshot["semantic_state"] = "complete"
                     store.save(snapshot, select=False)
             return answer_result(answer, request, snapshot)
         except Exception:
-            if mode != 'overview':
+            if mode != 'overview' or check_overview is not None:
                 raise
             with Storage(self.database) as store:
                 snapshot = store.snapshot(str(self.repository.root), revision)

@@ -233,6 +233,64 @@ def test_reopen_repairs_legacy_question_failure_state_from_saved_overview(reposi
         reopened.close()
 
 
+@pytest.mark.parametrize(('invalid', 'old_parser'), [(False, False), (True, False), (False, True)])
+def test_old_overview_reading_upgrade_preserves_feature_identity_and_warm_cache(repository, monkeypatch, invalid, old_parser):
+    from app.agent.explanations import PRODUCT_READING_VERSION
+    from app.storage import Storage
+    project, sha = prepare(repository)
+    original = project.dispatch({'action': 'index'})['project']
+    old = dict(original['overview'])
+    del old['product_reading_version']
+    project.overview_path.write_text(json.dumps(old), encoding='utf-8')
+    project.close()
+    def unexpected_index(*args, **kwargs):
+        pytest.fail('Updating the reading copy must reuse the existing structure')
+    if old_parser:
+        with Storage(repository[1]) as store:
+            before = store.snapshot(str(repository[0].resolve()), sha)
+            before['parser_version'] = 'previous-parser'
+            store.save(before)
+    else:
+        monkeypatch.setattr('app.workspace.catalog.index_repository', unexpected_index)
+
+    class Rewrite(Backend):
+        def run(self, mode, question, tools):
+            answer = super().run(mode, question, tools)
+            assert old['features'][0]['name'] in question
+            feature = answer['features'][0]
+            feature['description'] = '查看這次批次作業是否已就緒。'
+            feature['evidence'][0] = {'path': 'service.py', 'start': 2, 'end': 2}
+            if invalid:
+                feature['name'] = '不同分組'
+            return answer
+
+    backend = Rewrite()
+    reopened = WebProject(repository[0], repository[1], backend)
+    try:
+        current = reopened.project()
+        assert current['needs_index'] and current['overview'] == old
+        if invalid:
+            with pytest.raises(ValueError, match='功能清單'):
+                reopened.dispatch({'action': 'index'})
+            assert json.loads(reopened.overview_path.read_text(encoding='utf-8')) == old
+            with Storage(repository[1]) as store:
+                persisted = store.snapshot(str(repository[0].resolve()), sha)
+            assert persisted['semantic_state'] == 'complete'
+            assert persisted['nodes'] == original['nodes'] and persisted['edges'] == original['edges']
+            return
+        upgraded = reopened.dispatch({'action': 'index'})['project']
+        assert not upgraded['needs_index'] and upgraded['commit'] == sha
+        assert upgraded['overview']['product_reading_version'] == PRODUCT_READING_VERSION
+        assert upgraded['overview']['features'][0]['description'] == '查看這次批次作業是否已就緒。'
+        assert upgraded['overview']['features'][0]['evidence'] == old['features'][0]['evidence']
+        assert [n['id'] for n in upgraded['nodes']] == [n['id'] for n in original['nodes']]
+        assert upgraded['edges'] == original['edges']
+        assert reopened.dispatch({'action': 'index'})['project']['overview'] == upgraded['overview']
+        assert len(backend.calls) == 1
+    finally:
+        reopened.close()
+
+
 def test_explicit_overview_refresh_reuses_structure(repository, monkeypatch):
     backend = Backend()
     project, sha = prepare(repository, backend)

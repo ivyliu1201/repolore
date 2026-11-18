@@ -66,6 +66,7 @@ Python、瀏覽器與 Docker 的開發回歸入口見 [開發與測試](developm
 | --- | --- |
 | 冷啟動全量與暖重開（2026-11-16） | Batch-Console `108c62653a306cf8ca67c6a6031707c44b014c9a`、同一 Docker 映像、gpt-6.1-sol、三個全新 volume。選取專案到所有節點可讀分別為 534.022、517.725、588.702 秒。節點完成數為 244／244、244／244、250／250。暖重開 4.567、4.116、4.182 秒，三次均零新增模型回合。結果對應這個專案、模型及執行環境。本機報告位於 `artifacts/round2-fixes/performance.json`。 |
 | 快取與引用（2026-11-17） | 在 101 節點的既有專案重開，畫面 5.790 秒可讀，無新增模型或索引事件。瀏覽器重新整理後接回進行中的問題，從功能進入方法與固定 commit 的原始碼，再返回原焦點。本機報告位於 `artifacts/product-audit-20261117/`。 |
+| 舊功能介紹更新（2026-11-18） | Playwright 操作 8766 的 personal-accounting-app `85550ae8b7fb1c620f8e05d71d9da62886030474`，真實模型更新 9 項功能介紹；更新前後功能 ID 與關係完全一致。確認來源返回原焦點、390px 閱讀不溢出；暖重開 5.263 秒可讀，僅請求快取，未要求重新索引或生成。16 項前端定向測試通過（12 個受控模型瀏覽器案例、4 個排程案例）；Python 快取、概觀重用與失敗保留回歸通過。驗收截圖及專屬暫存已清理，重驗入口為 `tests/ui/cases/pm-focus.mjs`、`tests/ui/cases/preparation.mjs`、`tests/test_explanation_batches.py` 與 `tests/test_web.py`。 |
 | 跨 commit 的來源變更 | Docker 真實 SDK 在 Python 來源改動、Java／Vue 情境的 TypeScript 檔案重新命名後，回答引用新值及新路徑。未提交的測試標記排除於答案之外。重跑入口為 [Python 情境](../tests/live/acceptance.py) 與[跨語言情境](../tests/live/languages.py)。 |
 | 中文輸入法 | 真人組字時按 Enter 選字，請求數維持 0。再次按 Enter 送出後，測試後端只收到一筆「測試」。當時事件記錄器的最後斷言失敗，保存的是實際請求及人工核對結果。重驗入口為 [原生操作腳本](../tests/ui/native.acceptance.mjs) 的 `--ime`。 |
 

@@ -51,7 +51,7 @@ function renderFeatureIntroduction(container, summary, description) {
 
 export function createGraph({ state, diagram, viewport, features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, renderClaim, askQuestion, returnToAnswer, preparation, refreshExplanation }) {
   let width = 1000, height = 530;
-  let flowKey = null, flowAnswer = null;
+  let flowKey = null, flowAnswer = null, flowFeature = null;
   function featureAnswer(feature) {
     const answer = feature && state.explanations.get(state.project?.commit + ':' + feature.id);
     return answer?.commit === state.project?.commit ? answer : null;
@@ -80,7 +80,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     const answer = featureAnswer(feature);
     const summary = answer?.summary || '';
     const status = preparation.states?.get(key)?.status;
-    if (flowKey === key + ':' + status && flowAnswer === answer) return;
+    if (flowKey === key + ':' + status && flowAnswer === answer && flowFeature === feature) return;
     const container = $('#featureFlow'), active = document.activeElement;
     const sameFeature = container.dataset.featureKey === key;
     const openSections = sameFeature ? $$('.feature-disclosure[open]').map(details => details.dataset.readingSection) : [];
@@ -99,12 +99,13 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       const target = previous && !previous.disabled ? previous : container.querySelector('.flow-ask');
       target?.focus({ preventScroll: true });
     };
-    flowKey = key + ':' + status; flowAnswer = answer;
+    flowKey = key + ':' + status; flowAnswer = answer; flowFeature = feature;
     container.dataset.featureKey = key; container.replaceChildren(); container.hidden = !feature;
     $('#featureTitle').textContent = feature ? titleOf(feature) : '';
     $('#featureDescription').replaceChildren();
     if (!feature) return;
-    renderFeatureIntroduction($('#featureDescription'), summary, feature.description);
+    const olderStyle = answer?.generation?.needs_style_refresh === true;
+    renderFeatureIntroduction($('#featureDescription'), olderStyle ? '' : summary, feature.description);
     const documentScope = '文件支持，實作未確認';
     if (feature.description?.includes(documentScope) && !$('#featureDescription').innerText.includes(documentScope)) {
       $('#featureDescription').append(textElement('p', documentScope, 'coverage-warning'));
@@ -124,20 +125,29 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       const list = document.createElement('ul');
       risks.forEach(risk => list.append(textElement('li', risk))); limits.append(list); container.append(limits);
     }
-    const sameSummary = claim => summary.includes(claim.text.trim());
-    for (const claim of claims.filter(c => !c.flow && c.status !== 'Unresolved' && !sameSummary(c) && !c.text.startsWith('技術細節／'))) {
+    const introduction = olderStyle ? feature.description || '' : summary;
+    const alreadyIntroduced = claim => introduction.includes(claim.text.trim()) || claim.text.trim() === titleOf(feature);
+    const sameSummary = claim => summary.includes(claim.text.trim()) || alreadyIntroduced(claim);
+    const primaryClaims = claims.filter(c => !c.flow && c.status !== 'Unresolved' && !alreadyIntroduced(c)
+      && !c.text.startsWith('技術細節／') && (!olderStyle || /^(?:生效條件|使用限制|失敗情況)／/.test(c.text)));
+    for (const claim of primaryClaims) {
       container.append(renderClaim(claim, answer.commit));
     }
     const appendix = document.createDocumentFragment();
-    const extra = claims.filter(c => c.status !== 'Unresolved' && (c.flow ? completeSummary : sameSummary(c) || c.text.startsWith('技術細節／')));
-    if (extra.length) {
+    const extra = claims.filter(c => c.status === 'Unresolved' ? c.evidence?.length
+      : !primaryClaims.includes(c) && (!c.flow || completeSummary || !steps.length));
+    const original = olderStyle && summary.trim() && summary.trim() !== feature.description?.trim();
+    if (original || extra.length) {
       const supporting = textElement('details', '', 'feature-supporting');
-      supporting.append(textElement('summary', '結論依據與技術補充'));
+      supporting.append(textElement('summary', original ? '查看先前的完整說明與依據' : '結論依據與技術補充'));
+      if (original) {
+        const body = document.createElement('div'); markdown(body, summary); supporting.append(body);
+      }
       const citations = new Map();
       for (const claim of extra) {
         const content = claim.text.startsWith('技術細節／')
           ? { ...claim, text: claim.text.slice('技術細節／'.length) } : claim;
-        supporting.append(renderClaim(content, answer.commit, !sameSummary(claim), citations));
+        supporting.append(renderClaim(content, answer.commit, claim.status !== 'Unresolved' && !sameSummary(claim), citations));
       }
       appendix.append(supporting);
     }
@@ -147,6 +157,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       actions.append(update);
       if (status === 'refreshing' || status === 'refresh_failed') container.append(textElement('p', status === 'refreshing' ? '更新中，舊說明仍可閱讀。' : '更新失敗，舊說明與來源仍保留。', 'feature-reading-status'));
     }
+    if (olderStyle && status === 'queued') container.append(textElement('p', '正在整理白話說明。', 'feature-reading-status'));
     const sourceList = uniqueEvidence([...(answer?.evidence || []), ...(feature.evidence || [])]);
     if (sourceList.length || answer?.generation) {
       const sources = textElement('details', '', 'feature-sources');
@@ -158,7 +169,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     }
     if (!steps.length) {
       const message = answer
-        ? completeSummary ? '既有說明包含流程，尚未逐步對應來源。' : answer.reading?.version === 1
+        ? completeSummary ? '既有說明包含流程，尚未逐步對應來源。' : !olderStyle && answer.reading?.version === 1
           ? '已完成此功能說明，但目前證據不足以呈現逐步流程。'
           : '已有此功能的說明，尚未逐步對應來源。'
         : status === 'failed'
@@ -176,9 +187,12 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     for (const step of steps) {
       const item = document.createElement('li');
       const text = flowText(step.text);
-      item.append(textElement('strong', text), textElement('span', claimLabel(step), 'claim-status'));
+      item.append(textElement('strong', text));
       const nodes = [...state.nodes.values()].filter(n => ['Symbol', 'API', 'DataModel'].includes(n.type) && step.evidence.some(e => e.path === n.path && n.line <= e.end && n.end_line >= e.start));
       const related = document.createElement('details'); related.append(textElement('summary', '查看這一步的來源與實作'));
+      const basis = textElement('span', claimLabel(step), 'claim-status');
+      if (step.status === 'Inferred' || step.kind === 'document') item.append(basis);
+      else related.append(basis);
       for (const evidence of step.evidence) related.append(evidenceButton(evidence, answer.commit));
       for (const node of nodes) related.append(actionButton('查看實作 · ' + titleOf(node), () => openDetails(node.id), 'source-row'));
       item.append(related);
@@ -187,7 +201,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     }
     // A short flow fits next to its purpose. Keep a long saved explanation
     // available in full, without trying to paraphrase its verified claims.
-    if (steps.reduce((size, step) => size + flowText(step.text).length, 0) > 160) {
+    if (olderStyle || steps.reduce((size, step) => size + flowText(step.text).length, 0) > 160) {
       const fullFlow = readingDisclosure('查看完整流程（' + steps.length + ' 步）', 'claim-flow');
       fullFlow.append(list); container.append(fullFlow);
     } else container.append(list);
