@@ -1,0 +1,64 @@
+# 從原始碼開發與測試
+
+Windows x64 成品的下載、首次啟動與更新流程見 [README](../README.md)。以下 PowerShell 指令從儲存庫根目錄執行。
+
+## Python 環境
+
+準備 64 位元 Python 3.13、Git 與 ripgrep。執行模型情境時另需可用的 Codex 登入環境與網路。建立專案內的虛擬環境，依 `pyproject.toml` 安裝執行與測試套件。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -c "import subprocess,sys,tomllib; p=tomllib.load(open('pyproject.toml','rb'))['project']; subprocess.check_call([sys.executable,'-m','pip','install',*p['dependencies'],*p['optional-dependencies']['test']])"
+```
+
+## 選擇執行入口
+
+| 工作 | 命令與條件 |
+| --- | --- |
+| 開發 Windows 桌面流程 | `.\.venv\Scripts\python.exe -m app.desktop`。使用本機 Codex CLI、Git 與 ripgrep。打包後的桌面捷徑需用成品驗收。 |
+| 查看結構索引狀態 | `.\.venv\Scripts\python.exe -m app.main status C:\code\my-project`。目標須先有索引。 |
+| 建立索引並產生概述 | `.\.venv\Scripts\python.exe -m app.main index C:\code\my-project`。目標須至少有一個 commit。 |
+| 執行專案問答 | 將上列命令的 `index` 改為 `overview`、`explain`、`analyze` 或 `chat`。`explain` 與 `analyze` 在專案路徑後接引號包住的問題，互動式 `chat` 輸入 `/exit` 結束。 |
+| 開發 Docker 網頁流程 | 完成下方的容器登入後，執行 `.\.venv\Scripts\python.exe -m app.web --port 8766`，開啟終端機顯示的本機位址。 |
+
+`PUA_DATA_DIR` 可指定分析資料目錄，預設為使用者家目錄下的 `.project-understanding-agent`，須位於目標專案外。`PUA_MODEL` 可覆寫設定檔的模型預設。介面中的明確選擇優先。設定範例見 [.env.example](../.env.example)。
+
+## Docker 建置與登入
+
+主機提供網頁與原生選檔器，容器負責分析。模型登入存放在 `pua-codex` volume。下列登入指令可在需要重新授權時再次執行。
+
+```powershell
+docker build -t pua-mvp:local .
+docker run --rm -it --mount type=volume,source=pua-codex,target=/home/agent/.codex --entrypoint codex pua-mvp:local login --device-auth
+docker run --rm --mount type=volume,source=pua-codex,target=/home/agent/.codex --entrypoint codex pua-mvp:local login status
+```
+
+依 Codex 顯示的網址與裝置代碼完成授權。若裝置登入受限，確認帳號或工作區的裝置代碼登入設定。[官方登入說明](https://learn.chatgpt.com/docs/auth?surface=cli)
+
+改動容器中的 Python 或 Prompt 後，重新建置映像並在網頁重選專案。主機 HTTP 程式改動需要重啟服務。前端靜態檔更新後重新整理網頁即可。
+
+直接在容器測試 CLI 時，將來源以唯讀模式掛載，並為每個目標專案選擇獨立的資料卷。若目標是 Git worktree，外部 Git 物件目錄也必須能由容器存取。
+
+```powershell
+$puaRepo = (Resolve-Path -LiteralPath 'C:\code\my-project').Path
+$puaArgs = @(
+  '--rm', '--read-only', '--tmpfs', '/tmp',
+  '--mount', "type=bind,source=$puaRepo,target=/repository,readonly",
+  '--mount', 'type=volume,source=pua-data-my-project,target=/data',
+  '--mount', 'type=volume,source=pua-codex,target=/home/agent/.codex'
+)
+docker run @puaArgs pua-mvp:local index /repository
+docker run @puaArgs pua-mvp:local status /repository
+```
+
+## 重跑測試
+
+| 範圍 | 執行方式 |
+| --- | --- |
+| 完整 Python 回歸 | `.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider` |
+| Playwright 瀏覽器回歸 | 安裝開發用 `@playwright/test` 與 Chromium 後，執行 `npx --no-install playwright test --config tests/ui/playwright.config.mjs`。若沿用外部安裝，將 `PUA_PLAYWRIGHT_RUNTIME` 指向該套件，透過同一安裝的 CLI 執行。 |
+| Docker 來源唯讀與外部資料寫入 | 建置映像後執行 `.\.venv\Scripts\python.exe -m tests.live.readonly` |
+| Docker 真實模型 | 執行 `docker run --rm --read-only --tmpfs /tmp --mount type=volume,source=pua-codex,target=/home/agent/.codex --entrypoint python pua-mvp:local -m tests.live.acceptance`。將模組改為 `tests.live.languages` 可驗 Java／Vue。兩者都會產生模型用量。 |
+| Windows 發行包 | 測試命令、各項驗收所用的模型與已知限制見 [驗證紀錄](verification.md)。 |
+
+回歸使用合成 Git 專案。Playwright 啟動本機測試 HTTP 服務、使用模型替身並將報告寫入 `artifacts/frontend/`。定向測試可在 Playwright 命令後加 `-g "案例名稱"`。

@@ -95,7 +95,7 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     // Global coverage details and supplementation instructions live in the
     // existing analysis panel; local overview risks remain visible here.
     renderCoverage(); if (oldCommit !== project?.commit || !state.panelOpen) renderDetails(); showScreen(state.screen, false);
-    document.title = project ? project.name + ' · 專案導覽' : '專案導覽';
+    document.title = project ? project.name + ' · RepoLore' : 'RepoLore';
   }
   function renderCoverage() {
     const container = $('#coverage'); container.replaceChildren(); const coverage = state.project?.coverage; if (!coverage) return;

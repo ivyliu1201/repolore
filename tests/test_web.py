@@ -199,12 +199,12 @@ def test_reopen_same_commit_reuses_overview_without_indexing(repository, monkeyp
     with monkeypatch.context() as patch:
         def unexpected_save(*args, **kwargs):
             pytest.fail('An unchanged catalog must not rewrite the snapshot and search index on reopen')
-        patch.setattr('app.web_worker.Storage.save', unexpected_save)
+        patch.setattr('app.storage.Storage.save', unexpected_save)
         reopened = WebProject(repository[0], repository[1], backend)
     try:
         def unexpected_index(*args, **kwargs):
             pytest.fail('A complete current cache must not invoke the indexer')
-        monkeypatch.setattr('app.web_worker.index_repository', unexpected_index)
+        monkeypatch.setattr('app.workspace.catalog.index_repository', unexpected_index)
         assert reopened.dispatch({'action': 'project'})['project']['needs_index'] is False
         result = reopened.dispatch({'action': 'index'})['project']
         assert result['commit'] == sha and len(backend.calls) == 1
@@ -240,7 +240,7 @@ def test_explicit_overview_refresh_reuses_structure(repository, monkeypatch):
         project.dispatch({'action': 'index'})
         def unexpected_index(*args, **kwargs):
             pytest.fail('An explicit overview refresh must reuse the current structure')
-        monkeypatch.setattr('app.web_worker.index_repository', unexpected_index)
+        monkeypatch.setattr('app.workspace.catalog.index_repository', unexpected_index)
         project.dispatch({'action': 'index', 'refresh_overview': True})
         assert len(backend.calls) == 2
         assert len([n for n in project.project()['nodes'] if n['type'] == 'Feature']) == 1
@@ -279,7 +279,7 @@ def test_missing_overview_retries_only_model_and_explanation_stays_pinned(reposi
             project.dispatch({'action': 'index'})
         def unexpected_index(*args, **kwargs):
             pytest.fail('A complete structure must not be rebuilt for missing overview')
-        monkeypatch.setattr('app.web_worker.index_repository', unexpected_index)
+        monkeypatch.setattr('app.workspace.catalog.index_repository', unexpected_index)
         backend.fail = False
         current = project.dispatch({'action': 'index'})['project']
         selected = next(n for n in current['nodes'] if n['type'] == 'Symbol')

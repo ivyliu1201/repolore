@@ -1,5 +1,6 @@
 """SDK process, thread lifecycle and bounded model calls."""
 import json
+import os
 from pathlib import Path
 import threading
 from app.settings import resolve_model
@@ -72,6 +73,7 @@ class CodexBackend:
                     config["mcp_servers"].update({name: {"enabled": False} for name in self.disabled_servers})
                     overrides = tuple(key + "=" + toml_value(value) for key, value in config.items())
                     self.client = CodexClient(CodexConfig(cwd=self.cwd, config_overrides=overrides,
+                                                         codex_bin=os.environ.get('PUA_DESKTOP_CODEX_BIN'),
                                                          client_name="project_understanding_agent"))
                     self.client.start()
                     self.client.initialize()

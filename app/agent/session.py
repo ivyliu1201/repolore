@@ -7,7 +7,7 @@ from app.graph import add_features
 from app.indexer import index_repository, status_summary
 from app.repository import Repository
 from app.storage import Storage
-from app.tools import SourceTools
+from app.source_tools import SourceTools
 from app.settings import resolve_model
 from .codex_backend import CodexBackend
 from .validation import CandidateValidationError, validate_answer, reading_context

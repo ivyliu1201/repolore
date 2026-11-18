@@ -1,0 +1,27 @@
+Bundled runtime components
+
+CPython 3.13.13 embeddable x64
+License: runtime/LICENSE.txt
+Source: https://www.python.org/ftp/python/3.13.13/Python-3.13.13.tar.xz
+
+Git for Windows 2.56.1.windows.1 (upstream MinGit x64 distribution)
+License and component notices: tools/git/LICENSE.txt and tools/git/*/share/licenses/
+Component versions: tools/git/etc/package-versions.txt
+Release and build inputs: https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.1
+Git source package: https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.1/mingw-w64-git-2.56.1.1-1.src.tar.gz
+Build and component source repositories: https://github.com/git-for-windows/build-extra
+https://github.com/git-for-windows/MSYS2-packages
+https://github.com/git-for-windows/MINGW-packages
+
+ripgrep 15.2.0
+License: tools/rg/COPYING, LICENSE-MIT and UNLICENSE
+Source: https://github.com/BurntSushi/ripgrep/releases/tag/15.2.0
+
+Python runtime distributions
+Version, author, project links and notices are in runtime/Lib/site-packages/*.dist-info/.
+The pinned Windows wheels and their checksums are recorded in packaging/windows/requirements.lock in the source repository.
+
+OpenAI Codex Python SDK 0.167.1
+License and notices: LICENSE-codex.txt and NOTICE-codex.txt
+Source: https://github.com/openai/codex/tree/rust-v0.167.1/sdk/python
+The desktop application uses the user's installed Codex CLI.

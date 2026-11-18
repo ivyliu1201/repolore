@@ -1,0 +1,20 @@
+Project Understanding Agent · Windows x64
+
+第一次使用
+在 GitHub Release 複製「PowerShell 安裝指令」，貼到 PowerShell 並按 Enter。
+程式會自動下載、核對 ZIP、安裝並建立桌面捷徑。請先備妥 Windows x64 Codex CLI。
+若出現 Codex 官方登入頁，完成授權後會自動開啟 Agent。個人 Codex 有全域指令時，首次使用會提示為 Agent 專用環境登入。
+
+進入首頁後，按「選擇本機資料夾」，選取已有 commit 的 Git 專案。
+Agent 會將回答所需的來源片段交給已登入的 Codex 模型，使用該帳號額度。
+
+下次使用
+雙擊桌面的「Project Understanding Agent」。使用期間請保留啟動視窗，結束時按 Ctrl+C。
+若瀏覽器沒有開啟，請複製啟動視窗顯示的本機網址。若桌面捷徑受限，可重貼同一版本的安裝指令。
+
+手動解壓 ZIP
+選「解壓縮全部」，將 ProjectAgent 資料夾放在要保留的位置。在該資料夾的檔案總管網址列輸入 powershell 並按 Enter，再執行：
+
+.\runtime\python.exe -B -X utf8 -m app.desktop
+
+請保留整個資料夾。更新或搬移後，在新位置執行同一行即可更新捷徑。

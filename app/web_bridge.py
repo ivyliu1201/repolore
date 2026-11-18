@@ -1,4 +1,4 @@
-"""Transport to one persistent Docker worker per selected local project."""
+"""Shared worker protocol and the Docker transport used by app.web."""
 import csv
 import hashlib
 import io
@@ -33,31 +33,18 @@ def mount(*parts):
     return stream.getvalue()
 
 
-class DockerProject:
-    # The catalog belongs to the shared SDK environment, not repository data.
-    # Short-lived memory only; model execution still validates availability.
+class WorkerProcess:
+    """Serial JSON requests over stdio shared by the native and Docker workers."""
     _model_catalog = None
+    start_error = '分析程序無法啟動，請確認安裝內容完整'
 
-    def __init__(self, repository, *, volume=None):
-        self.root = Path(repository).resolve()
-        digest = hashlib.sha256(os.path.normcase(str(self.root)).encode('utf-8')).hexdigest()[:24]
-        self.volume = volume or 'pua-web-' + digest
-        self.name = 'pua-web-session-' + uuid.uuid4().hex[:12]
+    def _start(self, command, **process_options):
         self.conversation_readonly = False
         self.reader_stream = False
-        self.reader_process = None
-        self.reader_lock = threading.Lock()
         self.prepare_token = None
-        model = resolve_model()
-        command = ['docker', 'run', '--rm', '-i', '--name', self.name, '--read-only', '--tmpfs', '/tmp',
-                   *(['--env', 'PUA_MODEL=' + model] if model else []),
-                   '--mount', mount('type=bind', f'source={self.root}', 'target=/repository', 'readonly'),
-                   '--mount', mount('type=volume', f'source={self.volume}', 'target=/data'),
-                   '--mount', 'type=volume,source=pua-codex,target=/home/agent/.codex',
-                   '--entrypoint', 'python', 'pua-mvp:local', '-m', 'app.web_worker', '/repository']
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.DEVNULL, text=True, encoding='utf-8',
-                                        creationflags=CREATE_FLAGS)
+                                        creationflags=CREATE_FLAGS, **process_options)
         self.responses = queue.Queue()
         self.lock = threading.Lock()
         self.close_lock = threading.Lock()
@@ -76,7 +63,7 @@ class DockerProject:
     def dispatch(self, request):
         with self.lock:
             if self.stopping.is_set() or self.process.poll() is not None:
-                raise RuntimeError('Docker 後端已停止，請重新選取專案')
+                raise RuntimeError('分析程序已停止，請重新選取專案')
             cached = type(self)._model_catalog
             if request['action'] == 'models' and cached and cached[0] == resolve_model() and monotonic() - cached[1] < 300:
                 return deepcopy(cached[2])
@@ -89,17 +76,40 @@ class DockerProject:
                 result = self.responses.get(timeout=300)
             except (BrokenPipeError, OSError, queue.Empty):
                 self.close()
-                raise RuntimeError('Docker 後端未回應，請檢查 Docker 與登入狀態後重新選取專案') from None
+                raise RuntimeError('分析程序未回應，請檢查登入狀態後重新選取專案') from None
             finally:
                 self.prepare_token = None
             if result is None:
-                raise RuntimeError('Docker 後端無法啟動，請確認 Docker 已啟動且 pua-mvp:local 映像已建置')
+                raise RuntimeError(self.start_error)
             if result.get('project') is not None:
                 self.conversation_readonly = result['project'].get('conversation_readonly', False)
                 self.reader_stream = result['project'].get('reader_stream', False)
             if request['action'] == 'models' and result.get('ok') is not False:
                 type(self)._model_catalog = (resolve_model(), monotonic(), deepcopy(result))
             return result
+
+    def is_alive(self):
+        return not self.stopping.is_set() and self.process.poll() is None
+
+
+class DockerProject(WorkerProcess):
+    start_error = 'Docker 後端無法啟動，請確認 Docker 已啟動且 pua-mvp:local 映像已建置'
+
+    def __init__(self, repository, *, volume=None):
+        self.root = Path(repository).resolve()
+        digest = hashlib.sha256(os.path.normcase(str(self.root)).encode('utf-8')).hexdigest()[:24]
+        self.volume = volume or 'pua-web-' + digest
+        self.name = 'pua-web-session-' + uuid.uuid4().hex[:12]
+        self.reader_process = None
+        self.reader_lock = threading.Lock()
+        model = resolve_model()
+        command = ['docker', 'run', '--rm', '-i', '--name', self.name, '--read-only', '--tmpfs', '/tmp',
+                   *(['--env', 'PUA_MODEL=' + model] if model else []),
+                   '--mount', mount('type=bind', f'source={self.root}', 'target=/repository', 'readonly'),
+                   '--mount', mount('type=volume', f'source={self.volume}', 'target=/data'),
+                   '--mount', 'type=volume,source=pua-codex,target=/home/agent/.codex',
+                   '--entrypoint', 'python', 'pua-mvp:local', '-m', 'app.web_worker', '/repository']
+        self._start(command)
 
     def _reader_request(self, request):
         with self.reader_lock:
@@ -170,9 +180,6 @@ class DockerProject:
         if result.returncode:
             raise RuntimeError('來源讀取失敗，請重試')
         return json.loads(result.stdout)
-
-    def is_alive(self):
-        return not self.stopping.is_set() and self.process.poll() is None
 
     def read_conversation(self, request):
         if self.reader_stream and self.is_alive():
