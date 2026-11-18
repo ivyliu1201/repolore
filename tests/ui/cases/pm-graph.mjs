@@ -15,13 +15,11 @@ test('PM-G01 legacy feature offers a readable next step without promising a flow
   await expect(page.locator('#featureFlow')).toContainText('已有此功能的說明，尚未逐步對應來源');
   await expect(page.locator('#featureFlow ol')).toHaveCount(0);
   const completedRequests = requests;
-  const read = page.locator('#featureFlow').getByRole('button', { name: '閱讀功能說明', exact: true });
-  await read.click();
-  await expect(page.locator('#detailTitle')).toHaveText(feature.name);
-  await expect(page.locator('#nodeExplanation')).toContainText('先確認批次狀態');
+  const read = page.locator('#featureFlow .flow-ask');
+  await expect(page.locator('#featureTitle')).toHaveText(feature.name);
+  await expect(page.locator('#featureDescription')).toContainText('先確認批次狀態');
   expect(requests).toBe(completedRequests);
-  await page.locator('#closeDetail').click();
-  await expect(read).toBeFocused();
+  await expect(page.locator('#detailPanel')).toBeHidden();
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.locator('#featureFlow').scrollIntoViewIfNeeded();
@@ -53,7 +51,8 @@ test('PM-G02 preparing feature gains flow guidance and truthful card labels when
     await page.getByRole('button', { name: feature.name, exact: true }).click();
     await expect(page.locator('#featureFlow')).toContainText('正在準備或等待目前回合完成');
     await expect(page.locator('#featureFlow ol')).toHaveCount(0);
-    await expect(page.locator('#featureFlow').getByRole('button', { name: '閱讀簡介與來源', exact: true })).toBeEnabled();
+    await expect(page.locator('#featureFlow .flow-ask')).toBeEnabled();
+    await expect(page.locator('#featureFlow .feature-sources')).toBeVisible();
     await page.locator('#breadcrumbs').getByRole('button', { name: '專案總覽', exact: true }).click();
     const label = page.locator('[data-feature-action]').filter({ hasText: '探索功能 →' });
     expect(await label.count()).toBeGreaterThan(0);
@@ -80,8 +79,7 @@ test('PM-G03 prepared explanation without flow evidence states its limit without
   await page.getByRole('button', { name: feature.name, exact: true }).click();
   await expect(page.locator('#featureFlow')).toContainText('已完成此功能說明，但目前證據不足以呈現逐步流程');
   await expect(page.locator('#featureFlow ol')).toHaveCount(0);
-  await page.locator('#featureFlow').getByRole('button', { name: '閱讀功能說明', exact: true }).click();
-  await expect(page.locator('#nodeExplanation')).toContainText('目前只能確認用途');
+  await expect(page.locator('#featureDescription')).toContainText('目前只能確認用途');
   expect(refreshes).toBe(0);
 });
 
@@ -100,15 +98,14 @@ for (const openReader of [false, true]) test('PM-G04 flow refresh retains readin
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: feature.name, exact: true }).click();
-  const read = page.locator('#featureFlow .flow-read');
+  const read = page.locator('#featureFlow .flow-ask');
   await page.locator('#featureFlow .flow-refresh').click();
   try {
     await expect.poll(() => refreshing).toBe(true);
     await expect(read).toBeFocused();
     if (openReader) {
-      await read.click();
-      await expect(page.locator('#closeDetail')).toBeFocused();
-      await page.locator('#flowList .evidence-button').first().click();
+      await page.locator('#featureFlow .feature-sources > summary').click();
+      await page.locator('#featureFlow .feature-sources .evidence-button').first().click();
       await expect(page.locator('#readerPage')).toBeVisible();
     }
   } finally { release(); }
@@ -117,9 +114,9 @@ for (const openReader of [false, true]) test('PM-G04 flow refresh retains readin
     await expect(page.locator('#readerPage')).toBeVisible();
     await expect(page.locator('#detailPanel')).toBeHidden();
     await page.locator('#closeReader').click();
-    await expect(page.locator('#detailPanel')).toBeVisible();
-    await page.locator('#closeDetail').click();
+    await expect(page.locator('#featureFlow')).toBeVisible();
+    await expect(page.locator('#featureFlow .feature-sources .evidence-button').first()).toBeFocused();
   }
-  await expect(page.locator('#featureFlow .flow-refresh')).toHaveCount(0);
-  await expect(read).toBeFocused();
+  await expect(page.locator('#featureFlow .flow-refresh')).toBeEnabled();
+  if (!openReader) await expect(read).toBeFocused();
 });

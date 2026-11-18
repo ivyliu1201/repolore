@@ -1,5 +1,5 @@
 import { test, expect } from '../runtime.mjs';
-import { indexedProject, openFeatureDetails } from '../helpers.mjs';
+import { indexedProject, openFeatureReading } from '../helpers.mjs';
 
 test('PM02 reading questions carry the selected node into an editable draft', async ({ page }, info) => {
   const project = await indexedProject(page);
@@ -8,8 +8,9 @@ test('PM02 reading questions carry the selected node into an editable draft', as
   page.on('request', request => { if (request.url().endsWith('/api/ask')) requests++; });
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  await openFeatureDetails(page, feature.name);
-  const suggestions = page.locator('#detailNextQuestions .detail-question');
+  await openFeatureReading(page, feature.name);
+  await page.locator('#featureFlow .flow-ask').click();
+  const suggestions = page.locator('.suggested-question');
   await expect(suggestions).toHaveCount(3);
   const question = await suggestions.nth(1).textContent();
   await suggestions.nth(1).click();
@@ -23,8 +24,8 @@ test('PM02 reading questions carry the selected node into an editable draft', as
   // Merely navigating back to this node must not replace an edited draft.
   await page.locator('#questionInput').fill('保留這份尚未送出的草稿');
   await page.getByRole('button', { name: '功能地圖', exact: true }).click();
-  await openFeatureDetails(page, feature.name);
-  await page.locator('#askNode').click();
+  await openFeatureReading(page, feature.name);
+  await page.locator('#featureFlow .flow-ask').click();
   await expect(page.locator('#questionInput')).toHaveValue('保留這份尚未送出的草稿');
   expect(requests).toBe(0);
   await page.screenshot({ path: info.outputPath('node-question-draft.png') });
@@ -41,7 +42,8 @@ test('PM03 method reading and answer followups preserve explicit context without
   await page.locator('#quickLocate').fill('batch_status');
   await page.locator('#locateResults button').first().click();
   await page.locator('.graph-node.selected .node-explain').click();
-  await expect(page.locator('#detailNextQuestions')).toContainText('輸入、輸出');
+  await expect(page.locator('#detailNextQuestions')).toContainText('哪些呼叫端與測試需要一併確認');
+  await expect(page.locator('#detailNextQuestions')).not.toContainText('輸入、輸出與主要流程');
   await expect(page.locator('#detailNextQuestions')).toContainText('在哪些條件下會失敗');
   await expect(page.locator('#detailNextQuestions')).not.toContainText('服務誰');
   await page.locator('#detailNextQuestions .detail-question').first().click();
@@ -54,8 +56,9 @@ test('PM03 method reading and answer followups preserve explicit context without
   await expect(next.locator('.followup-question')).toHaveCount(3);
   await expect(next).not.toContainText('輸入、輸出與主要流程是什麼');
   await expect(next).not.toContainText('從開始到完成會經過哪些步驟');
-  await expect(next).toContainText('哪些方法負責');
-  await expect(next).toContainText('失敗');
+  // The fixture returns a plain fact, and the new first question is not a flow request.
+  await expect(next).toContainText('對應哪些實作');
+  await expect(next).toContainText('哪些部分尚未確認');
   await page.locator('#questionContext').click();
   await expect(page.locator('#questionContext')).toBeHidden();
   const followup = await next.locator('.followup-question').last().textContent();

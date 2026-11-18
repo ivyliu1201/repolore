@@ -1,5 +1,5 @@
 import { test, expect } from '../runtime.mjs';
-import { indexedProject, mockNodeExplanations, openFeatureDetails } from '../helpers.mjs';
+import { indexedProject, mockNodeExplanations, openFeatureReading } from '../helpers.mjs';
 
 test('Q01 summary sentence is not repeated and grouped citations retain exact ranges', async ({ page }) => {
   const project = await indexedProject(page);
@@ -33,17 +33,17 @@ test('Q03 legacy flow appears once while supporting evidence and full source rem
   } } }));
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  await openFeatureDetails(page, feature.name);
-  await expect(page.locator('#nodeExplanation')).toContainText('外部審核服務尚未查證');
-  expect((await page.locator('#nodeExplanation').innerText()).match(/batch_status 回傳 ready/g)).toHaveLength(1);
-  await page.getByText('補充說明與逐項依據', { exact: true }).click();
-  const citation = page.locator('#nodeExplanation .claim-evidence').first();
+  await openFeatureReading(page, feature.name);
+  await expect(page.locator('#featureFlow')).toContainText('外部審核服務尚未查證');
+  expect((await page.locator('#featureSummary').innerText()).match(/batch_status 回傳 ready/g)).toHaveLength(1);
+  await page.getByText('結論依據與技術補充', { exact: true }).click();
+  const citation = page.locator('#featureFlow .claim-evidence').first();
   await citation.locator('summary').click();
   await expect(citation.locator('.evidence-excerpt')).toContainText('return');
   await citation.getByRole('button', { name: '開啟完整來源' }).click();
   await expect(page.locator('#sourceCode')).toContainText('ready');
   await page.locator('#closeReader').click();
-  await expect(page.locator('#detailPanel')).toBeVisible();
+  await expect(page.locator('#featureFlow')).toBeVisible();
   await expect(citation.getByRole('button', { name: '開啟完整來源' })).toBeFocused();
   await page.screenshot({ path: info.outputPath('supporting-source.png') });
 });
@@ -68,10 +68,8 @@ test('Q04 Q05 mobile feature-first reading keeps graph and current analysis stat
   await expect(page.locator('#graphViewport')).toBeVisible();
   await page.getByRole('button', { name: '返回功能清單', exact: true }).click();
   await page.locator('#featureCatalog').getByRole('button', { name: feature.name, exact: true }).click();
-  const explain = page.locator('#featureFlow .flow-read');
-  await explain.click();
-  await page.getByRole('button', { name: '關閉詳情', exact: true }).click();
-  await expect(explain).toBeFocused();
+  await expect(page.locator('#detailPanel')).toBeHidden();
+  await expect(page.locator('#featureFlow .flow-ask')).toBeVisible();
   await expect(page.locator('#featureFlow')).toBeVisible();
   await expect(page.locator('#graphViewport')).toBeHidden();
   await page.locator('#implementationGraph > summary').click();

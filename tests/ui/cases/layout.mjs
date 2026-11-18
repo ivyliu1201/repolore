@@ -23,14 +23,15 @@ test('P23 deep narrow map switches to a bounded chat without carrying page scrol
 // doubles to the additive batch transport; real batching is exercised by P01.
 
 test('U03 dialog close and ask controls remain aligned for long titles at supported sizes', async ({ page }, info) => {
-  const project = await indexedProject(page), feature = project.nodes.find(n => n.type === 'Feature');
+  const project = await indexedProject(page), feature = project.nodes.find(n => n.type === 'Symbol');
   feature.name = '現金趨勢分析：跨月份收支累積與年度淨現金流查詢';
   await page.route('**/api/project', route => route.fulfill({ json: { project } }));
   await mockNodeExplanations(page, route => route.fulfill({ json: { answer: { commit: project.commit, summary: feature.description, evidence: [], risks: [] } } }));
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  await page.getByRole('button', { name: feature.name, exact: true }).click();
-  const plus = page.locator('#featureFlow .flow-read');
+  await page.locator('#quickLocate').fill(feature.name);
+  await page.locator('#locateResults button').first().click();
+  const plus = page.locator('.graph-node.selected .node-explain');
   for (const size of [{ width: 1366, height: 768 }, { width: 1600, height: 900 }, { width: 1780, height: 900 }, { width: 1100, height: 760 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(size); await plus.click();
     const close = await page.locator('#closeDetail').boundingBox(), ask = await page.locator('#askNode').boundingBox();
@@ -163,7 +164,8 @@ test('T07 R01 R02 dense maps, relations and responsive geometry', async ({ page 
     (seeds.includes(e.source) || seeds.includes(e.target)) && !project.nodes.some(n => n.type === 'Test' && [e.source, e.target].includes(n.id)));
   await expect(page.locator('.connections path[data-type="CALLS"]')).toHaveCount(calls.length);
   await expect(page.locator('.graph-node.feature')).toHaveCount(1);
-  await expect(page.locator('.connections path[data-type="navigation"]')).toHaveCount(17);
+  await expect(page.locator('.connections path[data-type="navigation"]')).toHaveCount(16);
+  await expect(page.locator('.connections path[data-source="project"]')).toHaveCount(0);
   for (const edge of calls) {
     const found = await page.locator('.connections path[data-source]').evaluateAll((paths, edge) => paths.some(p => p.dataset.source === edge.source && p.dataset.target === edge.target && p.dataset.type === edge.type && p.hasAttribute('marker-end')), edge);
     expect(found).toBe(true);

@@ -1,12 +1,12 @@
 import { test, expect } from '../runtime.mjs';
-import { projectAction, mockNodeExplanations, indexedProject, expandGroups, openEvidenceParents, openFeatureDetails } from '../helpers.mjs';
+import { projectAction, mockNodeExplanations, indexedProject, expandGroups, openEvidenceParents, openFeatureReading } from '../helpers.mjs';
 
 test('P19 paired claim previews exact committed lines and returns from full source', async ({ page }) => {
   await page.goto('/');
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  await openFeatureDetails(page, 'Batch status');
-  const citation = page.locator('#nodeExplanation .claim-evidence').first();
+  await openFeatureReading(page, 'Batch status');
+  const citation = page.locator('#featureFlow .claim-evidence').first();
   await openEvidenceParents(citation);
   await citation.locator('summary').click();
   await expect(citation.locator('.evidence-excerpt')).toContainText('return');
@@ -16,7 +16,7 @@ test('P19 paired claim previews exact committed lines and returns from full sour
   await full.click();
   await expect(page.locator('#sourceCode')).toContainText('return');
   await page.locator('#closeReader').click();
-  await expect(page.locator('#detailPanel')).toBeVisible();
+  await expect(page.locator('#featureFlow')).toBeVisible();
   await expect(full).toBeFocused();
 });
 
@@ -28,9 +28,9 @@ test('P20 mismatched excerpt stays unreadable and technology versions remain dis
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout:90000 });
   await page.locator('#toggleOverview').click();
   await expect(page.locator('#techStack .badge-name')).toHaveText(['Vue 2','Vue 3','PostgreSQL 15','PostgreSQL 16','typescript']);
-  await openFeatureDetails(page, 'Batch status');
+  await openFeatureReading(page, 'Batch status');
   await page.route('**/api/source?*', route => route.fulfill({ json:{ commit:'wrong',path:'service.py',start:1,end:2,text:'WRONG VERSION' } }));
-  const citation = page.locator('#nodeExplanation .claim-evidence').first();
+  const citation = page.locator('#featureFlow .claim-evidence').first();
   await openEvidenceParents(citation);
   await citation.locator('summary').click();
   await expect(citation).toContainText('來源版本或位置不符');

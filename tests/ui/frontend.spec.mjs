@@ -17,5 +17,6 @@ import './cases/pm-answer.mjs';
 import './cases/mac-workspace.mjs';
 import './cases/pm-focus.mjs';
 import './cases/performance.mjs';
+import './cases/product-reading.mjs';
 
 test.beforeEach(resetConversation);

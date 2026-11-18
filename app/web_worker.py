@@ -21,6 +21,7 @@ from app.tools import SourceTools
 from app.settings import resolve_model
 from app.source_policy import sensitive
 from app.workspace.cache import ExplanationCache
+from app.workspace.knowledge import question_knowledge
 from app.workspace.readers import read_source, read_conversation
 from app.workspace.control import marker, preparation_control
 
@@ -99,14 +100,10 @@ class WebProject:
                     'status': 'complete', 'project': current}
         context = message['context']
         prefix = load_prompt('chat-context', type=context['type'], name=context['name'], commit=context['commit']) if context else ''
-        knowledge = self.explanations.get((context['commit'], context['id'])) if context else self.overview
-        if context and not knowledge and context['commit'] == current['commit']:
-            node = next((n for n in current['nodes'] if n['id'] == context['id']), None)
-            if node:
-                sources = node.get('evidence') or ([{'path': node['path'], 'start': node['line'], 'end': node['end_line']}]
-                                                  if node.get('path') else [])
-                knowledge = {'commit': current['commit'], 'summary': node.get('description', ''),
-                             'source_hints': [{'name': node['name'], 'type': node['type'], 'evidence': sources}]}
+        with self.session.timings.measure('knowledge', commit=current['commit']) as timing:
+            knowledge = question_knowledge(question, current, self.explanations, self.overview, context)
+            timing.update(related_nodes=len((knowledge or {}).get('related_knowledge', [])),
+                          characters=len(json.dumps(knowledge, ensure_ascii=False)) if knowledge else 0)
         self.active_message = message_id
         try:
             answer = self.session.ask('chat', prefix + question, model=request.get('model'), reasoning_effort=request.get('reasoning_effort'),

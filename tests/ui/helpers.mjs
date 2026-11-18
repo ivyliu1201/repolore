@@ -1,12 +1,11 @@
 import { expect } from './runtime.mjs';
 
-export async function openFeatureDetails(page, name) {
+export async function openFeatureReading(page, name) {
   const card = page.locator('#featureCatalog').getByRole('button', { name, exact: true });
   if (await card.isVisible()) await card.click();
   await expect(page.locator('#breadcrumbs')).toContainText(name);
-  const details = page.locator('#featureFlow .flow-read');
-  await details.click();
-  return details;
+  await expect(page.locator('#featureFlow')).toBeVisible();
+  return page.locator('#featureFlow .flow-ask');
 }
 
 export async function projectAction(page, selector) {

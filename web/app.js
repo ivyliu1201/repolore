@@ -111,7 +111,7 @@ async function changeProject(action) {
   operation++; clearInterval(timer); cancelPending();
   state.busy = false; state.preparing = false; state.sourceBusy = false; state.foregroundWork = null; state.switching = true;
   try {
-    await runBusy(action === 'leave' ? '停止分析並返回專案選擇中' : '停止分析並選擇資料夾中', async () => {
+    await runBusy(action === 'leave' ? '停止分析並返回專案選擇中' : state.project ? '停止分析並選擇資料夾中' : '開啟專案中', async () => {
       let result;
       try { result = await api(action === 'leave' ? '/api/leave' : '/api/select-folder', {}); }
       catch (error) {
@@ -150,7 +150,15 @@ function showScreen(screen, remember = true) {
   if (screen === 'question') { state.unread = false; clearTimeout(state.notificationTimer); $('#answerNotification').hidden = true; renderContext(); renderConversation(); resizeInput(); }
   if (screen !== 'map') requestAnimationFrame(() => { if (state.screen !== 'map') window.scrollTo(0, 0); });
   renderQuestionStatus();
-  if (returningFromSource) requestAnimationFrame(() => state.sourceReturnFocus?.isConnected && state.sourceReturnFocus.focus({ preventScroll: true }));
+  if (returningFromSource) requestAnimationFrame(() => {
+    if (state.sourceReturnFocus?.isConnected) { state.sourceReturnFocus.focus({ preventScroll: true }); return; }
+    const candidates = $$('.evidence-button').filter(button => button.dataset.evidence === state.sourceReturnEvidence && button.closest('#' + screen + 'Page'));
+    const replacement = candidates.find(button => state.sourceReturnRegion && button.closest(state.sourceReturnRegion)) || candidates[0];
+    if (replacement) {
+      for (let parent = replacement.parentElement; parent; parent = parent.parentElement) if (parent.tagName === 'DETAILS') parent.open = true;
+      replacement.focus({ preventScroll: true });
+    }
+  });
 }
 function chooseNode(id) {
   const node = state.nodes.get(id); if (!node) { overview(); return; }
@@ -168,12 +176,12 @@ function chooseNode(id) {
 }
 function openDetails(id) {
   const node = state.nodes.get(id); if (id && !node) return;
+  if (node?.type === 'Feature') { chooseNode(id); return; }
   if (!panel.open) {
     state.detailReturnFocus = document.activeElement;
     state.mapScroll = [viewport.scrollLeft, 0]; state.mapPageScroll = window.scrollY;
     state.detailTrigger = id || 'project';
     state.detailFromSupplementary = document.activeElement?.classList.contains('supplementary-node');
-    state.detailFromFlowRead = document.activeElement?.classList.contains('flow-read');
   }
   state.selected = id; state.panelOpen = true; state.detailScroll = 0;
   renderGraph(state.mapScroll);
@@ -187,7 +195,6 @@ function closePanel() {
   requestAnimationFrame(() => {
     viewport.scrollTo(...state.mapScroll); window.scrollTo(0, state.mapPageScroll);
     if (state.detailReturnFocus?.isConnected) { state.detailReturnFocus.focus({ preventScroll: true }); return; }
-    if (state.detailFromFlowRead && $('#featureFlow .flow-read')) { $('#featureFlow .flow-read').focus({ preventScroll: true }); return; }
     $$(state.detailFromSupplementary ? '.supplementary-node' : '.node-explain,.catalog-explain').find(button => button.dataset.explain === state.detailTrigger && button.getClientRects().length)?.focus({ preventScroll: true });
   });
 }
@@ -295,7 +302,8 @@ async function restoreReadingPosition() {
   Object.assign(state, { zoom: Math.max(.5, Math.min(2, Number(saved.zoom) || 1)), autoFit: Boolean(saved.autoFit),
     mapViews: new Map(saved.mapViews || []), expandedGroups: new Set(saved.expandedGroups || []),
     mapScroll: saved.mapScroll || [0, 0], mapPageScroll: saved.mapPageScroll || 0,
-    panelOpen: Boolean(saved.panelOpen && state.selected), detailScroll: saved.detailScroll || 0 });
+    panelOpen: Boolean(saved.panelOpen && state.selected && state.nodes.get(state.selected)?.type !== 'Feature'), detailScroll: saved.detailScroll || 0 });
+  if (saved.panelOpen && state.nodes.get(state.selected)?.type === 'Feature') state.feature = state.selected;
   $('#questionInput').value = saved.draft || '';
   showScreen(saved.screen === 'question' ? 'question' : 'map', false);
   state.restoreChatScroll = saved.chatScroll || 0;

@@ -801,3 +801,56 @@ Windows 合成 Repository 掛載至容器 `/repository` 後，結構索引與實
 
 - 交付服務：`http://127.0.0.1:8779`，101／101已完成且可讀，載入最終後端及前端；測試用8776／8777／8778 worker已透過leave關閉。其他既有服務要重啟本機服務並重新選取專案，才能取得新的host排程與Docker後端；僅重新整理不會更新host Python。
 - 仍需區分本機快取與新答案：既有說明／來源可快速開啟，新問題仍需模型推理與來源查證，本輪兩個成功樣本約22～28秒；未保證即時回答。沒有用降低模型或跳過查證換取速度。F01～F04完成後移除本輪task.md。
+
+## 產品操作評估與閱讀改版（2026-11-17，90分鐘範圍）
+
+### 範圍與優化判斷
+
+- 開始前依使用者要求提交原進度：`2439edd`（`chore: checkpoint current agent UX and performance progress`）。使用者追加「列完優化建議後，請直接派工完成」，因此由閱讀、視覺、知識三個 agent 分工，主 agent 負責規格、Prompt、實際操作與整合驗收；未 push 或發布。
+- 以 Playwright 可見 Chromium 實際操作 `http://127.0.0.1:8781`，讀取 `C:/ivy/code/ai-accounting-category-api`，commit `af310d1a67a8bb309b84af0391c6c19c37ab6e29`；GPT-6.1-Sol／預設推理。既有快取複製到獨立 volume `pua-audit-20261117-1346`，保留原資料。固定 picker、真實 HTTP／Docker／模型；未執行或修改被分析專案。
+- 設計採用有限欄寬、系統字型、字重與留白建立層級，參考 [Apple Typography](https://developer.apple.com/design/human-interface-guidelines/typography) 與 [Buttons](https://developer.apple.com/design/human-interface-guidelines/buttons) 的可讀性、清楚動作和可辨識性原則；不是照搬原生平台尺寸或宣稱原生 App。
+
+| 使用者關注 | 操作觀察／判斷 | 本輪具體處理 |
+| --- | --- | --- |
+| 1. 如何運作重複 | 功能頁已顯示四段流程，再進完整節點資料又出現相同內容。 | 功能頁成為唯一完整閱讀入口；節點說明動作回到該頁，來源、更新、詢問直接提供。 |
+| 2. 說明與問答難讀 | 行寬過長、重點與正文辨識不足，回答露出「生效條件／」標記。 | 功能閱讀欄800px、詳情正文約745～760px；正文中性色、標題分層；已知語意前綴轉標題，相鄰同類共用標題，各項引用保留。 |
+| 3. 流程與資訊干擾 | 功能與方法建議問題重問剛讀過的流程；功能圖保留重複專案卡、向右延伸過遠。 | 建議問題改為條件、修改影響與缺口；功能圖移除重複根卡片，實作欄向左360px；維持功能→方法→來源→返回的脈絡。 |
+| 4. 說明／問答品質 | 基線能找出真正原因，但一般問答需要依決策類型組織，不能都套成流程。 | Prompt 區分是非、條件、診斷與變更；保留例外、靜態推導及未確認整合邊界，修改位置與驗證直接可讀。 |
+| 5. codemap與模型重工 | 已有SQLite結構快照及JSON語意快取；但一般問答原先主要拿概述或選中節點，沒有按題目挑相關已保存說明。 | 加入當前commit的有界知識選取，最多3節點／14000 JSON字元；選中節點優先、明示部分內容、無可靠命中回原工具；仍重新查證必要來源。 |
+| 6. 節點精緻度 | 長名稱出現孤字換行，類別也被標為「方法」，階層不清。 | 調整名稱、種類、路徑與圖示層級，實際長名稱完整一行；無可靠kind的Symbol標為「程式符號」，不猜類別。 |
+| 7. 按鈕文字過多 | 通用操作佔據閱讀區，節點說明按鈕重複長文字。 | 更新、定位、重設、新對話與節點說明圖示化，保留可存取名稱、title與可見鍵盤焦點；關鍵提問動作仍保留文字。 |
+| 8. 乾淨精緻感 | 字色、卡片與邊界競爭注意力，手機問答標頭有多餘空列。 | 統一低干擾邊框、陰影、間距與閱讀欄；功能卡圖示與標題同行，手機新對話按鈕與標題同行、脈絡另列。 |
+
+### codemap與快取事實
+
+- 此目標已有12個檔案、101個節點、271個關係（File12／Module2／Symbol60／Test22／Feature5）；SQLite約3.35MB，含結構快照、搜尋及對話。語意說明在相容JSON快取，不能說「所有codemap與說明已統一存資料庫」。
+- 同commit／parser版本命中既有索引；新commit按blob變更解析，說明跨版本另核對來源指紋及關聯。此次新增的是「問答挑選相關既有知識」，不是重新製作索引快取。
+- 101份說明JSON約6.2MB，其中答案內容約1.24MB、metadata約4.94MB。多數metadata跨11～12檔，顯示失效範圍可能偏廣。這是後續可優化項；本輪未做不相容schema遷移，也未宣稱已消除所有重算。
+- 本地選取測試：早餐回饋、空白user_id、`/parse`及完整方法名均命中對應功能／方法；無關的機票退款問題不加入相關節點。同一快取重測5次，選取中位約79ms，封包3886字元；這不是模型回答速度。
+- 建議下一階段以固定題庫做多次配對量測，記錄P50／P95、來源查證覆蓋與token用量，再評估受控來源預讀與metadata去重。現有timings的tokens仍為null，不能宣稱本輪已證明token或成本下降。預讀必須讀真正固定commit來源、只登記實際交給模型的範圍；不能拿快取Verified代替本題證據。目前尚無足夠量測支持直接增加這層複雜度。
+
+### 真實問答與操作證據
+
+| 情境 | 修改前單次worker時間 | 修改後單次worker時間 | 品質觀察 |
+| --- | --- | --- | --- |
+| 修正一次早餐是否必定記住、是否影響別人 | 48.647秒 | 62.970秒 | 兩版均指出成功保存、非空白user_id、ID與正規化文字匹配、不同ID隔離及不自動重訓；新版進一步指出正式UI是否接入仍未確認、`/parse`使用解析後文字。新版查證3檔7段。 |
+| 回饋／預測均傳帶空白user_id，為何不命中、最小修改與驗證 | 26.729秒 | 49.030秒 | 定位保存strip、查找未strip；最小改`find_user_preference`，驗證空白ID／不同ID／空值與回傳來源，標明未實際執行建議測試。新版模型階段31.246秒，其餘為worker等開銷。 |
+| `/parse`成功是否代表入帳、前端還要處理什麼 | 本輪未測同題基線 | 84.458秒 | 區分解析分類與交易保存，指出needs_review／needsReview、unparsedItems及確認責任；辨識文件舊`/feedback`敘述與正式Worker約定的差別，明示外部前端／Worker尚未查證。 |
+
+- 上述同題樣本不足以歸因快慢，本輪還有UI與Python回歸共用主機資源；不可宣稱全面加速，也不能憑資源共用斷言就是變慢原因。第一題知識選取0.825秒，隔離重測未重現；第二題0.284秒。模型推理仍是主要等待之一。
+- 最終映像重新開啟專案，UI **5.790秒**可閱讀，101／101說明快取命中；timings新增1筆cache、0筆model、0筆index。見`warm-reopen.json`與`worker-timings-{before,after}-reopen.jsonl`。這證明既有準備可重用，不代表新問題立即完成。
+- 第一題執行中重新整理，UI成功接回進行中的答案；功能→方法→`main.py:192–202`→返回，恢復詳情與原引用焦點。點來源範圍直接進讀取頁，保留固定版本；手機390px與桌面1440px完成實看。
+- 新對話實際操作另發現兩個交界問題：等待完成前輸入會被清空，歡迎區仍沿用舊節點。修正為成功後先清節點脈絡再建立歡迎區，僅清除未變動的原草稿；等待中新輸入保留，忙碌時Enter不送出，也不延後自動送出。
+- 截圖與資料：`artifacts/product-audit-20261117/01-start.png`～`16-updated-q2.png`、`events.json`、`server/http-timings.jsonl`、`after-q1-ui.txt`、`after-q2-ui.txt`；最終桌面／手機畫面與布局量測見同目錄`visual/final-*`及`visual/final-layout.json`。
+- 驗收未涵蓋原生OS選檔器、實體手機、冷啟動全量準備或跨模型準確率；不以暖快取數字替代冷啟動門檻。
+
+### 本輪回歸與交付
+
+- Docker完整Python：**187 passed，55.44秒**，`artifacts/product-audit-20261117/python-final.xml`。相關知識、來源驗證與會話回歸另有50項通過，見`knowledge-tests.xml`。
+- 單一閱讀入口先做3項有效Red；首輪定向18項中15項通過，修正3個問題後補跑14項全過，見`artifacts/frontend/product-reading-green-final/playwright.json`。包含來源返回焦點與舊sessionStorage功能彈窗恢復為同頁。
+- Playwright全量首輪：**93 passed／1 failed，16.1分鐘**，見`artifacts/frontend/product-reading-full/playwright.json`。唯一失敗PM03使用啟動時已載入的舊斷言，仍要求剛移除的「輸入、輸出」重複建議問題；最新測試改驗修改影響建議及原脈絡、不自動送出契約。
+- 最後7項定向回歸：**6 passed／1 failed，1.1分鐘**，見`artifacts/frontend/product-reading-verified/playwright.json`。新增兩項延遲回應的新對話草稿驗證通過；PM03後段還假設第一個建議問題是流程題，改為核對模型替身實際回傳的一般事實之後續提問，不改脈絡、請求次數或自動送出斷言。PM03最後單項補驗 **1 passed，36.0秒**，見`product-reading-context-final/playwright.json`；96個不同案例均有通過結果，不宣稱同一輪全量通過。
+- JavaScript語法與`git diff --check`通過；最終映像config為`sha256:d54de8323522dbe4f1bfa56eda4a1515665794b9cce4caafbf88b53d7ce092c8`，工作區app／prompts／web共62個檔案逐一比對，差異0，見`product-image-check.json`。依賴層沿用快取，未新增或升級依賴。
+- 被分析專案HEAD及原有未追蹤`.context-compactor/`不變。真實操作pageerror為0；測試取消HTTP請求時仍有既有ConnectionAbortedError診斷，本輪未擴張修復。
+- 保留`http://127.0.0.1:8781`供試用，最終worker已重建並載入101份快取；固定picker指向本次驗收專案。未使用的8780測試服務已停止。其他既有服務須重新選取專案，才會載入最新映像後端；前端重新整理即可取得。
+- 實際瀏覽器追蹤與驗收彙整為`artifacts/product-audit-20261117/live-trace.zip`、`browser-acceptance.json`、`ui-summary.json`；最終新對話歡迎區已回專案，沒有舊節點脈絡。R01～R06完成後刪除本輪task.md；本輪修改保留工作區，未另行commit。

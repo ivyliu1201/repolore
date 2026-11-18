@@ -57,7 +57,7 @@ test('F01 interrupted preparation retains cache without spending a failure retry
   expect(turns).toBe(3);
   expect(fixture.preparation.result).toMatchObject({complete:3,failed:0,total:3});
 });
-import { projectAction, mockNodeExplanations, indexedProject, expandGroups, openFeatureDetails } from '../helpers.mjs';
+import { projectAction, mockNodeExplanations, indexedProject, expandGroups, openFeatureReading } from '../helpers.mjs';
 
 test('A09 cold project does not report empty preparation as completed', async ({ page }) => {
   const project = await indexedProject(page);
@@ -90,15 +90,14 @@ test('A11 explicit single-node refresh keeps old prose after failure and replace
   });
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
-  await openFeatureDetails(page, feature.name);
-  await expect(page.locator('#nodeStatus')).toContainText('既有說明可讀');
-  await page.locator('#retryExplanation').click();
-  await expect(page.locator('#nodeStatus')).toContainText('更新失敗');
-  await expect(page.locator('#nodeExplanation')).toContainText('舊版可讀說明');
-  await page.locator('#retryExplanation').click();
-  await expect(page.locator('#nodeStatus')).toContainText('說明已就緒');
-  await expect(page.locator('#nodeStatus')).toHaveAttribute('title', /目前閱讀格式已驗證/);
-  await expect(page.locator('#nodeExplanation')).toContainText('新的查證流程');
+  await openFeatureReading(page, feature.name);
+  await expect(page.locator('#featureDescription')).toContainText('舊版可讀說明');
+  await page.locator('#featureFlow .flow-refresh').click();
+  await expect(page.locator('#featureFlow .feature-reading-status')).toContainText('更新失敗');
+  await expect(page.locator('#featureDescription')).toContainText('舊版可讀說明');
+  await page.locator('#featureFlow .flow-refresh').click();
+  await expect(page.locator('#featureDescription')).toContainText('新版說明');
+  await expect(page.locator('#featureFlow')).toContainText('新的查證流程');
   expect(updates).toBe(2);
 });
 
@@ -123,8 +122,8 @@ test('P01 real batch HTTP prepares all nodes with fewer requests and reuses save
   expect(failures).toEqual([]);
   await info.attach('batch-http-counts', { body: JSON.stringify({ nodes: project.nodes.length, requests: batches.length }), contentType: 'application/json' });
   const count = batches.length;
-  await openFeatureDetails(page, 'Batch status');
-  await expect(page.locator('#nodeExplanation')).toContainText('處理流程');
+  await openFeatureReading(page, 'Batch status');
+  await expect(page.locator('#featureDescription')).toContainText('處理流程');
   expect(batches.length).toBe(count);
   await page.keyboard.press('Escape');
   await projectAction(page, '#leaveButton');
@@ -179,8 +178,8 @@ test('U01 prepares every explanation automatically and opens prepared content wi
   expect(maximum).toBe(1);
   await expect(page.locator('#statusMessage')).toContainText('可以開始問答');
   await expect(page.locator('#cacheState')).toContainText(`${requests.length} / ${requests.length}`);
-  await openFeatureDetails(page, 'Batch status');
-  await expect(page.locator('#nodeExplanation')).toContainText('已準備的節點說明。');
+  await openFeatureReading(page, 'Batch status');
+  await expect(page.locator('#featureDescription')).toContainText('已準備的節點說明。');
   expect(requests.length).toBe(project.nodes.length);
 });
 
@@ -224,15 +223,14 @@ test('U02 repeated feature introduction appears once before and after explanatio
   });
   await page.goto('/');
   await expect.poll(() => started).toBe(true);
-  await openFeatureDetails(page, feature.name);
+  await openFeatureReading(page, feature.name);
   try {
-    expect((await page.locator('#descriptionTab').innerText()).split(description).length - 1).toBe(1);
+    expect((await page.locator('#featureSummary').innerText()).split(description).length - 1).toBe(1);
   } finally { release(); }
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  await page.locator('#technicalDetails > summary').click();
-  expect((await page.locator('#descriptionTab').innerText()).split(description).length - 1).toBe(1);
-  await expect(page.locator('#nodeExplanation')).toContainText('保留不同的處理細節。');
-  await expect(page.locator('#nodeExplanation')).toContainText('仍待確認圖表連動。');
+  expect((await page.locator('#featureSummary').innerText()).split(description).length - 1).toBe(1);
+  await expect(page.locator('#featureDescription')).toContainText('保留不同的處理細節。');
+  await expect(page.locator('#featureFlow')).toContainText('仍待確認圖表連動。');
 });
 
 test('S03 changing selection during automatic explanation preserves the current details', async ({ page }) => {
@@ -286,9 +284,10 @@ test('B04 B05 negotiated preparation permits questions and source reading betwee
   });
   await page.goto('/');
   await expect.poll(() => turns).toBe(1);
-  await openFeatureDetails(page, nodes[0].name);
-  await expect(page.locator('#nodeExplanation')).toContainText('已驗證的節點用途');
-  await page.locator('#flowList .evidence-button').first().click();
+  await openFeatureReading(page, nodes[0].name);
+  await expect(page.locator('#featureDescription')).toContainText('已驗證的節點用途');
+  await page.locator('#featureFlow .feature-sources > summary').click();
+  await page.locator('#featureFlow .feature-sources .evidence-button').first().click();
   await expect(page.locator('#sourceCode')).toContainText('batch_status');
   await expect(page.locator('#sourceCommit')).toHaveAttribute('title', project.commit);
   await page.locator('#closeReader').click();

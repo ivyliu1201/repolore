@@ -1,4 +1,4 @@
-import { $, types, edgeNames, textElement, actionButton } from './dom.js';
+import { $, nodeTypeLabel, edgeNames, textElement, actionButton } from './dom.js';
 import { markdown, uniqueEvidence, summaryHasFlow } from './formatting.js';
 import { modelSelection, effortLabel } from './models.js';
 import { suggestedQuestions } from './chat.js';
@@ -10,7 +10,7 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
   $('#implementationSources').before(nextQuestions);
   function renderDetails() {
     const node = state.nodes.get(state.selected), project = state.project; if (!project) return;
-    $('#detailTitle').textContent = node ? titleOf(node) : project.name; $('#detailKind').textContent = node ? (types[node.type] || '節點') + '說明' : '專案說明';
+    $('#detailTitle').textContent = node ? titleOf(node) : project.name; $('#detailKind').textContent = node ? nodeTypeLabel(node) + '說明' : '專案說明';
     const feature = node?.type === 'Feature' ? node : state.nodes.get(state.feature);
     $('#detailContext').textContent = [project.name, feature && feature.id !== node?.id ? titleOf(feature) : null].filter(Boolean).join(' / ');
     $('#detailSummary').textContent = node?.description || '';

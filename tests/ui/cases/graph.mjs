@@ -160,7 +160,7 @@ test('D06 D07 D10 direct feature expansion keeps evidence-backed edges and suppl
   await page.reload();
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
-  await expect(page.locator('.graph-node.root')).toHaveCount(1);
+  await expect(page.locator('.graph-node.root')).toHaveCount(0);
   await expect(page.locator('.graph-node.feature')).toHaveCount(1);
   await expect(page.locator('#detailPanel')).toBeHidden();
   await expandGroups(page);
@@ -219,8 +219,8 @@ test('UX02 UX03 dense relationships collapse and preserve readable nodes', async
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
   await expect(page.locator('.graph-node.method')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '展開 方法，8 個節點', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '展開 方法，8 個節點', exact: true }).click();
+  await expect(page.getByRole('button', { name: '展開 程式符號，8 個節點', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '展開 程式符號，8 個節點', exact: true }).click();
   await expect(page.locator('.graph-node.method')).toHaveCount(8);
   expect(parseInt(await page.locator('#zoomValue').textContent())).toBeGreaterThanOrEqual(90);
   await page.getByRole('button', { name: 'batch_status', exact: true }).click();
@@ -308,7 +308,7 @@ test('U02 S08 grouped core relations preserve all supplementary evidence', async
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
   await expect(page.locator('.connections path[data-type="CALLS"]')).toHaveCount(0);
   await expandGroups(page);
-  await expect(page.locator('.group-heading')).toHaveText(['實作檔案 · 8', '方法 · 8', '直接關係 · 1']);
+  await expect(page.locator('.group-heading')).toHaveText(['實作檔案 · 8', '程式符號 · 8', '直接關係 · 1']);
   await expect(page.locator('.edge-label[data-type="CALLS"]')).toHaveCount(2);
   await expect(page.locator('.edge-label[data-type="TESTS"],.edge-label[data-type="IMPORTS"],.edge-label[data-type="CONTAINS"]')).toHaveCount(0);
   await page.getByRole('button', { name: 'batch_status', exact: true }).click();

@@ -3,7 +3,8 @@ import { effortLabel, modelSelection } from './models.js';
 
 export function suggestedQuestions(node, name) {
   const questions = {
-    Symbol: [`${name} 的輸入、輸出與主要流程是什麼？`, `${name} 由誰呼叫，又依賴哪些方法？`, `${name} 在哪些條件下會失敗，呼叫端如何處理？`],
+    Feature: [`${name} 在哪些條件下不會生效，或產生不同結果？`, `如果要修改 ${name}，哪些實作與測試必須一起檢查？`, `${name} 哪些環節仍缺少來源，會影響什麼判斷？`],
+    Symbol: [`修改 ${name} 時，哪些呼叫端與測試需要一併確認？`, `${name} 由誰呼叫，又依賴哪些方法？`, `${name} 在哪些條件下會失敗，呼叫端如何處理？`],
     API: [`${name} 接受什麼請求，會回傳什麼結果？`, `${name} 從收到請求到產生回應，經過哪些處理？`, `${name} 有哪些驗證條件與錯誤回應？`],
     File: [`${name} 負責什麼，與其他檔案如何分工？`, `閱讀 ${name} 時應先看哪個入口，接著追哪些方法？`, `${name} 的輸入從哪裡來，處理結果交給誰？`],
     Module: [`${name} 負責哪一部分功能，包含哪些主要元件？`, `理解 ${name} 應先讀哪個檔案，為什麼？`, `${name} 與其他模組如何交換資料？`],
@@ -100,12 +101,14 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
 
   async function newConversation() {
     if (state.busy) return;
+    const previousDraft = $('#questionInput').value;
     return runBusy('建立新對話中', async () => {
       const result = await api('/api/conversation/new', {});
-      restoreConversation(result.conversation);
       state.context = null; state.unread = false;
+      restoreConversation(result.conversation);
       clearTimeout(state.notificationTimer); $('#answerNotification').hidden = true;
-      $('#questionInput').value = ''; renderContext(); resizeInput();
+      if ($('#questionInput').value === previousDraft) $('#questionInput').value = '';
+      renderContext(); resizeInput();
       notify('已開始新對話，索引仍保留');
     });
   }

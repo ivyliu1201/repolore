@@ -58,7 +58,12 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
   }
   function renderClaim(claim, commit, includeText = true, citations = new Map()) {
     const block = textElement('section', '', 'answer-point');
-    if (includeText) { const body = document.createElement('div'); markdown(body, claim.flow ? flowText(claim.text) : claim.text); block.append(body); }
+    if (includeText) {
+      const body = document.createElement('div');
+      const section = !claim.flow && claim.text.match(/^(生效條件|其他使用者|影響範圍|失敗情況|判斷依據|程式已實作|文件約定)／([\s\S]+)$/);
+      if (section) block.append(textElement('h4', section[1], 'claim-heading'));
+      markdown(body, claim.flow ? flowText(claim.text) : section ? section[2] : claim.text); block.append(body);
+    }
     const label = textElement('span', claimLabel(claim), 'claim-status');
     label.title = claim.label || '來源類型待重新驗證'; block.append(label);
     const sources = uniqueEvidence(claim.evidence || []);
@@ -122,9 +127,10 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     const claims = allClaims.filter(claim => !inSummary(claim));
     for (const claim of allClaims.filter(inSummary)) container.append(renderClaim(claim, answer.commit, false, citations));
     const points = claims.filter(claim => claim.status !== 'Unresolved');
-    let flowList = null;
+    let flowList = null, claimGroup = null, groupHeading = null;
     for (const claim of (concise ? [] : points)) {
       if (claim.flow) {
+        claimGroup = null; groupHeading = null;
         if (!flowList) {
           const section = textElement('section', '', 'answer-flow');
           section.append(textElement('h3', '運作流程'));
@@ -133,7 +139,19 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
         const step = document.createElement('li'); step.append(renderClaim(claim, answer.commit, true, citations));
         flowList.append(step);
       } else {
-        container.append(renderClaim(claim, answer.commit, true, citations));
+        const point = renderClaim(claim, answer.commit, true, citations);
+        const heading = point.querySelector(':scope > .claim-heading');
+        if (heading) {
+          if (groupHeading !== heading.textContent) {
+            groupHeading = heading.textContent;
+            claimGroup = textElement('section', '', 'answer-claim-group');
+            claimGroup.append(heading); container.append(claimGroup);
+          } else heading.remove();
+          claimGroup.append(point);
+        } else {
+          claimGroup = null; groupHeading = null;
+          container.append(point);
+        }
       }
     }
     const risks = [...new Set([...(answer.risks || []), ...claims.filter(claim => claim.status === 'Unresolved').map(claim => claim.text)])];

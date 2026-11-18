@@ -1,6 +1,7 @@
-import { $, $$, icon, types, edgeNames, textElement, actionButton } from './dom.js';
+import { $, $$, icon, types, nodeTypeLabel, iconButton, edgeNames, textElement, actionButton } from './dom.js';
 import { featureGraph as projectFeatureGraph, impactItems, groupRelations } from './graph-data.js';
-import { claimLabel, flowText, markdown, summaryHasFlow } from './formatting.js';
+import { claimLabel, flowText, markdown, summaryHasFlow, uniqueEvidence } from './formatting.js';
+import { effortLabel } from './models.js';
 
 export function createGraph({ state, diagram, viewport, features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, renderClaim, askQuestion, returnToAnswer, preparation, refreshExplanation }) {
   let width = 1000, height = 530;
@@ -31,6 +32,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     }
     const key = state.project?.commit + ':' + (feature?.id || '');
     const answer = featureAnswer(feature);
+    $('#featureTitle').textContent = feature ? titleOf(feature) : '';
     markdown($('#featureDescription'), answer?.summary || feature?.description || '');
     const documentScope = '文件支持，實作未確認';
     if (answer && feature.description?.includes(documentScope) && !answer.summary.includes(documentScope)) {
@@ -40,12 +42,12 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     if (flowKey === key + ':' + status && flowAnswer === answer) return;
     const container = $('#featureFlow'), active = document.activeElement;
     const focusAction = container.dataset.featureKey === key && container.contains(active)
-      ? active.classList.contains('flow-refresh') ? '.flow-refresh' : active.classList.contains('flow-read') ? '.flow-read' : active.classList.contains('flow-ask') ? '.flow-ask' : null
+      ? active.classList.contains('flow-refresh') ? '.flow-refresh' : active.classList.contains('flow-ask') ? '.flow-ask' : null
       : null;
     const restoreActionFocus = () => {
       if (!focusAction || state.panelOpen || state.screen !== 'map' || $('#detailPanel')?.open) return;
       const previous = container.querySelector(focusAction);
-      const target = previous && !previous.disabled ? previous : container.querySelector('.flow-read');
+      const target = previous && !previous.disabled ? previous : container.querySelector('.flow-ask');
       target?.focus({ preventScroll: true });
     };
     flowKey = key + ':' + status; flowAnswer = answer;
@@ -57,7 +59,6 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     container.append(heading);
     const actions = textElement('div', '', 'feature-reading-actions');
     actions.append(actionButton('詢問此功能', () => askQuestion(feature.id), 'folder-button flow-ask'));
-    actions.append(actionButton(steps.length ? '完整節點資料' : answer ? '閱讀功能說明' : '閱讀簡介與來源', () => openDetails(feature.id), 'flow-read'));
     container.append(actions);
     const claims = answer?.reading?.claims || answer?.claims || [];
     const risks = [...new Set([...(answer?.risks || []), ...claims.filter(c => c.status === 'Unresolved').map(c => c.text)])];
@@ -79,12 +80,21 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       for (const claim of extra) supporting.append(renderClaim(claim, answer.commit, !answer.summary.includes(claim.text.trim()), citations));
       container.append(supporting);
     }
-    if ((!steps.length || answer?.reading?.version !== 1) && state.project.explanation_refresh) {
-      const update = actionButton(status === 'refreshing' ? '正在更新流程說明…' : status === 'refresh_failed' ? '更新失敗，重試流程說明' : '更新此功能流程說明', () => refreshExplanation(feature), 'folder-button flow-refresh');
+    if (state.project.explanation_refresh) {
+      const update = iconButton(status === 'refreshing' ? '正在更新流程說明' : status === 'refresh_failed' ? '更新失敗，重試流程說明' : '更新此功能流程說明', 'refresh', () => refreshExplanation(feature), 'tertiary-button flow-refresh');
       update.disabled = state.busy || status === 'refreshing';
       actions.append(update);
-      if (status === 'refresh_failed') container.append(textElement('p', '更新未完成，舊說明與來源仍保留。'));
+      if (status === 'refreshing' || status === 'refresh_failed') container.append(textElement('p', status === 'refreshing' ? '更新中，舊說明仍可閱讀。' : '更新失敗，舊說明與來源仍保留。', 'feature-reading-status'));
     }
+    const appendix = document.createDocumentFragment();
+    const sourceList = uniqueEvidence([...(answer?.evidence || []), ...(feature.evidence || [])]);
+    if (sourceList.length) {
+      const sources = textElement('details', '', 'feature-sources');
+      sources.append(textElement('summary', '功能來源 · ' + sourceList.length));
+      for (const evidence of sourceList) sources.append(evidenceButton(evidence, state.project.commit));
+      appendix.append(sources);
+    }
+    if (answer?.generation) appendix.append(textElement('p', '模型：' + (answer.generation.model || '預設') + ' · 推理：' + effortLabel(answer.generation.reasoning_effort), 'feature-generation'));
     if (!steps.length) {
       const message = answer
         ? answer.reading?.version === 1
@@ -96,10 +106,11 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
             ? '此功能說明正在準備或等待目前回合完成。'
             : '此功能的詳細說明尚未準備完成。';
       container.append(textElement('p', message, 'feature-reading-guide'));
+      container.append(appendix);
       restoreActionFocus();
       return;
     }
-    if (completeSummary) { restoreActionFocus(); return; }
+    if (completeSummary) { container.append(appendix); restoreActionFocus(); return; }
     container.append(textElement('p', '流程順序不代表函式呼叫關係。', 'feature-reading-guide'));
     const list = document.createElement('ol');
     for (const step of steps) {
@@ -114,7 +125,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       if (!nodes.length) related.append(textElement('p', '此步驟尚無可定位的實作符號。'));
       list.append(item);
     }
-    container.append(list);
+    container.append(list, appendix);
     restoreActionFocus();
   }
   function featureGraph(feature) {
@@ -268,11 +279,11 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     button.title = root ? state.project.name : node.name + (node.path ? '\n' + node.path : '');
     const core = document.createElement('span'); core.className = 'node-core'; core.innerHTML = icon(root || kind === 'feature' ? 'map' : kind === 'file' ? 'file' : 'code');
     select.append(core, textElement('span', root ? state.project.name : titleOf(node), 'node-label'));
-    if (root || node.type !== 'Feature') select.append(textElement('span', root ? '專案' : types[node.type] || node.type, 'node-caption'));
+    if (root || node.type !== 'Feature') select.append(textElement('span', root ? '專案' : nodeTypeLabel(node), 'node-caption'));
     if (!root && node.type !== 'Feature' && node.path) select.append(textElement('span', node.path, 'node-path'));
     if (!root && node.description && node.id !== state.feature) select.append(textElement('span', node.description, 'node-description'));
     if (node.type === 'Feature') select.append(featureAction(node));
-    const explain = actionButton('查看說明', () => openDetails(root ? null : node.id), 'node-explain');
+    const explain = iconButton('查看 ' + (root ? state.project.name : titleOf(node)) + ' 說明', node.type === 'Feature' ? 'arrow' : 'info', () => openDetails(root ? null : node.id), 'node-explain');
     explain.dataset.explain = root ? 'project' : node.id; explain.setAttribute('aria-label', '查看 ' + (root ? state.project.name : titleOf(node)) + ' 說明');
     button.append(select, explain); button.classList.toggle('selected', node?.id === state.selected); select.setAttribute('aria-pressed', String(node?.id === state.selected)); diagram.append(button);
     const impact = state.impact?.items?.filter(item => item.node === node.id) || [];
@@ -343,17 +354,18 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     const rendered = new Map(), navigation = [];
     width = Math.max(600, availableWidth); height = state.impact ? 240 : Math.max(340, Math.min(540, innerHeight - 300));
     if (project?.commit && displayable) {
-      const root = graphNode({ id: 'project' }, true); rendered.set('project', root); positionNode(root, 150, 56);
+      const root = graph ? null : graphNode({ id: 'project' }, true);
+      if (root) { rendered.set('project', root); positionNode(root, 150, 56); }
       const columns = graph ? 1 : Math.max(1, Math.floor((availableWidth - 380) / 320));
       let top = graph || state.impact ? 56 : root.h + 110, rowHeight = 0;
       const shown = state.impact ? [...new Set(state.impact.items.map(item => item.node).filter(Boolean))].map(id => state.nodes.get(id)) : graph ? [feature] : state.located && state.nodes.has(state.located) ? [state.nodes.get(state.located), ...catalog] : catalog;
       for (const [index, node] of shown.entries()) {
         if (index && index % columns === 0) { top += rowHeight + 28; rowHeight = 0; }
-        const item = graphNode(node); rendered.set(node.id, item); positionNode(item, 510 + index % columns * 320, top); rowHeight = Math.max(rowHeight, item.h);
-        if (!state.impact) navigation.push({ source: 'project', target: node.id });
+        const item = graphNode(node); rendered.set(node.id, item); positionNode(item, (graph ? 150 : 510) + index % columns * 320, top); rowHeight = Math.max(rowHeight, item.h);
+        if (!state.impact && !graph) navigation.push({ source: 'project', target: node.id });
       }
       height = Math.max(height, top + rowHeight + 24); width = Math.max(width, 664 + (columns - 1) * 320);
-      for (const [name, x] of [['專案', 30], [state.impact ? '候選位置' : '功能', 390], ...(graph ? [['實作與來源', 810]] : [])]) {
+      for (const [name, x] of (graph ? [['功能', 30], ['實作與來源', 450]] : [['專案', 30], [state.impact ? '候選位置' : '功能', 390]])) {
         const label = textElement('span', name, 'graph-lane'); Object.assign(label.style, { left: x + 'px', top: '18px' }); diagram.append(label);
       }
       if (graph) {
@@ -373,26 +385,26 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
             button.setAttribute('aria-label', '展開 ' + group.name + '，' + group.members.length + ' 個節點');
             button.append(textElement('span', group.name, 'node-label'), textElement('span', group.members.length + ' 個節點 · 展開', 'node-caption')); diagram.append(button);
             const item = { element: button, w: button.offsetWidth, h: button.offsetHeight };
-            positionNode(item, 930, row); rendered.set(group.id, item); row += item.h + 28;
+            positionNode(item, 570, row); rendered.set(group.id, item); row += item.h + 28;
             navigation.push({ source: feature.id, target: group.id, inferred: true });
             continue;
           }
           if (graph.dense || ['直接關係', '其他來源實作'].includes(group.name)) {
             const heading = actionButton(group.name + ' · ' + group.members.length, () => toggleGroup(group), 'group-heading');
             heading.dataset.group = group.id; heading.setAttribute('aria-expanded', 'true'); heading.setAttribute('aria-label', '收合 ' + group.name + '，' + group.members.length + ' 個節點');
-            Object.assign(heading.style, { left: '810px', top: row + 'px' }); diagram.append(heading); row += 44;
+            Object.assign(heading.style, { left: '450px', top: row + 'px' }); diagram.append(heading); row += 44;
           }
           for (const node of group.members) {
             const item = graphNode(node), count = ports.get(node.id).length;
             item.element.style.minHeight = Math.max(item.h, count * 36 + 24) + 'px'; item.h = item.element.offsetHeight;
-            positionNode(item, 930, row); rendered.set(node.id, item); row += item.h + 28;
+            positionNode(item, 570, row); rendered.set(node.id, item); row += item.h + 28;
             if (graph.seeds.has(node.id)) navigation.push({ source: feature.id, target: node.id, inferred: true });
           }
         }
-        height = Math.max(height, row + 24); width = Math.max(width, 1110);
+        height = Math.max(height, row + 24); width = Math.max(width, 750);
         if (graph.edges.length > edges.length) {
           const notice = textElement('p', '展開群組後顯示 ' + (graph.edges.length - edges.length) + ' 條核心關係；箭頭只連接實際節點。', 'graph-group-notice');
-          Object.assign(notice.style, { left: '810px', top: row + 'px' }); diagram.append(notice); height = Math.max(height, row + 80);
+          Object.assign(notice.style, { left: '450px', top: row + 'px' }); diagram.append(notice); height = Math.max(height, row + 80);
         }
         const selected = state.selected && state.selected !== state.feature;
         const neighbors = new Set([state.selected]);

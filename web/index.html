@@ -23,6 +23,9 @@
     <symbol id="i-send" viewBox="0 0 24 24"><path d="m4 11 16-7-6 17-3-7-7-3Z M11 14l9-10"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V5h7l3 3h8v12H3V7Z"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M6.5 6.5a8 8 0 0 1 13 3M4.5 14.5a8 8 0 0 0 13 3"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   </svg>
   <header class="topbar">
@@ -57,9 +60,9 @@
             <div id="overviewContent"><div class="project-description"></div><details id="overviewMore"><summary>完整介紹與限制</summary><div id="overviewFull"></div><div id="overviewRisks"></div></details><div id="techStack" aria-label="技術棧"></div><div id="coverageNotice" role="status"></div></div>
           </div>
           <div class="map-workspace" id="mapWorkspace"><div class="map-surface">
-          <div class="map-heading"><nav class="breadcrumb" id="breadcrumbs" aria-label="目前位置"></nav><div class="map-actions"><div class="quick-locate"><label class="sr-only" for="quickLocate">快速定位功能或方法</label><input id="quickLocate" type="search" placeholder="搜尋功能、方法或用途" autocomplete="off" aria-controls="locateResults" aria-expanded="false" aria-keyshortcuts="Control+k Meta+k"><div id="locateResults" hidden></div></div><button type="button" id="relationsButton" disabled>定位選取節點</button></div></div>
+          <div class="map-heading"><nav class="breadcrumb" id="breadcrumbs" aria-label="目前位置"></nav><div class="map-actions"><div class="quick-locate"><label class="sr-only" for="quickLocate">快速定位功能或方法</label><input id="quickLocate" type="search" placeholder="搜尋功能、方法或用途" autocomplete="off" aria-controls="locateResults" aria-expanded="false" aria-keyshortcuts="Control+k Meta+k"><div id="locateResults" hidden></div></div><button type="button" id="relationsButton" class="icon-button tertiary-button" aria-label="定位選取節點" title="定位選取節點" disabled><svg aria-hidden="true"><use href="#i-fit"/></svg></button></div></div>
           <div id="catalogHeading" class="catalog-heading"><div><h2>功能</h2><p id="catalogMeta"></p></div><button type="button" id="toggleCatalogGraph" aria-pressed="false">查看關係圖</button></div>
-          <div class="canvas-heading" id="featureSummary" hidden><div id="featureDescription"></div></div>
+          <div class="canvas-heading" id="featureSummary" hidden><h2 id="featureTitle"></h2><div id="featureDescription"></div></div>
           <section id="featureFlow" class="feature-flow" aria-label="功能流程導覽" hidden></section>
           <section id="impactScope" class="impact-scope" aria-label="回答影響範圍" hidden></section>
           <section id="featureCatalog" aria-label="功能清單"></section>
@@ -74,7 +77,7 @@
           </div></div>
         </section>
         <section id="questionPage" class="question-page" aria-label="專案問答" hidden>
-          <div class="question-heading"><h1>專案問答</h1><button id="questionContext" class="context-label" type="button" title="移除功能脈絡" hidden></button><button id="questionGraph" type="button" class="return-button" hidden>返回關係圖</button><button id="newConversation" type="button" class="return-button">開始新對話</button></div>
+          <div class="question-heading"><h1>專案問答</h1><button id="questionContext" class="context-label" type="button" title="移除功能脈絡" hidden></button><button id="questionGraph" type="button" class="return-button" hidden>返回關係圖</button><button id="newConversation" type="button" class="icon-button tertiary-button" aria-label="開始新對話" title="開始新對話"><svg aria-hidden="true"><use href="#i-plus"/></svg></button></div>
           <p id="conversationNotice" role="status" hidden></p>
           <div class="conversation" id="conversation" aria-live="polite"></div>
           <form id="questionForm"><label class="sr-only" for="questionInput">專案問題</label><textarea id="questionInput" name="question" rows="1" required placeholder="輸入問題"></textarea><button class="send-button" type="submit" aria-label="送出問題"><svg><use href="#i-send"/></svg></button></form>

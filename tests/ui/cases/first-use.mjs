@@ -1,5 +1,5 @@
 import { test, expect } from '../runtime.mjs';
-import { indexedProject, mockNodeExplanations, openFeatureDetails } from '../helpers.mjs';
+import { indexedProject, mockNodeExplanations, openFeatureReading } from '../helpers.mjs';
 
 test('U06 flow numbering is shown once for fullwidth and halfwidth prefixes', async ({ page }, info) => {
   const project = await indexedProject(page), feature = project.nodes.find(n => n.type === 'Feature');
@@ -96,8 +96,8 @@ test('U05 validated context is readable while waiting and technical claims stay 
   });
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  await openFeatureDetails(page, feature.name);
-  await page.locator('#askNode').click();
+  await openFeatureReading(page, feature.name);
+  await page.locator('#featureFlow .flow-ask').click();
   await page.locator('#questionInput').fill('這個功能如何運作？');
   await page.locator('#questionInput').press('Enter');
   try {

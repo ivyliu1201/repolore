@@ -13,6 +13,7 @@
 | `app/web_bridge.py` | 原生選檔、每個正規化路徑的獨立資料 volume、Docker 傳輸及停止；停止不等待模型回合、不刪除 volume；來源為獨立唯讀掛載。 |
 | `app/web_worker.py` | JSON 傳輸、WebProject 操作組裝、概述、prepare 能力協商、模型及對話協調；來源與索引保持 commit 一致。原 WebProject／唯讀函式匯入仍可用。 |
 | `app/workspace/cache.py` | ExplanationCache 持有說明、原生成設定及來源／依賴指紋；接收版本、答案、受控來源、生成資訊與計時器，原子保存或重新驗證後交回結果。不依賴 WebProject、不呼叫模型。 |
+| `app/workspace/knowledge.py` | 依問題及明確選取的節點，從當前 commit 說明中選取有界的相關摘要、條件與來源提示；不呼叫模型、不建立來源讀取紀錄、不修改快取。worker 提供資料，session 將結果放入既有 chat-knowledge Prompt。 |
 | `app/workspace/readers.py` | 固定 commit 來源、獨立唯讀 SQLite 對話查詢；不建立 Agent 或中斷 pending。訊息轉換共用 storage.message_from_row，連線與交易仍分開。 |
 | `app/agent/preparation.py` | 最多兩個隔離說明 session，無對話回呼；每組重新建立脈絡，逐組交回協調層保存。 |
 | `app/agent/session.py` | 索引版本、模型呼叫、來源驗證與結果保存的順序；候選錯誤的有界修正與概述狀態管理。isolated 暫存聊天 thread／回呼／來源工作目錄，通用分析結束或失敗後恢復；單題結果由對話／說明流程保存。 |
@@ -47,7 +48,7 @@ app/web_worker.py → agent / workspace/cache / workspace/readers
                    parsers / graph
 ```
 
-- 路由改動看 http；排程／取消看 coordinator；說明重用看 cache；單項模型執行看 agent。worker 保持流程組裝，不再增加 project 轉接層。
+- 路由改動看 http；排程／取消看 coordinator；說明保存與跨版本重用看 cache，問題相關的既有知識選取看 knowledge；單項模型執行看 agent。worker 保持流程組裝，不再增加 project 轉接層。
 - 內部直接從 repository／source_policy 匯入其能力；indexer 原本可匯入的名稱維持相容，不再作內部依賴轉接來源。
 - 前端準備與圖資料規則可離開瀏覽器測試；跨頁焦點、捲動、恢復及競態仍由 UI 旅程驗證。閱讀恢復保留在 app.js。
 - 關係建圖先依路徑／限定名稱、預設匯出與 ID 建立查找表；保留歧義候選，不將重名呼叫誤判為已確認。索引命中相同解析器版本的 commit 時僅選取快照，不重寫快照及全文搜尋資料。
@@ -91,7 +92,7 @@ app/web_worker.py → agent / workspace/cache / workspace/readers
 - WebProject 的概述、單項及舊批次說明在 `AgentSession.isolated` 中生成並保存，SDK 使用新 thread，不將通用分析的 thread 或模型設定寫回聊天。原聊天來源紀錄保留，下次提問仍依現行規則重新讀取引用；背景 prepare 沿用既有隔離 sessions。生成規則的精確術語、分工與篇幅見系統 Prompt；使用者行為以 spec §17.8 為準。
 - 保留查證順序、證據分類、不同模式格式、候選符號、建議新增、刪除影響、短答例外、完整功能目錄、敏感內容與新 commit 重驗規則。
 - 模型 MCP 的 `read_source` 可選 `numbered=true`，在原始 `text` 外附 `numbered_text` 供精確引用；沿用同一受控讀取與實際截斷範圍，保留空行。預設回傳、準備資料及 UI 原文不變；不擴大允許檔案、行數或證據紀錄。
-- 網頁問答將所選節點的既有說明（未選取時為專案概述）交給 `AgentSession.ask` 作為定位資料。節點尚無說明時，WebProject 從目前節點的 evidence／定義位置組裝內部 `source_hints`；一般問題另提供概述既有 features。session 鎖定本題 commit 後才接納同版知識，透過 `chat-knowledge` Prompt 傳入；不建立來源已讀紀錄，也不跳過原回答驗證。快取只決定查證起點，完整流程仍須補讀影響結論的必要實作；回答中的 request 保留原問題，不保存整份知識副本。
+- 網頁問答由 `workspace/knowledge.py` 保留明確選取節點或專案概述，再依問題選取同 commit 的相關節點知識；只有來源提示亦可作為定位起點。內部 `related_knowledge` 有數量與字元預算，完整欄位無法納入時標記 `partial`，不截斷句子或將摘要缺漏視為不存在。session 鎖定本題 commit 後才接納同版知識，透過 `chat-knowledge` Prompt 傳入；不建立來源已讀紀錄，也不跳過原回答驗證。快取只決定查證起點，完整流程仍須補讀影響結論的必要實作；回答中的 request 保留原問題，不保存整份知識副本。
 - 本機 SDK `ThreadStartParams`／`ThreadResumeParams` 提供 base 與 developer 欄位；官方區分替換內建基礎指令與追加指令：[官方設定範例](https://learn.chatgpt.com/docs/config-file/config-sample)。
 - 本產品以 `baseInstructions` 單次注入系統規則，明確傳空 `developerInstructions`，避免同一全文再次注入。這是依上述欄位與文件作出的實作選擇；受控測試檢查實際傳參，真實模型效果仍須獨立驗收。
 - 唯讀及工具限制由程式與 Docker 實施，不能以 Prompt 或事後拒收事件代替；原生 CLI 不宣稱具備 Docker 掛載隔離。
