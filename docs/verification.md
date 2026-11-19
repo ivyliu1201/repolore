@@ -59,7 +59,7 @@
 
 回歸入口為 `tests/ui/playwright.config.mjs`；新增定位案例為 `PM18`、`PM-G05`～`PM-G07`，等待案例為 `U05`、`A01 A03`。規則及驗收見規格 §17.14。
 
-完成後停止測試專用服務與 worker，啟動正常 `app.web --port 8766`，Playwright 確認首頁選擇按鈕可見、可用。四份本輪臨時腳本已移除；舊建置副本及 Python 快取的清理在程序建立前遭 `blocked by policy` 拒絕，未繞過限制，待清理範圍保留於任務檔。
+完成後停止測試專用服務與 worker，啟動正常 `app.web --port 8766`，Playwright 確認首頁選擇按鈕可見、可用。四份本輪臨時腳本已移除。當時清理舊建置副本及 Python 快取的命令在程序建立前收到 `blocked by policy`。後續清理進度與剩餘路徑見[交接文件](handoff.md#新-session-接續位置)。
 
 ## 首次閱讀與漸進式功能介紹（2026-11-18）
 

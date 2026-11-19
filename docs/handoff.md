@@ -22,4 +22,30 @@
 
 ## 新 session 接續位置
 
-[任務紀錄](../task.md) 的 T9～T11 已完成。T5 已移除 454 份建置快取及測試產物，合計 105.5 MiB。剩餘大項是兩份舊建置副本及可攜版執行環境測試副本。目錄清理在建立程序前遭命令政策拒絕。續作先依[命令政策診斷](verification.md#codex-命令政策診斷與恢復2026-11-16)核對執行條件。
+本輪只剩 T5 目錄清理。已移除 454 份建置快取及測試產物，合計 105.5 MiB。三個待清理的建置與測試副本合計約 434.2 MiB。
+
+- 舊建置副本 `C:\ivy\code\agent\artifacts\clean-build-7383e33d`
+- 舊發行建置副本 `C:\ivy\code\agent\artifacts\clean-release-2407a2e6`
+- 可攜版執行環境測試副本 `C:\ivy\code\agent\artifacts\portable-inputs\runtime-probe`
+
+<details><summary>其餘已記錄的測試與快取目錄</summary>
+
+以下路徑相對於 `C:\ivy\code\agent`，最後一項位於專案外。
+
+- `app/__pycache__`
+- `artifacts/overview-copy-pytest`
+- `artifacts/ux-refinement-20261118`
+- `artifacts/ux-refinement-scoped-20261118`
+- `artifacts/frontend/ux-refinement-20261118`
+- `artifacts/frontend/ux-refinement-final-20261118`
+- `artifacts/frontend/ux-refinement-label-20261118`
+- `artifacts/frontend/ux-refinement-pm18-20261118`
+- `artifacts/frontend/reading-20261119`
+- `artifacts/frontend/reading-final-20261119`
+- `artifacts/frontend/reading-recheck-20261119`
+- `artifacts/frontend/reading-release-20261119`
+- `C:\ivy\tmp\pua-overview-copy-pytest`
+
+</details>
+
+上次刪除目錄時，命令政策在建立程序前拒絕執行。續作先核對執行條件，並保留發行 ZIP、已交付的卡片截圖、專案知識及對話。[命令政策診斷](verification.md#codex-命令政策診斷與恢復2026-11-16)
