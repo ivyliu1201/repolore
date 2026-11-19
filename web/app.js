@@ -207,9 +207,18 @@ function openDetails(id, callGroup) {
 }
 function closePanel() {
   state.panelOpen = false; panel.close(); panel.hidden = true;
+  const peerLink = state.detailReturnFocus?.closest('.call-peer');
+  if (peerLink && state.impact) {
+    state.selected = peerLink.closest('.graph-node').dataset.node;
+    renderGraph(state.mapScroll);
+  }
   requestAnimationFrame(() => {
     viewport.scrollTo(...state.mapScroll); window.scrollTo(0, state.mapPageScroll);
     if (state.detailReturnFocus?.isConnected) { state.detailReturnFocus.focus({ preventScroll: true }); return; }
+    if (peerLink && state.impact) {
+      const link = $$('.graph-node.selected .call-peer').find(item => item.dataset.direction === peerLink.dataset.direction);
+      if (link) { link.focus({ preventScroll: true }); return; }
+    }
     if (state.detailReturnGroup) {
       const more = $$('.graph-node .call-more').find(item => item.closest('.graph-node').dataset.node === state.detailTrigger && item.dataset.callGroup === state.detailReturnGroup);
       if (more) { more.focus({preventScroll:true}); return; }

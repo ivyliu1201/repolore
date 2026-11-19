@@ -1268,7 +1268,7 @@ body:has(dialog[open]) { overflow:hidden }
 .call-directions dd { display:flex;align-items:baseline;gap:7px;min-width:0;margin:0;font-size:13px; }
 .call-directions dd + dt { margin-top:5px; }
 .call-peer,.call-more { padding:3px 0;color:#2855a1;text-align:left;line-height:1.45; }
-.call-peer { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.call-peer { min-width:0;overflow-wrap:anywhere;white-space:normal; }
 .call-more { margin-left:auto;white-space:nowrap;font-size:12px; }
 .call-peer:hover,.call-more:hover { text-decoration:underline; }
 .graph-node.file { border-left-color:#95a4ba }

@@ -15,9 +15,9 @@ export function nodeRelations(id, edges, nodes) {
     const outgoing = edge.source === id;
     const target = nodes.get(outgoing ? edge.target : edge.source);
     if (!target) continue;
-    const direction = edge.type === 'CALLS' ? (outgoing ? '呼叫對象' : '呼叫端') : (outgoing ? '' : '被') + edgeNames[edge.type];
+    const direction = edge.type === 'CALLS' ? (outgoing ? '它呼叫誰' : '誰呼叫它') : (outgoing ? '' : '被') + edgeNames[edge.type];
     add(direction, edge, target);
-    if (edge.type === 'CALLS' && edge.source === edge.target) add('呼叫端', edge, target);
+    if (edge.type === 'CALLS' && edge.source === edge.target) add('誰呼叫它', edge, target);
   }
   return groups;
 }
@@ -133,20 +133,18 @@ export function featureGraph(feature, { files, nodes, edges: actual, flow, locat
   for (const edge of edges) { ids.add(edge.source); ids.add(edge.target); }
   const children = [...ids].map(id => nodes.get(id)).filter(node => node && node.type !== 'Feature');
   const groups = new Map();
-  const addGroup = (name, role, node) => {
-    const key = role + ':' + name;
-    if (!groups.has(key)) groups.set(key, { id: '@group:' + feature.id + ':' + key, name, role, members: [] });
-    groups.get(key).members.push(node);
-  };
-  for (const node of children) {
+  function addMember(node, primary) {
     const name = node.type === 'File' ? /\.(md|markdown|txt|rst)$/i.test(node.path) ? '文件' : '原始碼檔案' : nodeTypeLabel(node);
-    addGroup(name, 'source', node);
+    if (!groups.has(name)) groups.set(name, { id: '@group:' + feature.id + ':' + name, name, members: [], primaryCount: 0 });
+    const group = groups.get(name);
+    group.members.push(node);
+    if (primary) group.primaryCount++;
   }
-  // The full file-supported set remains reachable in collapsed groups even
-  // when a narrower, explicitly supported flow drives the default reading.
+  for (const node of children) addMember(node, true);
+  // Secondary members stay behind their own kind's disclosure.
   for (const node of nodes.values()) if (flow.length && !ids.has(node.id) && ['Symbol', 'API', 'DataModel'].includes(node.type) &&
     (feature.evidence || []).some(e => e.path === node.path && node.line <= e.end && node.end_line >= e.start)) {
-    addGroup(nodeTypeLabel(node) === '種類未辨識' ? '其他程式（種類未辨識）' : '其他' + nodeTypeLabel(node), 'additional', node);
+    addMember(node, false);
   }
   const fullIds = new Set([...groups.values()].flatMap(g => g.members.map(n => n.id)));
   const fullEdges = actual.filter(edge => !['CONTAINS', 'IMPLEMENTS'].includes(edge.type) && fullIds.has(edge.source) && fullIds.has(edge.target));

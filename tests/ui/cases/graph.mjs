@@ -15,8 +15,8 @@ test('Graph projection preserves hidden implementations and separates unverified
   const graph = featureGraph(feature, { files: [file], nodes, edges,
     flow: [{ evidence: [{ path: 'service.py', start: 1, end: 3 }] }], located: null });
   expect(graph.groups.flatMap(group => group.members).map(node => node.id).sort()).toEqual(['file', 'first', 'other']);
-  expect(graph.groups.map(group => group.name)).toEqual(['原始碼檔案', '種類未辨識', '其他程式（種類未辨識）']);
-  expect(graph.groups.find(group => group.role === 'additional').members).toEqual([other]);
+  expect(graph.groups.map(group => group.name)).toEqual(['原始碼檔案', '種類未辨識']);
+  expect(graph.groups[1]).toMatchObject({members: [first, other], primaryCount: 1});
   expect(graph.edges).toEqual([edges[1]]);
   expect(graph.extra).toEqual([edges[0]]);
   expect({ feature, nodes, edges }).toEqual(before);
@@ -66,19 +66,45 @@ test('Graph groups identify actual declarations and explain verified relation di
   ]);
   expect(graph.groups.flatMap(group => group.members).filter(node => node.id === callee.id)).toHaveLength(1);
   const relationships = nodeRelations(callee.id, graph.edges, nodes);
-  expect([...relationships.get('呼叫端').values()]).toEqual([entry]);
+  expect([...relationships.get('誰呼叫它').values()]).toEqual([entry]);
   expect([...relationships.get('寫入').values()]).toEqual([model]);
-  expect([...nodeRelations(caller.id, graph.edges, nodes).get('呼叫對象').values()]).toEqual([entry]);
+  expect([...nodeRelations(caller.id, graph.edges, nodes).get('它呼叫誰').values()]).toEqual([entry]);
   expect([...nodeRelations(api.id, graph.edges, nodes).get('被處理').values()]).toEqual([handler]);
   expect(groupFor(entry.id)).toBe(groupFor(caller.id));
   const recursion = nodeRelations(entry.id, [edge(entry, entry, 'CALLS')], nodes);
-  expect([...recursion.get('呼叫端').keys()]).toEqual([entry.id]);
-  expect([...recursion.get('呼叫對象').keys()]).toEqual([entry.id]);
+  expect([...recursion.get('誰呼叫它').keys()]).toEqual([entry.id]);
+  expect([...recursion.get('它呼叫誰').keys()]).toEqual([entry.id]);
   expect(graph.extra).toEqual(edges.slice(-3));
   expect(graph.edges).toEqual(edges.slice(0, -3));
   expect({ feature, nodes, edges }).toEqual(original);
 });
 import { projectAction, mockNodeExplanations, indexedProject, expandGroups } from '../helpers.mjs';
+
+test('A supported flow reveals secondary functions inside the same declaration group', async ({ page }) => {
+  const project = await indexedProject(page);
+  const entry = project.nodes.find(n => n.name === 'batch_status');
+  const file = project.nodes.find(n => n.path === entry.path && n.type === 'File');
+  const feature = project.nodes.find(n => n.name === 'Batch status');
+  const other = project.nodes.find(n => n.name === 'caller');
+  feature.evidence = [entry, other].map(n => ({path:n.path, start:n.line, end:n.end_line}));
+  project.nodes = [feature, file, entry, other];
+  project.edges = [];
+  const claim = {text:'流程／取得目前狀態', status:'Verified', kind:'code', flow:true, evidence:[feature.evidence[0]]};
+  await page.route('**/api/project', route => route.fulfill({json:{project}}));
+  await mockNodeExplanations(page, route => route.fulfill({json:{answer:{
+    commit:project.commit, summary:feature.description, claims:[claim], evidence:claim.evidence, risks:[], reading:{claims:[claim], gaps:[]},
+  }}}));
+  await page.goto('/');
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, {timeout:90000});
+  await page.locator('#featureCatalog').getByRole('button', {name:feature.name,exact:true}).click();
+  const group = page.locator('.group-heading');
+  await expect(group).toHaveText('函式 · 1／2 · 展開全部');
+  await expect(page.locator('.graph-node.method .node-label')).toHaveText([entry.name]);
+  await group.click();
+  await expect(page.locator('.graph-node.method .node-label')).toHaveText([entry.name, other.name]);
+  await group.click();
+  await expect(page.locator('.graph-node.method .node-label')).toHaveText([entry.name]);
+});
 
 test('UX19 a busy method stays compact and its distinct call targets remain reachable', async ({ page }) => {
   const project = await indexedProject(page);
@@ -100,11 +126,11 @@ test('UX19 a busy method stays compact and its distinct call targets remain reac
   const card = page.locator('.graph-node').filter({has:page.getByRole('button',{name:method.name,exact:true})});
   await expect(card).not.toContainText('validate');
   expect((await card.boundingBox()).height).toBeLessThan(260);
-  await expect(page.locator('.connections [data-type="CALLS"]')).toHaveCount(19);
+  await expect(page.locator('.connections [data-type="CALLS"],.edge-label[data-type="CALLS"]')).toHaveCount(0);
   await card.locator('.node-select').click();
   await expect(card.locator('.call-directions dt')).toHaveText(['誰呼叫它','它呼叫誰']);
   await expect(card.locator('.call-peer')).toHaveText(['save','save']);
-  const more = card.getByRole('button', {name:'查看全部3個呼叫對象'});
+  const more = card.getByRole('button', {name:'它呼叫誰，查看全部 3 個'});
   await more.click();
   await expect(page.locator('#relatedCalls details[open] button')).toHaveText(['save','validate','notify']);
   await page.keyboard.press('Escape');
@@ -116,7 +142,7 @@ test('UX19 a busy method stays compact and its distinct call targets remain reac
   await expect(selected.locator('.call-peer')).toHaveText([method.name,method.name]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await card.locator('.node-explain').click();
-  const group = page.locator('#relatedCalls details').filter({hasText:'呼叫對象 · 3'});
+  const group = page.locator('#relatedCalls details').filter({hasText:'它呼叫誰 · 3'});
   await expect(group.locator('button').first()).toBeHidden();
   await group.locator('summary').click();
   await expect(group.locator('button')).toHaveText(['save', 'validate', 'notify']);
@@ -168,6 +194,14 @@ test('A12 A13 impact belongs to the chosen answer and historical candidates stay
   await answers.nth(0).getByRole('button',{name:'在圖中查看影響範圍'}).click();
   await expect(page.locator('#impactDetails')).toContainText('新增 CSV');
   await expect(page.locator('.impact-node')).toHaveCount(1);
+  await page.locator('.impact-node .node-select').click();
+  const caller = page.locator('.impact-node .call-peer').first();
+  const callerName = await caller.textContent();
+  await caller.click();
+  await expect(page.locator('#detailPanel')).toBeVisible();
+  await expect(page.locator('#detailTitle')).toHaveText(callerName);
+  await page.keyboard.press('Escape');
+  await expect(caller).toBeFocused();
   await expect(page.locator('#impactDetails')).toContainText('計畫項');
   await expect(page.locator('.connections .confirmed')).toHaveCount(0);
   await page.locator('#impactScope').getByRole('button',{name:'返回原回答'}).click();
@@ -255,7 +289,8 @@ test('D06 D07 D10 direct feature expansion keeps evidence-backed edges and suppl
   await expect(page.locator('.graph-node[data-node="unrelated_same_file"],.graph-node.test')).toHaveCount(0);
   const signatures = es => es.map(e => [e.source, e.target, e.type].join('|')).sort();
   const shown = await page.locator('.connections path[data-type]:not([data-type="navigation"])').evaluateAll(ns => ns.map(n => ({ ...n.dataset })));
-  expect(signatures(shown)).toEqual(signatures(core));
+  const drawn = core.filter(edge => edge.type !== 'CALLS');
+  expect(signatures(shown)).toEqual(signatures(drawn));
   await page.locator('#supplementaryRelations summary').click();
   const extra = await page.locator('.supplementary-relation').evaluateAll(ns => ns.map(n => ({ ...n.dataset })));
   expect(signatures(extra)).toEqual(signatures(supplementary));
@@ -269,7 +304,8 @@ test('D06 D07 D10 direct feature expansion keeps evidence-backed edges and suppl
   await page.keyboard.press('Escape');
   await expect(supplementaryNode).toBeFocused();
   await page.getByRole('button', { name: 'shared', exact: true }).first().click();
-  expect(signatures(await page.locator('.connections path[data-type]:not([data-type="navigation"])').evaluateAll(ns => ns.map(n => ({ ...n.dataset }))))).toEqual(signatures(core));
+  expect(signatures(await page.locator('.connections path[data-type]:not([data-type="navigation"])').evaluateAll(ns => ns.map(n => ({ ...n.dataset }))))).toEqual(signatures(drawn));
+  await expect(page.locator('.graph-node.selected .call-directions dt')).toHaveText(['誰呼叫它', '它呼叫誰']);
   // SVG geometry is checked in screen coordinates against all non-endpoint cards and other labels.
   for (const size of [{ width: 1600, height: 900 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(size);
@@ -348,9 +384,7 @@ test('S01 S02 S03 S04 progressive graph and explanation dialog', async ({ page }
   await expect(page.locator('.graph-node.file')).toHaveCount(8);
   await expect(page.locator('.graph-node.method')).toHaveCount(9);
   await expect(page.locator('.graph-node.test')).toHaveCount(0);
-  await expect(page.locator('.edge-label').filter({ hasText: '呼叫' })).toHaveCount(2);
-  await expect(page.locator('.edge-label').filter({ hasText: '依賴／匯入' })).toHaveCount(0);
-  await expect(page.locator('.edge-label')).toHaveCount(2);
+  await expect(page.locator('.edge-label,.connections path[data-type="CALLS"]')).toHaveCount(0);
   const visibleIds = await page.locator('.graph-node').evaluateAll(ns => ns.map(n => n.dataset.node));
   await page.getByRole('button', { name: '查看 batch_status 說明', exact: true }).click();
   const method = page.getByRole('dialog', { name: 'batch_status', exact: true });
@@ -400,14 +434,14 @@ test('U02 S08 grouped core relations preserve all supplementary evidence', async
   await expect(page.locator('.connections path[data-type="CALLS"]')).toHaveCount(0);
   await expandGroups(page);
   await expect(page.locator('.group-heading')).toHaveText(['原始碼檔案 · 8', '函式 · 9']);
-  await expect(page.locator('.edge-label[data-type="CALLS"]')).toHaveCount(2);
+  await expect(page.locator('.edge-label[data-type="CALLS"]')).toHaveCount(0);
   await expect(page.locator('.edge-label[data-type="TESTS"],.edge-label[data-type="IMPORTS"],.edge-label[data-type="CONTAINS"]')).toHaveCount(0);
   await page.getByRole('button', { name: 'batch_status', exact: true }).click();
-  await expect(page.locator('.edge-label.selected-edge[data-type="CALLS"]')).toHaveCount(1);
+  await expect(page.locator('.graph-node.selected .call-directions')).toContainText('誰呼叫它');
   await page.locator('#supplementaryRelations summary').click();
   await expect(page.locator('.supplementary-relation[data-type="TESTS"]')).toHaveCount(1);
   await expect(page.locator('.supplementary-relation[data-type="IMPORTS"]')).toHaveCount(2);
   await page.locator('#breadcrumbs').getByRole('button', { name: 'Batch status', exact: true }).click();
-  await expect(page.locator('.edge-label[data-type="CALLS"]')).toHaveCount(2);
+  await expect(page.locator('.edge-label[data-type="CALLS"],.call-directions')).toHaveCount(0);
   await expect(page.locator('#detailPanel')).toBeHidden();
 });

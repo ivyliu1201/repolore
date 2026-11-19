@@ -84,6 +84,8 @@ test('R04 R06 compact impact and ordinary method navigation preserve sources and
   page.on('request', r => { if (/\/api\/(ask|prepare|explain|index)$/.test(r.url())) calls.push(r.url()); });
   await link.click();
   await expect(page.locator('.graph-node.selected')).toContainText('batch_status');
+  await expect(page.locator('.graph-node.selected .call-directions')).toContainText('誰呼叫它');
+  await expect(page.locator('#diagram [data-type="CALLS"]')).toHaveCount(0);
   await expect(page.locator('.project-description')).toBeHidden();
   await page.locator('#impactScope').getByRole('button', { name: '返回原回答' }).click();
   await expect(link).toBeFocused();

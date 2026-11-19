@@ -158,21 +158,14 @@ test('T07 R01 R02 dense maps, relations and responsive geometry', async ({ page 
   await page.setViewportSize({ width: 1440, height: 960 }); await page.reload();
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
   await expandGroups(page);
-  const feature = project.nodes.find(n => n.name === 'Batch status');
-  const seeds = project.edges.filter(e => e.type === 'IMPLEMENTS' && e.target === feature.id).map(e => e.source);
-  const calls = project.edges.filter(e => e.type === 'CALLS' && e.status === 'Verified' && e.path && e.line &&
-    (seeds.includes(e.source) || seeds.includes(e.target)) && !project.nodes.some(n => n.type === 'Test' && [e.source, e.target].includes(n.id)));
-  await expect(page.locator('.connections path[data-type="CALLS"]')).toHaveCount(calls.length);
+  await expect(page.locator('.connections path[data-type="CALLS"]')).toHaveCount(0);
   await expect(page.locator('.graph-node.feature')).toHaveCount(1);
   await expect(page.locator('.connections path[data-type="navigation"]')).toHaveCount(16);
   await expect(page.locator('.connections path[data-source="project"]')).toHaveCount(0);
-  for (const edge of calls) {
-    const found = await page.locator('.connections path[data-source]').evaluateAll((paths, edge) => paths.some(p => p.dataset.source === edge.source && p.dataset.target === edge.target && p.dataset.type === edge.type && p.hasAttribute('marker-end')), edge);
-    expect(found).toBe(true);
-  }
   await assertGeometry(); await page.screenshot({ path: info.outputPath('relations.png'), fullPage: true });
   await page.getByRole('button', { name: 'caller', exact: true }).click();
-  await expect(page.locator('.edge-label.selected-edge').filter({ hasText: '呼叫' })).toHaveCount(2); await assertGeometry();
+  await expect(page.locator('.graph-node.selected .call-directions')).toContainText('它呼叫誰');
+  await assertGeometry();
   await page.getByRole('button', { name: '查看 batch_status 說明', exact: true }).click();
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
   await expect(page.locator('.edge-label[data-type="IMPLEMENTS"],.edge-label[data-type="CONTAINS"]')).toHaveCount(0);

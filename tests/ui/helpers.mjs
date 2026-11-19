@@ -64,7 +64,7 @@ export async function expandGroups(page) {
   if (!await page.locator('#graphViewport').isVisible() && await page.locator('#implementationGraph > summary').isVisible()) {
     await page.locator('#implementationGraph > summary').click();
   }
-  const names = await page.locator('.relation-group').evaluateAll(ns => ns.map(n => n.getAttribute('aria-label')));
+  const names = await page.locator('[data-group][aria-expanded="false"]').evaluateAll(ns => ns.map(n => n.getAttribute('aria-label')));
   for (const name of names) await page.getByRole('button', { name, exact: true }).click();
 }
 

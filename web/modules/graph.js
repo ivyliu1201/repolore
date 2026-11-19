@@ -217,7 +217,6 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     return projectFeatureGraph(feature, { files: featureFiles(feature), nodes: state.nodes,
       edges: state.project.edges || [], flow, located: state.located });
   }
-  function groupOpen(graph, group) { return !graph.dense && group.role === 'source' || state.expandedGroups.has(group.id); }
   function locateNode(id) {
     const node = state.nodes.get(id); if (!node) return;
     rememberMap();
@@ -290,7 +289,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       const row = textElement('div', '', 'supplementary-relation');
       Object.assign(row.dataset, { source: edge.source, target: edge.target, type: edge.type });
       for (const [index, id] of [edge.source, edge.target].entries()) {
-        if (index) row.append(textElement('span', ' → ' + (edgeNames[edge.type] || edge.type) + ' → '));
+        if (index) row.append(textElement('span', edge.type === 'CALLS' ? ' 呼叫 ' : ' → ' + (edgeNames[edge.type] || edge.type) + ' → '));
         const node = state.nodes.get(id);
         const control = node ? actionButton(titleOf(node), () => openDetails(id), 'supplementary-node') : textElement('span', id);
         if (node) control.dataset.explain = id;
@@ -369,26 +368,28 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
   function appendCallDirections(card, node, graph) {
     const relations = nodeRelations(node.id, state.project.edges, state.nodes);
     const list = textElement('dl', '', 'call-directions');
-    for (const [key, heading] of [['呼叫端', '誰呼叫它'], ['呼叫對象', '它呼叫誰']]) {
-      const peers = relations.get(key);
+    for (const heading of ['誰呼叫它', '它呼叫誰']) {
+      const peers = relations.get(heading);
       if (!peers?.size) continue;
       const peer = peers.values().next().value;
       const value = document.createElement('dd');
       if (peer.id === node.id) value.append(textElement('span', '自己（遞迴）'));
       else {
         const follow = actionButton(titleOf(peer), () => {
+          if (state.impact) { openDetails(peer.id); return; }
           const group = graph?.groups.find(item => item.members.some(n => n.id === peer.id));
           if (group) { state.expandedGroups.add(group.id); chooseNode(peer.id); }
           else locateNode(peer.id);
         }, 'call-peer');
         follow.setAttribute('aria-label', '追蹤 ' + (peer.qualified || titleOf(peer)));
+        follow.dataset.direction = heading;
         follow.title = [peer.qualified || titleOf(peer), peer.path].filter(Boolean).join('\n');
         value.append(follow);
       }
       if (peers.size > 1) {
-        const more = actionButton('另 ' + (peers.size - 1) + ' 個', () => openDetails(node.id, key), 'call-more');
-        more.setAttribute('aria-label', '查看全部' + peers.size + '個' + key);
-        more.dataset.callGroup = key;
+        const more = actionButton('另 ' + (peers.size - 1) + ' 個', () => openDetails(node.id, heading), 'call-more');
+        more.setAttribute('aria-label', heading + '，查看全部 ' + peers.size + ' 個');
+        more.dataset.callGroup = heading;
         value.append(more);
       }
       list.append(textElement('dt', heading), value);
@@ -409,7 +410,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     const explain = iconButton('查看 ' + (root ? state.project.name : titleOf(node)) + ' 說明', node.type === 'Feature' ? 'arrow' : 'info', () => openDetails(root ? null : node.id), 'node-explain');
     explain.dataset.explain = root ? 'project' : node.id; explain.setAttribute('aria-label', '查看 ' + (root ? state.project.name : titleOf(node)) + ' 說明');
     button.append(select, explain); button.classList.toggle('selected', node?.id === state.selected); select.setAttribute('aria-pressed', String(node?.id === state.selected)); diagram.append(button);
-    if (!root && node.id === state.selected && node.type !== 'Feature' && !state.impact) appendCallDirections(button, node, graph);
+    if (!root && node.id === state.selected && node.type !== 'Feature') appendCallDirections(button, node, graph);
     const impact = state.impact?.items?.filter(item => item.node === node.id) || [];
     if (impact.length) { button.classList.add('impact-node'); button.append(textElement('span', [...new Set(impact.map(item => item.classification))].join('／'), 'impact-classification')); }
     return { element: button, node, w: button.offsetWidth, h: button.offsetHeight, x: 0, y: 0 };
@@ -466,7 +467,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     $('#graphEmpty').hidden = Boolean(project?.commit && displayable);
     $('#graphEmpty strong').textContent = !project ? '尚未選擇專案' : !project.commit ? '尚未建立索引' : '尚無功能分組';
     $('#relationsButton').disabled = !state.selected;
-    $('#graphLegend').textContent = feature ? '虛線連到功能來源　呼叫線 A → B 讀作「A 呼叫 B」' : '';
+    $('#graphLegend').textContent = feature ? '虛線連到功能來源。選取函式或方法可查看呼叫關係。' : '';
     $('#featureSummary').hidden = !feature;
     renderFlow(feature);
     renderSupplementary(graph);
@@ -490,11 +491,13 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
         const label = textElement('span', name, 'graph-lane'); Object.assign(label.style, { left: x + 'px', top: '18px' }); diagram.append(label);
       }
       if (graph) {
-        const visible = graph.groups.flatMap(group => groupOpen(graph, group) ? group.members : []);
+        const membersByGroup = new Map(graph.groups.map(group => [group.id, state.expandedGroups.has(group.id)
+          ? group.members : group.members.slice(0, graph.dense ? 0 : group.primaryCount)]));
+        const visible = [...membersByGroup.values()].flat();
         const visibleIds = new Set(visible.map(node => node.id));
-        const edges = graph.edges.filter(edge => visibleIds.has(edge.source) && visibleIds.has(edge.target));
-        // Dense nodes share ports by type and direction. Keep individual edges
-        // and arrows without stretching a card by one row per call site.
+        const drawnRelations = graph.edges.filter(edge => edge.type !== 'CALLS');
+        const edges = drawnRelations.filter(edge => visibleIds.has(edge.source) && visibleIds.has(edge.target));
+        // Dense nodes share ports by type and direction while retaining each arrow.
         const ports = new Map(visible.map(node => [node.id, []]));
         const degree = new Map();
         for (const {source, target} of edges) for (const id of [source, target])
@@ -509,8 +512,8 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
         const routes = edges.map((edge, index) => ({out: port(edge, index, true), in: port(edge, index, false)}));
         let row = Math.max(56, rendered.get(feature.id).y - rendered.get(feature.id).h / 2);
         for (const group of graph.groups) {
-          const expanded = groupOpen(graph, group);
-          if (!expanded) {
+          const members = membersByGroup.get(group.id);
+          if (!members.length) {
             const button = actionButton('', () => toggleGroup(group), 'graph-node relation-group');
             button.dataset.group = group.id; button.setAttribute('aria-expanded', 'false');
             button.setAttribute('aria-label', '展開 ' + group.name + '，' + group.members.length + ' 個節點');
@@ -520,12 +523,14 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
             navigation.push({ source: feature.id, target: group.id, inferred: true });
             continue;
           }
-          if (graph.dense || group.role !== 'source') {
-            const heading = actionButton(group.name + ' · ' + group.members.length, () => toggleGroup(group), 'group-heading');
-            heading.dataset.group = group.id; heading.setAttribute('aria-expanded', 'true'); heading.setAttribute('aria-label', '收合 ' + group.name + '，' + group.members.length + ' 個節點');
+          if (graph.dense || group.primaryCount < group.members.length) {
+            const expanded = state.expandedGroups.has(group.id);
+            const count = expanded ? group.members.length : members.length + '／' + group.members.length + ' · 展開全部';
+            const heading = actionButton(group.name + ' · ' + count, () => toggleGroup(group), 'group-heading');
+            heading.dataset.group = group.id; heading.setAttribute('aria-expanded', String(expanded)); heading.setAttribute('aria-label', (expanded ? '收合 ' : '展開 ') + group.name + '，' + group.members.length + ' 個節點');
             Object.assign(heading.style, { left: '450px', top: row + 'px' }); diagram.append(heading); row += 44;
           }
-          for (const node of group.members) {
+          for (const node of members) {
             const item = graphNode(node, false, graph), count = ports.get(node.id).length;
             item.element.style.minHeight = Math.max(item.h, count * 36 + 24) + 'px'; item.h = item.element.offsetHeight;
             positionNode(item, 570, row); rendered.set(node.id, item); row += item.h + 28;
@@ -533,8 +538,8 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
           }
         }
         height = Math.max(height, row + 24); width = Math.max(width, 750);
-        if (graph.edges.length > edges.length) {
-          const notice = textElement('p', '展開群組後顯示 ' + (graph.edges.length - edges.length) + ' 條核心關係；箭頭只連接實際節點。', 'graph-group-notice');
+        if (drawnRelations.length > edges.length) {
+          const notice = textElement('p', '展開群組可查看其餘 ' + (drawnRelations.length - edges.length) + ' 條處理或資料存取關係。', 'graph-group-notice');
           Object.assign(notice.style, { left: '450px', top: row + 'px' }); diagram.append(notice); height = Math.max(height, row + 80);
         }
         const selected = state.selected && state.selected !== state.feature;
