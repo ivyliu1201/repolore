@@ -10,7 +10,7 @@ RepoLore 幫你讀懂本機 Git 專案。選一個功能，可以看它解決什
 2. 從開始功能表開啟 **Windows PowerShell**，貼上整段指令並按 Enter。視窗會顯示下載、SHA-256 核對與解壓進度，接著建立桌面捷徑。
 3. 如果出現 Codex 官方登入頁，依提示完成授權。瀏覽器開啟 **RepoLore** 後，看到 **選擇本機資料夾** 即可開始。若瀏覽器沒有自動開啟，把啟動視窗裡的 `http://127.0.0.1:…` 網址貼進瀏覽器。
 
-**下次使用**，雙擊桌面的「Project Understanding Agent」。使用期間保留啟動視窗，結束時在該視窗按 Ctrl+C。
+**下次使用**，可雙擊桌面的「Project Understanding Agent」。如果 Windows 顯示 App Control 已封鎖捷徑，請重貼同一版發行頁的安裝指令。看到「此版本已安裝」後就會直接開啟首頁。使用期間保留啟動視窗，結束時按 Ctrl+C。
 
 <details>
 <summary>手動下載 ZIP 或在桌面捷徑受限時啟動</summary>
@@ -21,7 +21,7 @@ RepoLore 幫你讀懂本機 Git 專案。選一個功能，可以看它解決什
 .\runtime\python.exe -B -X utf8 -m app.desktop
 ```
 
-如果使用自動安裝，也可以重貼同一版指令啟動。若裝置政策封鎖程式，請洽管理員。
+手動解壓的版本下次也能從同一資料夾執行上方命令。如果裝置政策同時封鎖程式本身，請洽管理員。
 
 </details>
 
