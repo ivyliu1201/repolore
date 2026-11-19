@@ -9,8 +9,10 @@
 [Windows 安裝](#安裝-windows-x64-版) · [第一次使用](#第一次閱讀專案) · [資料與隱私](#資料與隱私) · [驗證紀錄](#驗證與開發)
 
 [![最新發行版](https://img.shields.io/github/v/release/ivyliu1201/repolore?style=for-the-badge&color=4f46e5)](https://github.com/ivyliu1201/repolore/releases/latest)
-[![Windows 建置狀態](https://img.shields.io/github/actions/workflow/status/ivyliu1201/repolore/windows-release.yml?branch=main&style=for-the-badge&label=Windows%20build)](https://github.com/ivyliu1201/repolore/actions/workflows/windows-release.yml)
+[![Windows 建置狀態](https://img.shields.io/github/actions/workflow/status/ivyliu1201/repolore/windows-release.yml?branch=main&style=for-the-badge&label=Windows%20build&logo=githubactions&logoColor=white)](https://github.com/ivyliu1201/repolore/actions/workflows/windows-release.yml)
 ![Windows x64](https://img.shields.io/badge/Windows-x64-2563eb?style=for-the-badge)
+![內建 Python 3.13](https://img.shields.io/badge/Python-3.13%20bundled-3776ab?style=for-the-badge&logo=python&logoColor=white)
+![Windows PowerShell 5.1](https://img.shields.io/badge/PowerShell-5.1-5391fe?style=for-the-badge&logo=powershell&logoColor=white)
 
 </div>
 
