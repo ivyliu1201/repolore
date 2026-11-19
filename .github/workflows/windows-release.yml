@@ -24,8 +24,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python packaging/windows/check.py (Get-Item artifacts/release/*.zip).FullName
       - name: Verify the copy-and-paste installer in Windows PowerShell
-        shell: pwsh
+        shell: powershell
         run: |
+          # The installer tests launch Windows PowerShell 5.1 child processes.
+          $env:PSModulePath = (Join-Path $PSHOME 'Modules') + ';' + $env:PSModulePath
           $testPackages = python -c "import tomllib; print(*tomllib.load(open('pyproject.toml', 'rb'))['project']['optional-dependencies']['test'], sep='\n')"
           python -m pip install $testPackages
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
