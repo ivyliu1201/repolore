@@ -19,7 +19,13 @@ CREATE_FLAGS = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
 
 
 def select_folder():
-    result = subprocess.run([sys.executable, '-m', 'app.folder_picker'],
+    command = [sys.executable, '-m', 'app.folder_picker']
+    if os.name == 'nt':
+        from app.folder_picker import _windows_owner
+        owner = _windows_owner()
+        if owner:
+            command.extend(['--owner', str(owner)])
+    result = subprocess.run(command,
                             cwd=Path(__file__).resolve().parent.parent, capture_output=True,
                             creationflags=CREATE_FLAGS, text=True, encoding='utf-8')
     if result.returncode:

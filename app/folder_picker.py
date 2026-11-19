@@ -3,7 +3,21 @@ import json
 import os
 
 
-def _windows_folder():
+def _windows_owner(owner=None):
+    import ctypes as ct
+    from ctypes import wintypes
+
+    user = ct.WinDLL('user32', use_last_error=True)
+    user.GetForegroundWindow.argtypes = []
+    user.GetForegroundWindow.restype = wintypes.HWND
+    user.IsWindow.argtypes = [wintypes.HWND]
+    user.IsWindow.restype = wintypes.BOOL
+    if owner is None:
+        owner = user.GetForegroundWindow()
+    return owner if owner and user.IsWindow(owner) else None
+
+
+def _windows_folder(owner=None):
     import ctypes as ct
     from ctypes import wintypes
     from uuid import UUID
@@ -15,6 +29,9 @@ def _windows_folder():
     dialog = ct.c_void_p()
     item = ct.c_void_p()
     path = ct.c_void_p()
+    # Keep the dialog above the browser that initiated selection. Recheck the
+    # handle because that window may have closed while the helper was starting.
+    owner = _windows_owner(owner)
 
     def method(instance, slot, result, *arguments):
         # Call the named interface method at its Windows SDK vtable slot.
@@ -37,7 +54,7 @@ def _windows_folder():
         # FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST
         check(set_options(dialog, options.value | 0x20 | 0x40 | 0x800))
         check(set_title(dialog, '選擇本機 Git 專案'))
-        status = show(dialog, None)
+        status = show(dialog, owner)
         if status & 0xffffffff == 0x800704C7:  # HRESULT_FROM_WIN32(ERROR_CANCELLED)
             return None
         check(status)
@@ -55,9 +72,9 @@ def _windows_folder():
         ct.windll.ole32.CoUninitialize()
 
 
-def choose_folder():
+def choose_folder(owner=None):
     if os.name == 'nt':
-        return _windows_folder()
+        return _windows_folder(owner)
     import tkinter as tk
     from tkinter import filedialog
 
@@ -71,4 +88,9 @@ def choose_folder():
 
 
 if __name__ == '__main__':
-    print(json.dumps(choose_folder(), ensure_ascii=True))
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--owner', type=int)
+    args = parser.parse_args()
+    print(json.dumps(choose_folder(args.owner), ensure_ascii=True))

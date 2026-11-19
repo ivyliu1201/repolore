@@ -11,6 +11,7 @@ def parse_python(path, text):
     class Visitor(ast.NodeVisitor):
         def __init__(self):
             self.scope = []
+            self.definition_scope = None
             self.current = None
             self.shadowed = {n.id for statement in tree.body
                              if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
@@ -34,10 +35,15 @@ def parse_python(path, text):
 
         def definition(self, item, kind):
             qualified = ".".join([*self.scope, item.name])
-            entity = node(path, kind, item.name, item.lineno, item.end_lineno, qualified=qualified)
+            declaration = ("class_declaration" if isinstance(item, ast.ClassDef) else
+                           "method_definition" if isinstance(self.definition_scope, ast.ClassDef) else
+                           "function_definition")
+            entity = node(path, kind, item.name, item.lineno, item.end_lineno,
+                          qualified=qualified, declaration=declaration)
             result["nodes"].append(entity)
-            previous = self.current, self.shadowed
+            previous = self.current, self.shadowed, self.definition_scope
             self.current = entity["id"]
+            self.definition_scope = item
             self.shadowed = set(previous[1])
             arguments = getattr(item, "args", None)
             if arguments:
@@ -49,7 +55,7 @@ def parse_python(path, text):
             self.scope.append(item.name)
             self.generic_visit(item)
             self.scope.pop()
-            self.current, self.shadowed = previous
+            self.current, self.shadowed, self.definition_scope = previous
 
         def visit_FunctionDef(self, item):
             self.definition(item, "Test" if item.name.startswith("test_") else "Symbol")

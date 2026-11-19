@@ -14,7 +14,7 @@ export function suggestedQuestions(node, name) {
   return questions[node?.type] || [`${name} 服務誰、能完成什麼？`, `使用 ${name} 時，從開始到完成會經過哪些步驟？`, `了解 ${name} 時，有哪些限制或尚未確認的地方？`];
 }
 
-export function createChat({ state, getPreparationTurn, api, runBusy, applyProject, notify, titleOf, renderAnswer, renderClaim, showImpact, showAnswerNode }) {
+export function createChat({ state, getPreparationTurn, api, runBusy, applyProject, notify, titleOf, renderAnswer, showImpact, showAnswerNode }) {
   const jump = actionButton('閱讀新答案開頭', () => {
     const entry = state.chats.find(item => item.id === jump.dataset.message);
     if (entry) focusAnswer(entry);
@@ -156,8 +156,8 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
       '剛才提到的行為對應哪些實作？請附來源。',
       '剛才的回答中，哪些部分尚未確認，會影響什麼判斷？',
     ];
-    const section = textElement('section', '', 'answer-next-questions');
-    section.append(textElement('h3', '延伸問題'));
+    const section = textElement('details', '', 'answer-next-questions');
+    section.append(textElement('summary', '延伸問題'));
     for (const question of questions.filter(question => question !== last.question)) {
       section.append(actionButton(question, () => fillQuestion(question, node?.id || null), 'followup-question'));
     }
@@ -190,14 +190,6 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
         pending.setAttribute('role', 'status'); pending.prepend(textElement('span', '', 'activity-indicator'));
         entry.element.append(pending);
         updatePending(entry);
-        const cached = state.explanations.get(state.project?.commit + ':' + entry.node);
-        const reference = cached?.commit === state.project?.commit && cached.reading?.version === 1
-          ? cached.reading.claims?.find(claim => claim.status === 'Verified' && claim.text === cached.summary && claim.evidence?.length) : null;
-        if (reference) {
-          const preview = textElement('aside', '', 'pending-reference');
-          preview.append(textElement('strong', '已查證的節點摘要（非本題答案）'), renderClaim(reference, cached.commit));
-          entry.element.append(preview);
-        }
       } else if (entry.status === 'failed' || entry.status === 'interrupted') {
         entry.element.append(textElement('p', entry.error), actionButton('重試回答', () => requestAnswer(entry), 'retry-answer folder-button'));
       } else {

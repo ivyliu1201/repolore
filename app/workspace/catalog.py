@@ -2,16 +2,19 @@
 from functools import partial
 import json
 
-from app.agent.explanations import PRODUCT_READING_VERSION
 from app.agent.prompt_loader import load_prompt
 from app.graph import add_features
 from app.indexer import PARSER_VERSION, index_repository, status_summary
 from app.storage import Storage
 
 
+# Overview copy can evolve without invalidating individual node explanations.
+OVERVIEW_READING_VERSION = 4
+
+
 def needs_reading_update(overview):
     version = (overview or {}).get('product_reading_version')
-    return overview is not None and (type(version) is not int or version < PRODUCT_READING_VERSION)
+    return overview is not None and (type(version) is not int or version < OVERVIEW_READING_VERSION)
 
 
 def preserve_feature_catalog(answer, snapshot, original):
@@ -96,12 +99,13 @@ class ProjectCatalog:
                 check = None
                 if upgrade:
                     original = self.overview['features']
-                    prompt += '\n' + json.dumps({'existing_features': original}, ensure_ascii=False)
+                    reference = {key: self.overview[key] for key in ('commit', 'summary', 'claims', 'risks') if key in self.overview}
+                    prompt += '\n' + json.dumps({'existing_features': original, 'existing_overview': reference}, ensure_ascii=False)
                     check = partial(preserve_feature_catalog, original=original)
                 answer = session.ask('overview', prompt, revision=revision, check_overview=check,
                                      model=model, reasoning_effort=reasoning_effort)
                 answer.update(model=session.model, reasoning_effort=session.reasoning_effort,
-                              product_reading_version=PRODUCT_READING_VERSION)
+                              product_reading_version=OVERVIEW_READING_VERSION)
                 pending = self.overview_path.with_suffix('.pending.json')
                 pending.write_text(json.dumps(answer, ensure_ascii=False), encoding='utf-8')
                 pending.replace(self.overview_path)

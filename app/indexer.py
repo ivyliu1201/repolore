@@ -6,7 +6,7 @@ from app.repository import Repository, database_path, validate_database
 from app.source_policy import MAX_FILE_BYTES, EXCLUDED_DIRS, SECRET_CONTENT, excluded_path, sensitive
 from app.parsers import parse_file, parse_python, parse_tree_sitter
 
-PARSER_VERSION = 'vue-interpolation-2'
+PARSER_VERSION = 'python-declarations-3'
 
 def index_repository(repo, database, revision=None, retry=False):
     repository = Repository(repo)

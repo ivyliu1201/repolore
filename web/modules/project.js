@@ -44,7 +44,7 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     $('.project-identity').hidden = !project;
     $('#projectSwitch').hidden = !project;
     if (project) $('#projectSwitchMenu').append($('#folderButton'));
-    else $('#folderRequirements').before($('#folderButton'));
+    else $('#emptyPage').append($('#folderButton'));
     $('#projectSwitchMenu').hidden = true; $('#projectSwitchButton').setAttribute('aria-expanded','false');
     $('#projectPath').textContent = project?.path || ''; $('#projectPath').title = project?.path || '';
     $('#folderButton').innerHTML = icon('folder') + (project ? '更換專案' : '選擇本機資料夾');
@@ -56,11 +56,14 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     const description = project?.overview?.summary || (project?.commit ? '專案介紹尚未完成。' : '首次整理完成後會自動顯示專案介紹與功能清單。');
     const introduction = description.split(/(?<=[。！？])\s*/u)[0];
     markdown($('.project-description'), introduction);
-    markdown($('#overviewFull'), description === introduction ? '' : description);
+    const fullIntroduction = project?.overview?.summary?.trim() || '';
+    markdown($('#overviewFull'), fullIntroduction);
+    $('#overviewIntroduction').hidden = !fullIntroduction;
     const analysisRisk = risk => /索引|解析器|解析不完整|靜態關係/.test(risk);
-    const productRisks = (project?.overview?.risks || []).filter(risk => !analysisRisk(risk));
-    $('#overviewRisks').replaceChildren(...productRisks.slice(1).map(risk => textElement('p', risk)));
-    $('#overviewMore').hidden = description === introduction && productRisks.length < 2;
+    const productRisks = [...new Set((project?.overview?.risks || []).map(risk => risk.trim()).filter(risk => risk && !analysisRisk(risk)))];
+    const risks = document.createElement('ul');
+    risks.append(...productRisks.map(risk => textElement('li', risk)));
+    $('#overviewRisks').replaceChildren(...(productRisks.length ? [risks] : []));
     $('#techStack').replaceChildren();
     const tech = (project?.overview?.claims || []).filter(claim => /^技術棧[／/]/.test(claim.text) && claim.evidence?.length && claim.status !== 'Unresolved');
     const colors = { python: '#326b96', java: '#a54f11', javascript: '#665900', typescript: '#2666a0', vue: '#237753', 'vue 3': '#237753', spring: '#427b22', sqlite: '#176086', postgresql: '#355f83', fastapi: '#007d70', docker: '#166ba0' };
@@ -91,11 +94,13 @@ export function createProject({ state, viewport, renderConversation, renderDetai
       else if (state.preparing) $('#cacheState').textContent = preparationStatus;
     }
     $('#coverageNotice').textContent = !project?.commit ? '' : coverage?.errors.length || coverage?.excluded.some(item => /\.(vue|py|java|[cm]?[jt]sx?)$/i.test(item.path)) ? '功能辨識不完整：部分程式未納入分析。' : project?.needs_index || coverage?.state === 'partial' || coverage?.semantic_state === 'failed' ? '分析尚未完整或版本待更新，請查看分析狀態。' : '';
-    const notice = $('#coverageNotice');
-    if (changedVersion) notice.append(textElement('p', '專案版本已更新，舊圖譜與來源定位已清除；歷史回答仍保留原版本。'));
-    if (productRisks.length) notice.append(textElement('p', productRisks[0]));
-    // Global coverage details and supplementation instructions live in the
-    // existing analysis panel; local overview risks remain visible here.
+    const hasLimitations = Boolean($('#coverageNotice').textContent || productRisks.length);
+    $('#overviewLimitations').hidden = !hasLimitations;
+    $('#overviewMore').hidden = !fullIntroduction && !hasLimitations;
+    $('#overviewMore > summary').textContent = hasLimitations ? '完整介紹與限制 · 有未確認事項' : '完整介紹與限制';
+    $('#versionNotice').textContent = changedVersion ? '版本已更新；歷史回答保留原版本。' : '';
+    // Keep the overview's limitations together; the analysis panel retains
+    // file-level diagnostics and historical indexing notes.
     renderCoverage(); if (oldCommit !== project?.commit || !state.panelOpen) renderDetails(); showScreen(state.screen, false);
     document.title = project ? project.name + ' · RepoLore' : 'RepoLore';
   }

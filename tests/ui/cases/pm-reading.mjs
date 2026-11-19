@@ -53,6 +53,7 @@ test('PM03 method reading and answer followups preserve explicit context without
   await expect(page.locator('#detailNextQuestions')).not.toContainText('輸入、輸出與主要流程');
   await expect(page.locator('#detailNextQuestions')).toContainText('在哪些條件下會失敗');
   await expect(page.locator('#detailNextQuestions')).not.toContainText('服務誰');
+  await page.locator('#detailNextQuestions > summary').click();
   await page.locator('#detailNextQuestions .detail-question').first().click();
   await expect(page.locator('.suggested-question')).toHaveCount(3);
   await expect(page.locator('.suggested-question').last()).toContainText('失敗');
@@ -69,6 +70,8 @@ test('PM03 method reading and answer followups preserve explicit context without
   await page.locator('#questionContext').click();
   await expect(page.locator('#questionContext')).toBeHidden();
   const followup = await next.locator('.followup-question').last().textContent();
+  await expect(next.locator('.followup-question').last()).toBeHidden();
+  await next.locator('summary').click();
   await next.locator('.followup-question').last().click();
   await expect(page.locator('#questionInput')).toHaveValue(followup);
   await expect(page.locator('#questionContext')).toContainText('batch_status');
@@ -81,6 +84,7 @@ test('PM03 method reading and answer followups preserve explicit context without
   await expect(page.locator('.answer-next-questions')).toHaveCount(1);
   await expect(page.locator('.agent-answer').first().locator('.answer-next-questions')).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.answer-next-questions > summary').click();
   await page.locator('.followup-question').first().scrollIntoViewIfNeeded();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath('method-followup-mobile.png') });

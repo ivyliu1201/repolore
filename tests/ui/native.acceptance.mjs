@@ -185,7 +185,9 @@ try {
     await page.getByRole('button', { name: '查看 batch_status 說明', exact: true }).click(); await idle();
     await writeFile(path.join(output, 'explanations.json'), JSON.stringify(explanations, null, 2));
     for (const heading of ['這個方法是什麼', '資料輸入', '資料輸出', '處理流程']) await expect(page.locator('#nodeExplanation')).toContainText(heading);
-    await expect(page.locator('#nodeExplanation details')).toHaveCount(0);
+    await expect(page.locator('.method-contract')).not.toHaveAttribute('open', '');
+    await page.locator('.method-contract > summary').click();
+    await expect(page.locator('.method-contract').getByRole('heading', {name:'資料輸出'})).toBeVisible();
     await page.screenshot({ path: path.join(output, 'method.png') });
     await page.locator('#flowList .evidence-button').first().click();
     await expect(page.locator('#sourceCommit')).toContainText(project.commit.slice(0, 12));

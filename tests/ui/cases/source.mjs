@@ -59,7 +59,7 @@ test('D01 D02 D05 D10 plus opens a wide dialog without losing the extended map o
   expect((await dialog.boundingBox()).width).toBeGreaterThan(900);
   expect(await dialog.evaluate(n => n.contains(document.activeElement))).toBe(true);
   await expect(page.locator('#nodeExplanation')).toContainText('處理流程');
-  await page.locator('#technicalDetails summary').click();
+  await page.locator('#technicalDetails > summary').click();
   await page.locator('.detail-body').evaluate(n => n.scrollTop = n.scrollHeight);
   const reading = await page.locator('.detail-body').evaluate(n => n.scrollTop);
   await page.locator('#viewSource').click();
@@ -92,8 +92,9 @@ test('D03 D04 D11 long explanations keep flow, limits and exact source reference
   await page.getByRole('button', { name: 'Batch status', exact: true }).click(); await expandGroups(page);
   await page.getByRole('button', { name: '查看 batch_status 說明', exact: true }).click();
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
+  await expect(page.locator('#nodeExplanation .method-contract')).not.toHaveAttribute('open', '');
+  await page.locator('#nodeExplanation .method-contract > summary').click();
   await expect(page.locator('#nodeExplanation').getByRole('heading', { name: '處理流程', exact: true })).toBeVisible();
-  await expect(page.locator('#nodeExplanation details')).toHaveCount(0);
   await expect(page.locator('#nodeExplanation')).toContainText('完整說明內容，不截斷來源與條件。'.repeat(120));
   await expect(page.locator('#detailContext')).toContainText('Batch status');
   await expect(page.locator('#nodeExplanation').getByRole('button', { name: 'service.py:1–2', exact: true })).toHaveCount(2);
@@ -128,7 +129,7 @@ test('T07 R05 R10 R11 R12 R13 source, cache, cancellation and timing regression'
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '查看 README.md 說明', exact: true }).click();
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
-  await page.locator('#technicalDetails summary').click();
+  await page.locator('#technicalDetails > summary').click();
   await page.getByRole('button', { name: '查看來源', exact: true }).click();
   await expect(page.locator('#documentContent h1')).toHaveText('批次查詢說明');
   while (await page.locator('#nextSource').isVisible()) {

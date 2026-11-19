@@ -46,12 +46,9 @@
   <section id="emptyPage" class="empty-page" hidden>
     <svg aria-hidden="true"><use href="#i-map"/></svg>
     <h1>開啟專案</h1>
-    <p>先了解專案能做什麼，再探索功能怎麼運作，或直接用自己的話提問。</p>
+    <p>選擇已有 commit 的本機 Git 資料夾。</p>
+    <p>唯讀分析已提交內容，不修改或執行專案。</p>
     <button type="button" class="folder-button" id="folderButton"><svg aria-hidden="true"><use href="#i-folder"/></svg>選擇本機資料夾</button>
-    <details id="folderRequirements">
-      <summary>可以選擇哪些資料夾？</summary>
-      <p>選擇至少儲存過一個版本（commit）的本機 Git 專案。RepoLore 唯讀分析已提交內容，不會修改或執行專案。</p>
-    </details>
   </section>
   <div id="appShell" class="app-shell" hidden>
   <nav id="mainNavigation" class="main-navigation" aria-label="專案導覽" hidden>
@@ -66,7 +63,7 @@
         <section id="mapPage" class="map-card" aria-label="功能地圖" hidden>
           <div class="project-overview">
             <div class="overview"><div class="overview-title"><h1 id="projectTitle"></h1></div><div class="overview-actions"><details id="analysisDetails"><summary>分析狀態 · <span id="projectCommit"></span></summary><div id="cacheState"></div><div id="readingState"></div><div id="languages" class="tech-list"></div><div id="coverage"></div><button type="button" id="indexButton" class="folder-button" hidden>檢查更新</button></details><button id="toggleOverview" type="button" aria-controls="overviewContent" aria-expanded="false" aria-label="展開專案資訊與技術標籤" title="展開專案資訊與技術標籤"><svg aria-hidden="true"><use href="#i-chevron"/></svg></button></div></div>
-            <div id="overviewContent"><div class="project-description"></div><details id="overviewMore"><summary>完整介紹與限制</summary><div id="overviewFull"></div><div id="overviewRisks"></div></details><div id="techStack" aria-label="技術棧"></div><div id="coverageNotice" role="status"></div></div>
+            <div id="overviewContent"><div class="project-description"></div><details id="overviewMore"><summary>完整介紹與限制</summary><section id="overviewIntroduction"><h2>專案介紹</h2><div id="overviewFull"></div></section><section id="overviewLimitations"><h2>限制與未確認</h2><div id="coverageNotice" role="status"></div><div id="overviewRisks"></div></section></details><div id="techStack" aria-label="技術棧"></div><div id="versionNotice" role="status"></div></div>
           </div>
           <div class="map-workspace" id="mapWorkspace"><div class="map-surface">
           <div class="map-heading"><nav class="breadcrumb" id="breadcrumbs" aria-label="目前位置"></nav><div class="map-actions"><div class="quick-locate"><label class="sr-only" for="quickLocate">快速定位功能或方法</label><input id="quickLocate" type="search" placeholder="搜尋功能、方法或用途" autocomplete="off" aria-controls="locateResults" aria-expanded="false" aria-keyshortcuts="Control+k Meta+k"><div id="locateResults" hidden></div></div><button type="button" id="relationsButton" class="icon-button tertiary-button" aria-label="定位選取節點" title="定位選取節點" disabled><svg aria-hidden="true"><use href="#i-fit"/></svg></button></div></div>
@@ -102,7 +99,7 @@
       <div class="detail-top"><div><p id="detailContext"></p><span id="detailKind">節點詳情</span><h2 id="detailTitle"></h2></div><button class="icon-button" id="closeDetail" aria-label="關閉詳情" title="關閉詳情（Esc）" autofocus><svg><use href="#i-close"/></svg></button><button id="askNode" type="button" class="folder-button"><svg><use href="#i-chat"/></svg>詢問此節點</button></div>
       <div class="detail-body">
         <p id="nodeStatus" role="status"></p>
-        <section id="descriptionTab" aria-label="功能說明"><p id="detailSummary"></p><div id="nodeExplanation"></div><button id="retryExplanation" type="button" hidden>重試說明</button><section id="implementationSources"><h3>實作來源</h3><p id="sourcePairingNotice" hidden>這份說明尚未逐步對應來源；以下保留可查閱的來源清單。</p><div id="flowList"></div></section><details id="technicalDetails"><summary>技術細節與來源</summary><p id="detailDescription"></p><button id="viewSource" type="button" class="folder-button">查看來源</button><div class="related-heading"><h3>相關來源</h3><span id="sourceCount"></span></div><div id="sourceList" class="source-list"></div><div id="relatedCalls"></div><div class="detail-bottom"><svg><use href="#i-branch"/></svg><span id="detailCommit"></span></div></details></section>
+        <section id="descriptionTab" aria-label="功能說明"><p id="detailSummary"></p><div id="nodeExplanation"></div><button id="retryExplanation" type="button" hidden>重試說明</button><div id="relatedCalls"></div><section id="implementationSources"><h3>實作來源</h3><p id="sourcePairingNotice" hidden>這份說明尚未逐步對應來源；以下保留可查閱的來源清單。</p><div id="flowList"></div></section><details id="technicalDetails"><summary>技術細節與來源</summary><p id="detailDescription"></p><button id="viewSource" type="button" class="folder-button">查看來源</button><div class="related-heading"><h3>相關來源</h3><span id="sourceCount"></span></div><div id="sourceList" class="source-list"></div><p id="nodeGeneration" class="feature-generation"></p><div class="detail-bottom"><svg><use href="#i-branch"/></svg><span id="detailCommit"></span></div></details></section>
       </div>
     </dialog>
   </div>

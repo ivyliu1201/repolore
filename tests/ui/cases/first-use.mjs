@@ -1,21 +1,14 @@
 import { test, expect } from '../runtime.mjs';
 import { indexedProject, mockNodeExplanations, openFeatureReading } from '../helpers.mjs';
 
-test('first visit explains what a project opens and reveals folder requirements on demand', async ({ page }) => {
+test('first visit restores the concise original folder selection screen', async ({ page }) => {
   await page.route('**/api/project', route => route.fulfill({ json: { project: null } }));
   await page.goto('/');
   const landing = page.locator('#emptyPage');
-  const requirements = landing.locator('details');
-  await expect(landing).toContainText('功能怎麼運作');
-  await expect(requirements.locator('p')).toBeHidden();
+  await expect(landing.locator('p')).toHaveText(['選擇已有 commit 的本機 Git 資料夾。', '唯讀分析已提交內容，不修改或執行專案。']);
+  await expect(landing.locator('details')).toHaveCount(0);
   await page.getByRole('button', { name: '選擇本機資料夾' }).focus();
-  await page.keyboard.press('Tab');
-  await expect(requirements.locator('summary')).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(requirements.locator('p')).toContainText('commit');
-  await expect(requirements.locator('p')).toContainText('唯讀分析已提交內容');
-  await page.keyboard.press('Enter');
-  await expect(requirements.locator('p')).toBeHidden();
+  await expect(page.getByRole('button', { name: '選擇本機資料夾' })).toBeFocused();
 });
 
 test('cancelling the first folder picker leaves a clear way to start again', async ({ page }) => {
@@ -126,7 +119,7 @@ for (const width of [1440, 390]) test('U03 U04 real HTTP progress survives reloa
   await page.screenshot({ path: info.outputPath('answer-mobile.png') });
 });
 
-test('U05 validated context is readable while waiting and technical claims stay expandable', async ({ page }) => {
+test('U05 waiting shows progress without cached content and completed technical claims stay expandable', async ({ page }) => {
   const project = await indexedProject(page), feature = project.nodes.find(n => n.type === 'Feature');
   const claim = { text: '確認選取資料後再保存。', status: 'Verified', label: '程式來源已查證', evidence: [{ path: 'service.py', start: 1, end: 2 }] };
   const technical = { ...claim, text: '技術細節／batch_status 回傳 ready。' };
@@ -145,12 +138,15 @@ test('U05 validated context is readable while waiting and technical claims stay 
   await page.locator('#questionInput').fill('這個功能如何運作？');
   await page.locator('#questionInput').press('Enter');
   try {
-    await expect(page.locator('.pending-reference')).toContainText('已查證的節點摘要（非本題答案）');
-    await expect(page.locator('.pending-reference')).toContainText(claim.text);
-    await page.locator('.pending-reference .claim-evidence > summary').click();
-    await expect(page.locator('.pending-reference .evidence-excerpt')).toContainText('def batch_status');
+    await expect(page.locator('.pending-answer')).toBeVisible();
+    await expect(page.locator('.agent-answer .answer-elapsed')).toContainText('已用');
+    await expect(page.locator('.pending-reference')).toHaveCount(0);
+    await expect(page.locator('.agent-answer .answer-summary')).toHaveCount(0);
+    await expect(page.locator('.agent-answer')).not.toContainText(claim.text);
+    await expect(page.locator('.agent-answer')).not.toContainText('非本題答案');
   } finally { finish(); }
   await expect(page.locator('.pending-answer')).toHaveCount(0);
+  await expect(page.locator('.agent-answer .answer-summary')).toContainText(claim.text);
   await expect(page.locator('.agent-answer .technical-claim .answer-point')).toBeHidden();
   await page.locator('.agent-answer .technical-claim > summary').click();
   await expect(page.locator('.agent-answer .technical-claim .answer-point')).toBeVisible();

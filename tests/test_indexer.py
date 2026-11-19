@@ -2,6 +2,59 @@ from app.indexer import index_repository
 from app.storage import Storage
 
 
+def test_python_declaration_upgrade_preserves_graph_overview_and_explanation_cache(repository):
+    import json
+    from app.web_worker import WebProject
+    from tests.support.fake_backend import Backend
+
+    repo, database, write, commit, _ = repository
+    write('service.py', "def batch_status():\n    return 'ready'\nclass Worker:\n    def run(self):\n        return batch_status()\n")
+    revision = commit()
+    backend = Backend()
+    project = WebProject(repo, database, backend)
+    try:
+        original = project.dispatch({'action': 'index'})['project']
+        requests = [{'action': 'explain', 'node': item['id'], 'commit': revision} for item in original['nodes']
+                    if item['type'] == 'Feature' or item['name'] == 'batch_status']
+        explanations = [project.dispatch(request) for request in requests]
+        saved_path = project.explanations_path
+    finally:
+        project.close()
+    # Recreate a persisted Python index from before declaration metadata existed.
+    with Storage(database) as store:
+        legacy = store.snapshot(str(repo.resolve()), revision)
+        legacy['parser_version'] = 'vue-interpolation-2'
+        for item in [*legacy['nodes'], *legacy['files']['service.py']['nodes']]:
+            item.pop('declaration', None)
+        store.save(legacy)
+    saved = json.loads(saved_path.read_text(encoding='utf-8'))
+    for item in saved:
+        item['metadata']['parser'] = 'vue-interpolation-2'
+        item['metadata']['node'].pop('declaration', None)
+    saved_path.write_text(json.dumps(saved, ensure_ascii=False), encoding='utf-8')
+    calls = len(backend.calls)
+    reopened = WebProject(repo, database, backend)
+    try:
+        assert reopened.project()['needs_index']
+        upgraded = reopened.dispatch({'action': 'index'})['project']
+        assert not upgraded['needs_index']
+        assert upgraded['coverage']['parsed_files'] == 1
+        assert upgraded['overview'] == original['overview']
+        assert [item['id'] for item in upgraded['nodes']] == [item['id'] for item in original['nodes']]
+        assert upgraded['edges'] == original['edges']
+        assert {item['qualified']: item.get('declaration') for item in upgraded['nodes'] if item['type'] == 'Symbol'} == {
+            'batch_status': 'function_definition', 'Worker': 'class_declaration', 'Worker.run': 'method_definition',
+        }
+        assert [reopened.dispatch(request) for request in requests] == explanations
+        assert not any(item.get('needs_style_refresh') for item in
+                       reopened.dispatch({'action': 'prepare', 'commit': revision, 'cached_only': True})['answers'])
+        assert len(backend.calls) == calls
+        reopened.dispatch({'action': 'index'})
+        assert len(backend.calls) == calls
+    finally:
+        reopened.close()
+
+
 def test_python_indexes_commit_not_dirty_files_and_persists(repository):
     repo, database, write, commit, git = repository
     write("service.py", "def batch_status():\n    return 'ready'\n")

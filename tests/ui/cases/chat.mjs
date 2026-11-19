@@ -2,6 +2,12 @@ import { test, expect } from '../runtime.mjs';
 import { projectAction, mockNodeExplanations, selectModel, indexedProject, expandGroups } from '../helpers.mjs';
 
 test('A01 A03 busy reload reconnects history once and preserves editable draft', async ({ page }) => {
+  const project = await indexedProject(page), feature = project.nodes.find(node => node.type === 'Feature');
+  const cachedSummary = '功能既有摘要，不是新問題的答案。';
+  const claim = { text: cachedSummary, status: 'Verified', evidence: [{ path: 'service.py', start: 1, end: 2 }] };
+  await mockNodeExplanations(page, route => route.fulfill({ json: { answer: {
+    commit: project.commit, summary: cachedSummary, claims: [claim], reading: { version: 1, claims: [claim] }, risks: [],
+  } } }));
   await page.goto('/');
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
@@ -11,15 +17,23 @@ test('A01 A03 busy reload reconnects history once and preserves editable draft',
   await page.locator('#questionInput').fill('先讀歷史');
   await page.locator('#questionInput').press('Enter');
   await expect(page.locator('.send-button')).toBeEnabled({ timeout: 90000 });
+  await page.locator('[data-screen="map"]').click();
+  await page.getByRole('button', { name: feature.name, exact: true }).click();
+  await expect(page.locator('#featureDescription')).toContainText(cachedSummary);
+  await page.locator('#featureFlow .flow-ask').click();
   await page.locator('#questionInput').fill('重整等待並讀取來源');
   await page.locator('#questionInput').press('Enter');
   await expect(page.locator('.pending-answer')).toBeVisible();
+  await expect(page.locator('.pending-reference')).toHaveCount(0);
+  await expect(page.locator('.agent-answer').last()).not.toContainText(cachedSummary);
   await expect(page.locator('#questionInput')).toBeEnabled();
   await page.locator('#questionInput').fill('下一題草稿');
   await page.reload();
   await expect(page.locator('#questionPage')).toBeVisible();
   await expect(page.locator('.user-question')).toHaveCount(2);
   await expect(page.locator('.pending-answer')).toHaveCount(1);
+  await expect(page.locator('.pending-reference')).toHaveCount(0);
+  await expect(page.locator('.agent-answer').last()).not.toContainText(cachedSummary);
   await expect(page.locator('#questionInput')).toHaveValue('下一題草稿');
   await expect(page.locator('.send-button')).toBeDisabled();
   await expect(page.locator('.pending-answer')).toHaveCount(0, { timeout: 20000 });

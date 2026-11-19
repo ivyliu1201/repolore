@@ -35,7 +35,7 @@ HTTP 層驗證 loopback 來源並轉換請求。協調器依專案工作階段�
 | HTTP 端點與工作排程 | `app/workspace/http.py` 管同源、安全標頭、明列靜態資產與錯誤映射；`coordinator.py` 管專案切換、工作身分、取消與前景優先。 | `tests/test_web.py`、`tests/test_conversations.py` |
 | 本機／Docker 程序傳輸 | `app/web_bridge.py` 共用 stdin/stdout JSON 及 Docker 容器生命週期；`app/workspace/native.py` 管原生 worker 與同專案鎖；`windows_job.py` 回收子程序。 | `tests/test_windows_desktop.py`、`tests/test_performance.py` |
 | Worker 協定與專案操作 | `app/web_worker.py` 解析 JSON、CLI 旗標與讀取模式；`app/workspace/project.py` 組裝專案操作、工作階段與能力協商。 | `tests/test_web.py`、`tests/test_explanation_batches.py` |
-| 索引與概述的發布、恢復 | `app/workspace/catalog.py` 對齊快照與概述，發布時原子替換概述；失敗恢復前一有效版本。`app/indexer.py` 負責增量解析、快照與覆蓋摘要。 | `tests/test_index_reuse.py`、`tests/test_updates.py` |
+| 索引與概述的發布、恢復 | `app/workspace/catalog.py` 對齊快照與概述，發布時原子替換概述；失敗恢復前一有效版本。概述閱讀版本獨立於節點說明，同 commit 更新介紹保留功能身分與來源，不使既有節點說明失效。`app/indexer.py` 負責增量解析、快照與覆蓋摘要。 | `tests/test_index_reuse.py`、`tests/test_updates.py`、`tests/test_web.py` |
 | 已提交來源、語言與圖譜 | `app/repository.py` 讀提交樹與 blob；`source_policy.py` 過濾路徑及敏感內容；`app/parsers/` 解析語言；`app/graph.py` 建立節點及可查證關係。 | `tests/test_indexer.py`、`tests/test_languages.py` |
 | 讀檔、符號搜尋與引用 | `app/source_tools.py` 共用固定版本、行號範圍及證據紀錄；`app/tools.py` 將六項查詢包成 stdio MCP。`app/workspace/readers.py` 獨立讀取來源與 SQLite 對話。 | `tests/test_tools.py`、`tests/test_runtime_policy.py` |
 | 問答、模型與登入 | `app/agent/session.py` 管索引版本、模型回合、修正與保存順序；`codex_backend.py` 管 SDK start／resume／close；`models.py` 讀模型目錄；`cli_runtime.py` 定位本機 CLI 與可用登入環境。 | `tests/test_agent.py`、`tests/test_models.py`、`tests/test_reasoning.py` |

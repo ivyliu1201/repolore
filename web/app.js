@@ -42,7 +42,7 @@ const { renderDetails, loadExplanation, explainNode, refreshExplanation, prepare
   askQuestion: question => openQuestion(question) });
 const { loadNodeSource, loadSource, appendSource, renderSource } = createSource({ state, api, runBusy: runSource, notify, showScreen });
 const { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, resumeConversation, newConversation } = createChat({ state, getPreparationTurn: () => preparation.currentTurn, api,
-  runBusy, applyProject, notify, titleOf, renderAnswer, renderClaim, showImpact: entry => showImpact(entry), showAnswerNode });
+  runBusy, applyProject, notify, titleOf, renderAnswer, showImpact: entry => showImpact(entry), showAnswerNode });
 const { renderGraph, refreshFlow, focusNode, revealSelection, rememberMap, locateNode } = createGraph({ state, diagram, viewport,
   features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, renderClaim,
   askQuestion: id => { state.selected = id; openQuestion(); }, returnToAnswer, preparation, refreshExplanation });
@@ -183,13 +183,15 @@ function chooseNode(id) {
     } else focusNode(id);
   });
 }
-function openDetails(id) {
+function openDetails(id, callGroup) {
   const node = state.nodes.get(id); if (id && !node) return;
   if (node?.type === 'Feature') { chooseNode(id); return; }
   if (!panel.open) {
+    $('#relatedCalls').removeAttribute('data-node');
     state.detailReturnFocus = document.activeElement;
     state.mapScroll = [viewport.scrollLeft, 0]; state.mapPageScroll = window.scrollY;
     state.detailTrigger = id || 'project';
+    state.detailReturnGroup = document.activeElement?.dataset.callGroup;
     state.detailFromSupplementary = document.activeElement?.classList.contains('supplementary-node');
   }
   state.selected = id; state.panelOpen = true; state.detailScroll = 0;
@@ -197,6 +199,10 @@ function openDetails(id) {
   $('#technicalDetails').open = false; renderDetails(); panel.hidden = false;
   if (!panel.open) panel.showModal();
   $('.detail-body').scrollTop = 0; $('#closeDetail').focus({ preventScroll: true });
+  if (callGroup) {
+    const group = $$('#relatedCalls details').find(item => item.dataset.callGroup === callGroup);
+    if (group) { group.open = true; group.querySelector('summary').focus(); }
+  }
   if (node) explainNode(node);
 }
 function closePanel() {
@@ -204,6 +210,10 @@ function closePanel() {
   requestAnimationFrame(() => {
     viewport.scrollTo(...state.mapScroll); window.scrollTo(0, state.mapPageScroll);
     if (state.detailReturnFocus?.isConnected) { state.detailReturnFocus.focus({ preventScroll: true }); return; }
+    if (state.detailReturnGroup) {
+      const more = $$('.graph-node .call-more').find(item => item.closest('.graph-node').dataset.node === state.detailTrigger && item.dataset.callGroup === state.detailReturnGroup);
+      if (more) { more.focus({preventScroll:true}); return; }
+    }
     $$(state.detailFromSupplementary ? '.supplementary-node' : '.node-explain,.catalog-explain').find(button => button.dataset.explain === state.detailTrigger && button.getClientRects().length)?.focus({ preventScroll: true });
   });
 }

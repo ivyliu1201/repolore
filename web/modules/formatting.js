@@ -41,8 +41,21 @@ export function markdown(container, value, firstLine = 1) {
   }
 }
 export function uniqueEvidence(items) { return [...new Map(items.map(item => [[item.path, item.start, item.end].join(':'), item])).values()]; }
+export function readingClaims(answer) {
+  const grouped = new Map();
+  for (const claim of answer?.reading?.claims || answer?.claims || []) {
+    const key = JSON.stringify([claim.text.trim(), claim.status, claim.kind, claim.label, Boolean(claim.flow)]);
+    const prior = grouped.get(key);
+    if (prior) prior.evidence = uniqueEvidence([...prior.evidence, ...(claim.evidence || [])]);
+    else grouped.set(key, { ...claim, evidence: [...(claim.evidence || [])] });
+  }
+  return [...grouped.values()];
+}
 export function flowText(text) { return text.replace(/^流程／/, '').replace(/^\s*[0-9０-９]+(?:[.．](?![0-9０-９])|[、)）])\s*/, ''); }
 export function summaryHasFlow(summary) { return /(?:\*\*|#{1,6}\s*)[^\n]*流程|^\s*\d+[.、]\s+/m.test(summary); }
+export function summaryStatements(summary = '') {
+  return new Set([summary.trim(), ...summary.split(/\n|(?<=[。！？])\s*/u).map(line => line.trim())]);
+}
 export function claimLabel(claim) {
   const kinds = { code: '程式依據', mixed: '程式與文件依據', document: '文件依據', inferred: '推論', unresolved: '待確認' };
   return kinds[claim.kind] || (claim.status === 'Unresolved' ? '待確認' : claim.status === 'Inferred' ? '推論' :
@@ -60,7 +73,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     const block = textElement('section', '', 'answer-point');
     if (includeText) {
       const body = document.createElement('div');
-      const section = !claim.flow && claim.text.match(/^(舉例|生效條件|其他使用者|影響範圍|失敗情況|判斷依據|程式已實作|文件約定)／([\s\S]+)$/);
+      const section = !claim.flow && claim.text.match(/^(舉例|生效條件|拒絕條件|其他使用者|影響範圍|失敗情況|輸入驗證失敗|實際寫入失敗|判斷依據|程式已實作|文件約定)／([\s\S]+)$/);
       if (section) block.append(textElement('h4', section[1], 'claim-heading'));
       markdown(body, claim.flow ? flowText(claim.text) : section ? section[2] : claim.text); block.append(body);
     }
@@ -122,10 +135,13 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     const concise = /(?:三|3)[^。？！\n]{0,16}(?:步|點)/.test(question) && answer.recommendations?.length === 3;
     const citations = new Map();
     const summary = document.createElement('div'); summary.className = 'answer-summary'; markdown(summary, answer.summary); container.append(summary);
-    const allClaims = answer.reading?.claims || answer.claims || [];
-    const inSummary = claim => answer.summary.includes(claim.text.trim());
+    const allClaims = readingClaims(answer);
+    const summaryLines = summaryStatements(answer.summary);
+    const inSummary = claim => summaryLines.has(claim.text.trim());
     const claims = allClaims.filter(claim => !inSummary(claim));
-    for (const claim of allClaims.filter(inSummary)) container.append(renderClaim(claim, answer.commit, false, citations));
+    const matched = allClaims.filter(inSummary);
+    for (const claim of matched.filter(claim => claim.status === 'Inferred'))
+      container.append(renderClaim(claim, answer.commit, false, citations));
     const points = claims.filter(claim => claim.status !== 'Unresolved');
     let flowList = null, claimGroup = null, groupHeading = null;
     for (const claim of (concise ? [] : points)) {
@@ -154,7 +170,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
         }
       }
     }
-    const risks = [...new Set([...(answer.risks || []), ...claims.filter(claim => claim.status === 'Unresolved').map(claim => claim.text)])];
+    const risks = [...new Set([...(answer.risks || []), ...allClaims.filter(claim => claim.status === 'Unresolved').map(claim => claim.text)])];
     const riskSection = textElement('section', '', 'answer-risks');
     if (risks.length) { riskSection.append(textElement('h3', '限制與待確認')); const list = document.createElement('ul'); risks.forEach(risk => list.append(textElement('li', risk))); riskSection.append(list); }
     const scope = document.createDocumentFragment();
@@ -203,6 +219,9 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     if (risks.length) container.append(riskSection);
     const details = document.createElement('details'); details.append(textElement('summary', '來源與完整分析'));
     details.append(textElement('p', 'commit ' + answer.commit.slice(0, 12), 'version'));
+    for (const claim of matched.filter(claim => claim.status !== 'Inferred')) details.append(renderClaim(claim, answer.commit, false, citations));
+    for (const claim of claims.filter(c => c.status === 'Unresolved' && c.evidence?.length))
+      details.append(renderClaim(claim, answer.commit, true, citations));
     for (const claim of (concise ? points : [])) details.append(renderClaim(claim, answer.commit, true, citations));
     if (concise) {
       for (const candidate of answer.candidates || []) details.append(renderClaim({ text: candidate.path + ' · ' + candidate.classification + ' · ' + candidate.reason, evidence: candidate.evidence }, answer.commit, true, citations));

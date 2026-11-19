@@ -8,7 +8,7 @@ test('A04 A14 reading restoration and single switch entry work at five viewport 
   await page.locator('#quickLocate').fill('batch_status');
   await page.locator('#locateResults button').first().click();
   await page.locator('.graph-node.selected .node-explain').click();
-  await page.locator('#technicalDetails summary').click();
+  await page.locator('#technicalDetails > summary').click();
   await page.locator('#viewSource').click();
   await expect(page.locator('#sourceCode')).toContainText('batch_status');
   await page.reload();
@@ -34,7 +34,7 @@ test('A04 A14 reading restoration and single switch entry work at five viewport 
   await expect(page.locator('#leaveButton')).toBeHidden();
 });
 
-test('P17 product overview keeps purpose and gaps visible while technology starts collapsed', async ({ page }) => {
+test('P17 product overview keeps purpose visible while detail and technology start collapsed', async ({ page }) => {
   await page.goto('/');
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
@@ -134,6 +134,9 @@ test('T02 R03 two pages, integrated overview and evidence-backed badges', async 
   await expect(page.locator('#techStack .badge-name')).toHaveText(['Vue 3', 'TypeScript', 'Vite', 'Cloudflare Pages']);
   await expect(page.locator('#techStack .badge-category')).toHaveText(['前端', '前端', '前端', '前端']);
   await expect(page.locator('#coverageNotice')).toContainText('部分程式未納入分析');
+  await expect(page.locator('#coverageNotice')).toBeHidden();
+  await expect(page.locator('#overviewMore > summary')).toContainText('有未確認事項');
+  await page.locator('#overviewMore > summary').click();
   await expect(page.locator('#coverageNotice')).toBeVisible();
   // §17 replaces the former one-row technology preview with default collapse.
   project.overview.claims.push({ text: '技術棧／後端：Python、Java、Spring Boot、FastAPI、PostgreSQL、SQLite、Docker。', status: 'Verified', evidence: [{ path: 'README.md', start: 1, end: 2 }] });
@@ -149,6 +152,43 @@ test('T02 R03 two pages, integrated overview and evidence-backed badges', async 
   await expect(page.locator('#techStack .badge-name').last()).toBeVisible();
   await page.locator('#toggleOverview').click();
   await expect(page.locator('#techStack')).toBeHidden();
+});
+
+test('PM18 overview preserves the complete product introduction and groups limitations', async ({ page }, info) => {
+  const project = await indexedProject(page);
+  const introduction = '協助使用者理解專案。';
+  const details = '\n\n使用者可以先選擇功能，了解操作流程，再查閱方法及來源。\n\n遇到問題時可在原有脈絡中提問，並回到對應來源確認答案。';
+  const risk = 'App.vue 不在可讀來源內，無法確認後端能力是否接入主畫面。';
+  project.overview.summary = introduction + details;
+  project.overview.risks = [risk, risk, '目前僅能確認已提交版本。'];
+  project.coverage.excluded.push({ path: 'frontend/App.vue', reason: '受控排除情境' });
+  await page.route('**/api/project', route => route.fulfill({ json: { project } }));
+  await page.goto('/');
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
+  await expect(page.locator('.project-description')).toHaveText(introduction);
+  const disclosure = page.locator('#overviewMore > summary');
+  await expect(disclosure).toContainText('有未確認事項');
+  await expect(page.locator('#overviewRisks')).toBeHidden();
+  await disclosure.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#overviewIntroduction h2')).toHaveText('專案介紹');
+  await expect(page.locator('#overviewLimitations h2')).toHaveText('限制與未確認');
+  await expect(page.locator('#overviewFull p')).toHaveText((introduction + details).split('\n\n'));
+  await expect(page.locator('#overviewFull p')).toHaveCount(3);
+  await expect(page.locator('.project-description')).toBeHidden();
+  await expect(page.locator('#overviewRisks li')).toHaveText([risk, '目前僅能確認已提交版本。']);
+  await expect(page.locator('#overviewLimitations #coverageNotice')).toBeVisible();
+  await expect(page.locator('#overviewContent > #coverageNotice')).toHaveCount(0);
+  await expect(page.locator('#versionNotice')).toBeEmpty();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.locator('#overviewLimitations').scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath('overview-limitations-' + width + '.png') });
+  }
+  await disclosure.click();
+  await expect(page.locator('.project-description')).toHaveText(introduction);
+  await expect(page.locator('.project-description')).toBeVisible();
 });
 
 test('U01 S06 S07 S09 collapsible overview, left navigation and zoom scale', async ({ page }) => {

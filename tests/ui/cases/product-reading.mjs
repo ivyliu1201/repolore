@@ -56,7 +56,7 @@ test('R06 common toolbar actions have named icons', async ({ page }) => {
   expect(await page.evaluate(async () => {
     const { nodeTypeLabel } = await import('/modules/dom.js');
     return [{type:'Symbol',kind:'class'}, {type:'Symbol',kind:'method'}, {type:'Symbol'}].map(nodeTypeLabel);
-  })).toEqual(['類別', '方法', '程式符號']);
+  })).toEqual(['類別', '方法', '種類未辨識']);
 });
 
 test('R03 adjacent semantic claims share a heading while preserving order and source pairs', async ({ page }) => {

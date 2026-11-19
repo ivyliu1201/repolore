@@ -3,6 +3,65 @@ from app.storage import Storage
 import pytest
 
 
+def test_python_declarations_follow_ast_scope_for_classes_functions_and_methods():
+    from app.parsers.python import parse_python
+
+    source = '''from dataclasses import dataclass
+def standalone():
+    def inner():
+        pass
+    class Local:
+        def run(self):
+            pass
+async def asynchronous():
+    pass
+@dataclass
+class Worker:
+    def run(self):
+        def nested():
+            pass
+        async def nested_async():
+            pass
+    async def run_async(self):
+        pass
+    @staticmethod
+    def static_run():
+        pass
+    @classmethod
+    def class_run(cls):
+        pass
+    def test_ready(self):
+        pass
+    if True:
+        def conditional(self):
+            pass
+    class Nested:
+        async def run(self):
+            pass
+'''
+    result = parse_python('worker.py', source)
+    assert {item['qualified']: item.get('declaration') for item in result['nodes']} == {
+        'standalone': 'function_definition',
+        'standalone.inner': 'function_definition',
+        'standalone.Local': 'class_declaration',
+        'standalone.Local.run': 'method_definition',
+        'asynchronous': 'function_definition',
+        'Worker': 'class_declaration',
+        'Worker.run': 'method_definition',
+        'Worker.run.nested': 'function_definition',
+        'Worker.run.nested_async': 'function_definition',
+        'Worker.run_async': 'method_definition',
+        'Worker.static_run': 'method_definition',
+        'Worker.class_run': 'method_definition',
+        'Worker.test_ready': 'method_definition',
+        'Worker.conditional': 'method_definition',
+        'Worker.Nested': 'class_declaration',
+        'Worker.Nested.run': 'method_definition',
+    }
+    assert next(item for item in result['nodes'] if item['qualified'] == 'Worker')['type'] == 'DataModel'
+    assert next(item for item in result['nodes'] if item['qualified'] == 'Worker.test_ready')['type'] == 'Test'
+
+
 def test_spring_api_and_local_call_have_source_locations(repository):
     repo, database, write, commit, _ = repository
     write("src/BatchController.java", '''package example;

@@ -1,5 +1,83 @@
 import { test, expect } from '../runtime.mjs';
-import { indexedProject, mockNodeExplanations } from '../helpers.mjs';
+import { indexedProject, mockNodeExplanations, expandGroups } from '../helpers.mjs';
+import { featurePreview, nodePreview } from '../../../web/modules/graph-data.js';
+import { nodeTypeLabel } from '../../../web/modules/dom.js';
+
+test('PM-G07 node labels use real parser declarations and retain unknown fallback', () => {
+  const declarations = ['function_declaration', 'generator_function_declaration', 'variable_declarator',
+    'method_definition', 'method_declaration', 'constructor_declaration', 'class_declaration',
+    'interface_declaration', 'enum_declaration', 'component', 'unknown'];
+  expect(declarations.map(declaration => nodeTypeLabel({ type: 'Symbol', declaration }))).toEqual([
+    '函式', '函式', '函式', '方法', '方法', '建構子', '類別', '介面', '列舉', '元件', '種類未辨識',
+  ]);
+  expect(nodeTypeLabel({ type: 'Symbol', declaration: 'class_declaration', kind: 'method' })).toBe('類別');
+  expect(nodeTypeLabel({ type: 'Symbol', kind: 'method' })).toBe('方法');
+  expect(nodeTypeLabel({ type: 'Symbol', name: 'looksLikeAFunction' })).toBe('種類未辨識');
+  expect(nodeTypeLabel({ type: 'DataModel', declaration: 'interface_declaration' })).toBe('資料模型');
+});
+
+test('PM-G05 previews use supported current purpose and never infer purpose from names', () => {
+  expect(featurePreview(null)).toBe('');
+  expect(featurePreview('一次儲存多筆收支；表單清空為文件支持，畫面實作未確認。')).toBe('一次儲存多筆收支。畫面實作待確認。');
+  const documented = '比較收入與支出；圖表與摘要均為文件支持，畫面實作未確認。';
+  expect(featurePreview(documented)).toBe(documented);
+  const longDescription = '查看這個月的收支。' + '報表依日期排列各項金額。'.repeat(8) + '僅能查詢有權限的帳戶。';
+  expect(featurePreview(longDescription)).toBe('查看這個月的收支。僅能查詢有權限的帳戶。');
+  const node = { id: 'method', type: 'Symbol', name: 'batch_status', path: 'service.py', description: 'batch_status' };
+  const purpose = '讀取目前批次狀態。';
+  const answer = { commit: 'current', summary: '**這個方法是什麼**\n' + purpose + '\n\n**資料輸入**\n沒有參數。',
+    claims: [{ text: purpose, status: 'Verified', evidence: [{ path: 'service.py', start: 1, end: 2 }] }] };
+  expect(nodePreview(node, answer, 'current')).toBe(purpose);
+  expect(nodePreview(node, { ...answer, summary: '**這個方法是什麼**\n' + purpose + '沒有執行背景工作。' }, 'current')).toBe(purpose);
+  expect(nodePreview(node, answer, 'other')).toBe('用途尚待確認，點開查看來源與說明。');
+  expect(nodePreview(node, { ...answer, claims: [{ ...answer.claims[0], status: 'Inferred' }] }, 'current')).toBe('用途尚待確認，點開查看來源與說明。');
+  expect(nodePreview(node, { ...answer, claims: [{ ...answer.claims[0], evidence: [] }] }, 'current')).toBe('用途尚待確認，點開查看來源與說明。');
+  expect(nodePreview({ ...node, description: '回傳批次是否就緒。' }, null, 'current')).toBe('回傳批次是否就緒。');
+  expect(nodePreview({ ...node, description: 'function batch_status' }, null, 'current')).toBe('用途尚待確認，點開查看來源與說明。');
+  const declaration = { ...node, line:1, end_line:2 };
+  const behavior = { text:'將狀態寫入回應。', status:'Verified', evidence:[{path:'service.py', start:2, end:2}] };
+  expect(nodePreview(declaration, { ...answer, claims:[behavior] }, 'current')).toBe(behavior.text);
+  expect(nodePreview(declaration, { ...answer, summary:'會寫入交易。', claims:[{ ...behavior, text:'不會寫入交易。' }] }, 'current')).toBe('不會寫入交易。');
+  const routeClaim = { ...behavior, text:'流程／驗證傳入的請求。', evidence:[{path:'service.py', start:1, end:3}] };
+  expect(nodePreview({ ...declaration, type:'API' }, { ...answer, claims:[routeClaim] }, 'current')).toBe('驗證傳入的請求。');
+  for (const evidence of [[{path:'other.py',start:1,end:2}], [{path:'service.py',start:2,end:4}]]) {
+    expect(nodePreview(declaration, { ...answer, claims:[{...behavior,evidence}] }, 'current')).toContain('用途尚待確認');
+  }
+});
+
+test('PM-G06 method purpose is readable before opening from graph and search', async ({ page }) => {
+  const project = await indexedProject(page), method = project.nodes.find(node => node.name === 'batch_status');
+  const feature = project.nodes.find(node => node.type === 'Feature' && node.path === method.path);
+  const purpose = '讀取批次目前狀態，供畫面判斷是否就緒。';
+  const evidence = [{ path: method.path, start: method.line, end: method.end_line }];
+  await mockNodeExplanations(page, route => {
+    const isMethod = route.request().postDataJSON().node === method.id;
+    const summary = isMethod ? '**這個方法是什麼**\n' + purpose + '\n\n**資料輸入**\n沒有參數。' : '既有節點說明。';
+    return route.fulfill({ json: { answer: { commit: project.commit, summary, claims: isMethod ? [{ text: purpose, status: 'Verified', evidence }] : [], evidence, risks: [] } } });
+  });
+  await page.goto('/');
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
+  await page.getByRole('button', { name: feature.name, exact: true }).click();
+  await expandGroups(page);
+  const card = page.locator('.graph-node').filter({ has: page.getByRole('button', { name: method.name, exact: true }) });
+  await expect(card.locator('.node-purpose')).toHaveText(purpose);
+  await expect(page.locator('#detailPanel')).toBeHidden();
+  await expect(page.locator('.group-heading')).toContainText(['原始碼檔案', '函式']);
+  const requests = [];
+  page.on('request', request => { if (/\/api\/(ask|explain|prepare|index)$/.test(request.url())) requests.push(request.url()); });
+  await page.locator('#quickLocate').fill('畫面判斷');
+  await expect(page.locator('#locateResults .locate-purpose')).toHaveText([purpose]);
+  await expect(page.locator('#locateResults .locate-meta')).toContainText(method.path);
+  await page.locator('#quickLocate').press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(card.locator('.node-select')).toBeFocused();
+  await card.locator('.node-explain').click();
+  await expect(page.locator('#detailTitle')).toHaveText(method.name);
+  await page.keyboard.press('Escape');
+  await expect(card.locator('.node-explain')).toBeFocused();
+  expect(requests).toEqual([]);
+  expect((await (await page.request.get('/api/project')).json()).project.edges).toEqual(project.edges);
+});
 
 test('PM-G01 legacy feature offers a readable next step without promising a flow', async ({ page }, info) => {
   const project = await indexedProject(page), feature = project.nodes.find(node => node.type === 'Feature');

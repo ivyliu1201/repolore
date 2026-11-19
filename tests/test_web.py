@@ -234,13 +234,20 @@ def test_reopen_repairs_legacy_question_failure_state_from_saved_overview(reposi
 
 
 @pytest.mark.parametrize(('invalid', 'old_parser'), [(False, False), (True, False), (False, True)])
-def test_old_overview_reading_upgrade_preserves_feature_identity_and_warm_cache(repository, monkeypatch, invalid, old_parser):
-    from app.agent.explanations import PRODUCT_READING_VERSION
+@pytest.mark.parametrize('old_version', [None, 2, 3])
+def test_old_overview_reading_upgrade_preserves_feature_identity_and_warm_cache(repository, monkeypatch, invalid, old_parser, old_version):
+    from app.workspace.catalog import OVERVIEW_READING_VERSION
     from app.storage import Storage
     project, sha = prepare(repository)
     original = project.dispatch({'action': 'index'})['project']
+    explanation_requests = [{'action': 'explain', 'node': node['id'], 'commit': sha}
+                            for node in original['nodes'] if node['type'] in {'Feature', 'Symbol'}]
+    explanations = [project.dispatch(request) for request in explanation_requests]
     old = dict(original['overview'])
-    del old['product_reading_version']
+    if old_version is None:
+        del old['product_reading_version']
+    else:
+        old['product_reading_version'] = old_version
     project.overview_path.write_text(json.dumps(old), encoding='utf-8')
     project.close()
     def unexpected_index(*args, **kwargs):
@@ -256,7 +263,10 @@ def test_old_overview_reading_upgrade_preserves_feature_identity_and_warm_cache(
     class Rewrite(Backend):
         def run(self, mode, question, tools):
             answer = super().run(mode, question, tools)
-            assert old['features'][0]['name'] in question
+            provided = json.loads(question.splitlines()[-1])
+            assert provided['existing_features'] == old['features']
+            assert provided['existing_overview'] == {key: old[key] for key in ('commit', 'summary', 'claims', 'risks')}
+            answer['summary'] = '提供批次狀態查詢。\n\n需要知道目前狀態時，呼叫端可發出查詢並取得 ready 結果。'
             feature = answer['features'][0]
             feature['description'] = '查看這次批次作業是否已就緒。'
             feature['evidence'][0] = {'path': 'service.py', 'start': 2, 'end': 2}
@@ -280,13 +290,38 @@ def test_old_overview_reading_upgrade_preserves_feature_identity_and_warm_cache(
             return
         upgraded = reopened.dispatch({'action': 'index'})['project']
         assert not upgraded['needs_index'] and upgraded['commit'] == sha
-        assert upgraded['overview']['product_reading_version'] == PRODUCT_READING_VERSION
+        assert upgraded['overview']['product_reading_version'] == OVERVIEW_READING_VERSION
+        assert '\n\n需要知道目前狀態時' in upgraded['overview']['summary']
         assert upgraded['overview']['features'][0]['description'] == '查看這次批次作業是否已就緒。'
         assert upgraded['overview']['features'][0]['evidence'] == old['features'][0]['evidence']
         assert [n['id'] for n in upgraded['nodes']] == [n['id'] for n in original['nodes']]
         assert upgraded['edges'] == original['edges']
+        assert [reopened.dispatch(request) for request in explanation_requests] == explanations
+        cached = reopened.dispatch({'action': 'prepare', 'commit': sha, 'cached_only': True})
+        assert all(not item.get('needs_style_refresh') for item in cached['answers'])
         assert reopened.dispatch({'action': 'index'})['project']['overview'] == upgraded['overview']
         assert len(backend.calls) == 1
+    finally:
+        reopened.close()
+
+
+def test_overview_upgrade_knowledge_does_not_replace_current_source_reads(repository):
+    project, sha = prepare(repository)
+    original = project.dispatch({'action': 'index'})['project']
+    old = {**original['overview'], 'product_reading_version': 3}
+    project.overview_path.write_text(json.dumps(old), encoding='utf-8')
+    project.close()
+    backend = Backend(read=False)
+    reopened = WebProject(repository[0], repository[1], backend)
+    try:
+        with pytest.raises(ValueError, match='尚未讀取並驗證引用來源'):
+            reopened.dispatch({'action': 'index'})
+        provided = json.loads(backend.calls[-1][1].splitlines()[-1])
+        assert provided['existing_overview']['commit'] == sha
+        assert provided['existing_overview']['claims'] == old['claims']
+        assert json.loads(reopened.overview_path.read_text(encoding='utf-8')) == old
+        assert reopened.project()['nodes'] == original['nodes']
+        assert reopened.project()['edges'] == original['edges']
     finally:
         reopened.close()
 

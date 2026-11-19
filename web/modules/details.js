@@ -1,11 +1,12 @@
-import { $, nodeTypeLabel, edgeNames, textElement, actionButton } from './dom.js';
-import { markdown, uniqueEvidence, summaryHasFlow } from './formatting.js';
+import { $, nodeTypeLabel, textElement, actionButton } from './dom.js';
+import { nodeRelations } from './graph-data.js';
+import { markdown, readingClaims, uniqueEvidence, summaryHasFlow, summaryStatements } from './formatting.js';
 import { modelSelection, effortLabel } from './models.js';
 import { suggestedQuestions } from './chat.js';
 
 export function createDetails({ state, preparation, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode, allNodes, evidenceButton, renderClaim, refreshFlow, loadNodeSource, chooseNode, askQuestion }) {
   const { prepareExplanations, hasMissingExplanations } = preparation;
-  const nextQuestions = textElement('section', '', 'detail-next-questions');
+  const nextQuestions = textElement('details', '', 'detail-next-questions');
   nextQuestions.id = 'detailNextQuestions';
   $('#implementationSources').before(nextQuestions);
   function renderDetails() {
@@ -27,6 +28,9 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     for (const file of files) { const button = actionButton(file.path, () => loadNodeSource(file), 'source-row'); button.setAttribute('aria-label', '查看 ' + file.path); $('#sourceList').append(button); }
     $('#viewSource').hidden = !node || node.type === 'Feature'; $('#retryExplanation').hidden = true; $('#nodeExplanation').replaceChildren();
     const answer = node ? state.explanations.get(project.commit + ':' + node.id) : project.overview;
+    $('#nodeGeneration').textContent = answer?.generation
+      ? '模型：' + (answer.generation.model || '預設') + ' · 推理：' + effortLabel(answer.generation.reasoning_effort) : '';
+    $('#nodeStatus').hidden = $('#nodeStatus').textContent === '說明已就緒';
     if (answer && node && project.explanation_refresh) { $('#retryExplanation').hidden = false; $('#retryExplanation').textContent = '更新此節點說明'; }
     else $('#retryExplanation').textContent = '重試說明';
     if (answer) {
@@ -47,16 +51,30 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
         }
         if (section) section.append(element);
       }
-      if (answer.risks?.length) { $('#nodeExplanation').append(textElement('h3', '限制與待確認')); answer.risks.forEach(risk => $('#nodeExplanation').append(textElement('p', risk))); }
+      const fields = [...explanation.querySelectorAll('.explanation-section')].filter(part =>
+        ['資料輸入', '資料輸出', '處理流程'].includes(part.firstElementChild.textContent));
+      if (fields.length && node?.type === 'Symbol') {
+        const contract = textElement('details', '', 'method-contract');
+        contract.append(textElement('summary', '輸入、輸出與處理流程'));
+        fields[0].before(contract); contract.append(...fields);
+      }
+      const claims = readingClaims(answer);
+      const risks = [...new Set([...(answer.risks || []), ...claims.filter(c => c.status === 'Unresolved').map(c => c.text)])];
+      if (risks.length) {
+        const list = document.createElement('ul');
+        list.append(...risks.map(risk => textElement('li', risk)));
+        explanation.append(textElement('h3', '限制與待確認'), list);
+      }
       const citations = new Map();
       const supporting = document.createElement('details'); supporting.className = 'supporting-claims';
       supporting.append(textElement('summary', '補充說明與逐項依據'));
       // Existing structured summaries already contain the full flow. Preserve
       // their additional claims without presenting the same flow a second time.
       const completeSummary = summaryHasFlow(summary);
+      const summaryLines = summaryStatements(summary);
       let flowList;
-      for (const claim of answer.reading?.claims || answer.claims || []) {
-        const same = summary.includes(claim.text.trim());
+      for (const claim of claims) {
+        const same = summaryLines.has(claim.text.trim());
         if (claim.flow && !completeSummary && !same) {
           if (!flowList) {
             flowList = document.createElement('ol'); flowList.className = 'explanation-flow';
@@ -65,11 +83,11 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
           const step = document.createElement('li'); step.append(renderClaim(claim, answer.commit, true, citations));
           flowList.append(step); continue;
         }
-        const target = completeSummary && !same && claim.status !== 'Unresolved' ? supporting : $('#nodeExplanation');
-        target.append(renderClaim(claim, answer.commit, !same, citations));
+        if (claim.status === 'Unresolved' && !claim.evidence?.length) continue;
+        const target = same || completeSummary || claim.status === 'Unresolved' ? supporting : explanation;
+        target.append(renderClaim(claim, answer.commit, !same && claim.status !== 'Unresolved', citations));
       }
       if (supporting.children.length > 1) $('#nodeExplanation').append(supporting);
-      if (answer.generation) $('#nodeExplanation').append(textElement('p', '模型：' + (answer.generation.model || '預設') + ' · 推理：' + effortLabel(answer.generation.reasoning_effort), 'answer-model'));
       // Link only exact ranges already present in the validated answer, including
       // plain-text citations from models and earlier cached prose.
       const references = new Map(uniqueEvidence(answer.evidence || []).flatMap(item =>
@@ -105,15 +123,26 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     const introduction = (node?.description || '').trim();
     $('#detailSummary').hidden = Boolean(answer?.summary || introduction && $('#nodeExplanation').textContent.includes(introduction));
     $('#sourcePairingNotice').hidden = !answer || !$('#flowList').children.length || Boolean($('#nodeExplanation .inline-evidence')) || Boolean(answer.reading?.claims?.some(c => c.flow));
-    $('#relatedCalls').replaceChildren();
-    const related = (project.edges || []).filter(edge => ['CALLS', 'IMPORTS', 'HANDLES', 'READS', 'WRITES', 'TESTS'].includes(edge.type) && (edge.source === node?.id || edge.target === node?.id));
-    if (related.length) {
-      $('#relatedCalls').append(textElement('h3', '相關關係'));
-      for (const edge of related) { const target = state.nodes.get(edge.source === node.id ? edge.target : edge.source); if (target) $('#relatedCalls').append(actionButton((edge.source === node.id ? '' : '被') + edgeNames[edge.type] + ' · ' + titleOf(target), () => chooseNode(target.id), 'source-row')); }
+    const related = $('#relatedCalls');
+    const sameNode = related.dataset.node === node?.id;
+    const opened = new Set(sameNode ? [...related.querySelectorAll('details[open]')].map(item => item.dataset.callGroup) : []);
+    const focusedGroup = sameNode && document.activeElement?.matches('#relatedCalls summary') ? document.activeElement.parentElement.dataset.callGroup : null;
+    related.dataset.node = node?.id || '';
+    related.replaceChildren();
+    for (const [label, targets] of nodeRelations(node?.id, project.edges || [], state.nodes)) {
+      const group = document.createElement('details');
+      group.dataset.callGroup = label;
+      group.open = opened.has(label);
+      group.append(textElement('summary', label + ' · ' + targets.size));
+      for (const target of targets.values()) group.append(actionButton(target.qualified || titleOf(target), () => chooseNode(target.id), 'source-row'));
+      related.append(group);
+      if (focusedGroup === label) group.querySelector('summary').focus({preventScroll:true});
     }
+    if (nextQuestions.dataset.node !== node?.id) nextQuestions.open = false;
+    nextQuestions.dataset.node = node?.id || '';
     nextQuestions.replaceChildren(); nextQuestions.hidden = !askQuestion;
     if (askQuestion) {
-      nextQuestions.append(textElement('h3', '相關問題'));
+      nextQuestions.append(textElement('summary', '相關問題'));
       for (const question of suggestedQuestions(node, node ? titleOf(node) : project.name)) {
         nextQuestions.append(actionButton(question, () => askQuestion(question), 'detail-question'));
       }

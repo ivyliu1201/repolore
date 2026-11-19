@@ -67,7 +67,7 @@ test('M03 M04 local search ranks exact symbols, bounds results, supports keyboar
   await expect(page.locator('#quickLocate')).toBeFocused();
   await page.locator('#quickLocate').fill('target');
   await expect(page.locator('#locateResults .locate-result')).toHaveCount(30);
-  await expect(page.locator('#locateResults .locate-result').first()).toContainText('target ·');
+  await expect(page.locator('#locateResults .locate-result').first().locator('strong')).toHaveText('target');
   await page.getByRole('button',{name:'顯示更多結果',exact:true}).click();
   await expect(page.locator('#locateResults .locate-result')).toHaveCount(60);
   await page.locator('#quickLocate').fill('搜尋用途 資料驗證');
