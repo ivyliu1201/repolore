@@ -1,20 +1,18 @@
-Project Understanding Agent · Windows x64
+RepoLore · Windows x64 快速開始
 
-第一次使用
-在 GitHub Release 複製「PowerShell 安裝指令」，貼到 PowerShell 並按 Enter。
-程式會自動下載、核對 ZIP、安裝並建立桌面捷徑。請先備妥 Windows x64 Codex CLI。
-若出現 Codex 官方登入頁，完成授權後會自動開啟 Agent。個人 Codex 有全域指令時，首次使用會提示為 Agent 專用環境登入。
-
-進入首頁後，按「選擇本機資料夾」，選取已有 commit 的 Git 專案。
-Agent 會將回答所需的來源片段交給已登入的 Codex 模型，使用該帳號額度。
-
-下次使用
-雙擊桌面的「Project Understanding Agent」。使用期間請保留啟動視窗，結束時按 Ctrl+C。
-若瀏覽器沒有開啟，請複製啟動視窗顯示的本機網址。若桌面捷徑受限，可重貼同一版本的安裝指令。
-
-手動解壓 ZIP
-選「解壓縮全部」，將 ProjectAgent 資料夾放在要保留的位置。在該資料夾的檔案總管網址列輸入 powershell 並按 Enter，再執行：
+開啟已下載的 ZIP
+1. 在檔案總管選「解壓縮全部」，將整個 ProjectAgent 資料夾放到要保留的位置。
+2. 開啟 ProjectAgent 資料夾，確認看得到 runtime 和這份 Quickstart.txt。
+3. 在檔案總管網址列輸入 powershell，按 Enter，在開啟的視窗執行這一行。
 
 .\runtime\python.exe -B -X utf8 -m app.desktop
 
-請保留整個資料夾。更新或搬移後，在新位置執行同一行即可更新捷徑。
+第一次使用
+請先備妥 Windows x64 版 Codex CLI。在新開的 PowerShell 執行 codex --version 可確認安裝。若啟動時出現官方登入頁，依提示完成登入。個人 Codex 設有全域指令時，RepoLore 會引導你登入專用環境。
+
+瀏覽器開啟後，按「選擇本機資料夾」，選擇至少有一個 commit 的 Git 專案。等功能目錄出現，點選一個功能即可讀說明或提問。模型會收到回答需要的已提交片段，並使用你的 Codex 帳號額度。
+
+下次使用與更新
+雙擊桌面的「Project Understanding Agent」。使用時保留啟動視窗，以 Ctrl+C 結束。若瀏覽器沒有自動開啟，可將視窗中的本機網址貼到瀏覽器。
+
+若捷徑受限，可從原資料夾再執行上方命令。更新或搬移時保留完整 ProjectAgent 資料夾，並在新位置執行一次。若當初使用發行頁的 PowerShell 指令安裝，也可以重貼同一版指令啟動，或貼上新版指令更新。

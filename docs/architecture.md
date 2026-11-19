@@ -1,6 +1,6 @@
 # 架構與維護入口
 
-瀏覽器、CLI 與 MCP 共用相同的 commit、索引及受控來源查詢。產品行為與驗收條件見[產品規格](../spec.md)，實測環境與結果見[驗證紀錄](verification.md)。
+RepoLore 有兩個網頁入口。Windows 發行版使用內附 Python 與原生 worker；Docker 開發版由主機提供網頁、容器負責分析。兩者與 CLI 共用固定 commit 的索引及受控來源查詢。產品行為與驗收條件見[產品規格](../spec.md)，實測環境與結果見[驗證紀錄](verification.md)。
 
 ## 一個問題如何得到答案
 
@@ -42,7 +42,7 @@ HTTP 層驗證 loopback 來源並轉換請求。協調器依專案工作階段�
 | 模型限制與輸出品質 | `app/agent/runtime_policy.py` 強制唯讀與工具範圍；`schema.py` 定義格式；`validation.py` 驗證 commit、來源與候選。 `prompts/system.md` 管共用指令，`prompts/tasks/` 管各任務；`prompt_loader.py` 只載入產品允許的名稱。 | `tests/test_runtime_policy.py`、`tests/test_agent.py` |
 | 準備說明與知識重用 | `app/agent/preparation.py` 管隔離 session；`explanations.py` 分組、還原來源索引及驗證；`app/workspace/control.py` 管讓出訊號；`cache.py` 驗證依賴指紋與原子保存；`knowledge.py` 依本題選取同版摘要。 | `tests/test_explanation_batches.py`、`tests/test_knowledge.py` |
 | 儲存、進度與效能 | `app/storage.py` 管 SQLite 快照／FTS／會話／訊息；`app/agent/progress.py` 對應單題暫存進度；`telemetry.py` 記錄階段耗時與實際數量。 | `tests/test_conversations.py`、`tests/test_performance.py` |
-| 畫面與操作 | `web/app.js` 管跨頁狀態、事件與焦點；`web/modules/` 依問答、說明、圖譜、來源、模型選擇及準備拆分。`graph-data.js` 只計算投影；`graph.js` 負責呈現；`preparation.js` 管批次與重試。 | `tests/ui/frontend.spec.mjs` 與 `tests/ui/cases/` |
+| 畫面與操作 | `web/app.js` 管跨頁狀態、事件與焦點；`web/modules/` 依問答、說明、圖譜、來源、模型選擇及準備拆分。`graph-data.js` 依宣告種類分組並整理已查證的呼叫方向。`graph.js` 在選取卡片顯示呼叫端與對象，`details.js` 提供完整清單。`preparation.js` 管批次與重試。 | `tests/ui/frontend.spec.mjs` 與 `tests/ui/cases/` |
 
 ## 邊界與資料擁有者
 

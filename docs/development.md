@@ -1,13 +1,25 @@
 # 從原始碼開發與測試
 
-Windows x64 成品的下載、首次啟動與更新流程見 [README](../README.md)。以下 PowerShell 指令從儲存庫根目錄執行。
+日常使用請從 [README 的 Windows 安裝指引](../README.md) 開始。以下命令給需要重建發行包、開發或重跑驗收的人，在含有 `pyproject.toml` 的儲存庫根目錄以 PowerShell 執行。
 
-## Python 環境
+## 從原始碼建置 Windows 發行包
+
+從 GitHub 的 **Code → Download ZIP** 取得原始碼並解壓縮，或使用本機 checkout。準備 Windows x64、64 位元 Python 3.13（含 pip）與網路連線，執行下列命令。使用 Windows Python Launcher 可明確選到 3.13。
+
+```powershell
+py -3.13 packaging/windows/build.py
+```
+
+成功後，`artifacts/release/` 內會有發行 ZIP、`.zip.sha256` 與 `.install.txt`。本機建置的指令記錄 ZIP 的絕對路徑，請保留 ZIP 的位置，開啟文字檔，複製全文貼到 Windows PowerShell。若要把成品搬到另一台電腦，可直接帶 ZIP，依包內 `Quickstart.txt` 啟動。
+
+手動執行 GitHub Actions 時，下載 `windows-x64` artifact 並解開外層封存檔，在內層 ZIP 所在目錄開啟 PowerShell 再貼上指令。標籤發行則使用 GitHub Release 資產網址。建置、解壓驗證及安裝器測試都在發行流程內。[Windows 發行流程](../.github/workflows/windows-release.yml)
+
+## 建立開發環境
 
 準備 64 位元 Python 3.13、Git 與 ripgrep。執行模型情境時另需可用的 Codex 登入環境與網路。建立專案內的虛擬環境，依 `pyproject.toml` 安裝執行與測試套件。
 
 ```powershell
-python -m venv .venv
+py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -c "import subprocess,sys,tomllib; p=tomllib.load(open('pyproject.toml','rb'))['project']; subprocess.check_call([sys.executable,'-m','pip','install',*p['dependencies'],*p['optional-dependencies']['test']])"
 ```
 
@@ -56,7 +68,7 @@ docker run @puaArgs pua-mvp:local status /repository
 | 範圍 | 執行方式 |
 | --- | --- |
 | 完整 Python 回歸 | `.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider` |
-| Playwright 瀏覽器回歸 | 安裝開發用 `@playwright/test` 與 Chromium 後，執行 `npx --no-install playwright test --config tests/ui/playwright.config.mjs`。若沿用外部安裝，將 `PUA_PLAYWRIGHT_RUNTIME` 指向該套件，透過同一安裝的 CLI 執行。 |
+| Playwright 瀏覽器回歸 | 安裝開發用 `@playwright/test` 與 Chromium 後，執行 `npx.cmd --no-install playwright test --config tests/ui/playwright.config.mjs`。若沿用外部安裝，將 `PUA_PLAYWRIGHT_RUNTIME` 指向該套件，透過同一安裝的 CLI 執行。 |
 | Docker 來源唯讀與外部資料寫入 | 建置映像後執行 `.\.venv\Scripts\python.exe -m tests.live.readonly` |
 | Docker 真實模型 | 執行 `docker run --rm --read-only --tmpfs /tmp --mount type=volume,source=pua-codex,target=/home/agent/.codex --entrypoint python pua-mvp:local -m tests.live.acceptance`。將模組改為 `tests.live.languages` 可驗 Java／Vue。兩者都會產生模型用量。 |
 | Windows 發行包 | 測試命令、各項驗收所用的模型與已知限制見 [驗證紀錄](verification.md)。 |
