@@ -66,3 +66,7 @@
 Windows v0.1.0 已從公開發行頁完成下載、PowerShell 安裝及手動 ZIP 啟動。使用已登入的 Codex 帳號，也驗證了回答能引用同版程式碼，重開後可讀回索引與對話。[完整驗證紀錄](docs/verification.md)
 
 要從原始碼執行、打包或重跑測試，請從開發指南開始。[開發指南](docs/development.md) · [架構與模組責任](docs/architecture.md) · [產品規格](spec.md)
+
+## 開源授權
+
+RepoLore 原始碼採用 [MIT 授權](LICENSE)。Windows 發行包內的第三方元件依各自的授權散布，詳見 [第三方元件聲明](packaging/windows/THIRD-PARTY.txt)。
