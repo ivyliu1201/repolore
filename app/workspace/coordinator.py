@@ -4,9 +4,9 @@ import uuid
 from time import monotonic
 from datetime import datetime, timezone
 
+from app.questions import matches_message, validate_question
 from app.repository import Repository
 from app.web_bridge import DockerProject, select_folder
-from app.source_policy import sensitive
 
 
 class CancelledOperation(RuntimeError):
@@ -120,15 +120,8 @@ class Workspace:
             queued_at = monotonic()
             if not readonly:
                 if request['action'] == 'ask':
-                    question = request.get('question')
-                    if not isinstance(question, str) or not question.strip() or sensitive(question):
-                        raise ValueError('問題無效或包含疑似敏感內容，未保存或傳送')
-                    message_id = request.setdefault('message_id', uuid.uuid4().hex)
-                    if not isinstance(message_id, str) or not message_id or len(message_id) > 128:
-                        raise ValueError('無效的訊息 ID')
-                    if self.question and self.question['id'] == message_id:
-                        if self.question['question'] != question.strip():
-                            raise ValueError('同一訊息 ID 不能用於不同問題')
+                    question, message_id = validate_question(request, enqueue=True)
+                    if self.question and matches_message(self.question, message_id, question):
                         return {'message_id': message_id, 'status': 'pending'}
                 if operation_lock.locked() and request['action'] == 'ask' and self.active_action in {'prepare', 'explain'}:
                     if self.waiting_question:

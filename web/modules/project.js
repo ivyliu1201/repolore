@@ -1,7 +1,7 @@
 import { $, icon, statuses, textElement } from './dom.js';
 import { markdown } from './formatting.js';
 
-export function createProject({ state, viewport, renderConversation, renderDetails, showScreen, evidenceButton, resetModels }) {
+export function createProject({ state, viewport, renderConversation, renderDetails, showScreen, evidenceButton, resetModels, hasDetailSelection }) {
   function allNodes() { return [...state.nodes.values()]; }
   function features() { return allNodes().filter(node => node.type === 'Feature'); }
   function fileNode(path) { return allNodes().find(node => node.type === 'File' && node.path === path); }
@@ -19,7 +19,7 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     const oldCommit = state.project?.commit;
     if (state.screen === 'map') state.mapScroll = [viewport.scrollLeft, viewport.scrollTop];
     if (project?.path !== state.project?.path) {
-      Object.assign(state, { selected: null, feature: null, file: null, located: null, impact: null, chats: [], context: null, zoom: 1, autoFit: true, panelOpen: false, source: null, screen: 'map', view: 'mindmap', mapScroll: [0, 0], mapPageScroll: 0, detailScroll: 0 });
+      Object.assign(state, { selected: null, feature: null, located: null, impact: null, chats: [], context: null, zoom: 1, autoFit: true, source: null, screen: 'map', mapScroll: [0, 0], mapPageScroll: 0, detailScroll: 0 });
       state.explanations.clear(); $('#questionInput').value = ''; renderConversation();
       clearTimeout(state.notificationTimer); state.unread = false; $('#answerNotification').hidden = true;
       state.mapKey = null; state.mapViews.clear(); state.expandedGroups.clear();
@@ -27,8 +27,8 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     state.project = project; state.nodes = new Map((project?.nodes || []).map(node => [node.id, node]));
     const changedVersion = !changedProject && oldCommit && oldCommit !== project?.commit;
     if (changedVersion) {
-      Object.assign(state, { selected:null, feature:null, file:null, located:null, impact:null, source:null,
-        panelOpen:false, screen:state.screen === 'question' ? 'question' : 'map', mapScroll:[0,0], mapPageScroll:0,
+      Object.assign(state, { selected:null, feature:null, located:null, impact:null, source:null,
+        screen:state.screen === 'question' ? 'question' : 'map', mapScroll:[0,0], mapPageScroll:0,
         zoom:1, autoFit:true, mapKey:null });
       state.mapViews.clear(); state.expandedGroups.clear();
     }
@@ -39,7 +39,7 @@ export function createProject({ state, viewport, renderConversation, renderDetai
       $('#toggleCatalogGraph').textContent = '查看關係圖'; $('#toggleCatalogGraph').setAttribute('aria-pressed', 'false');
       $('#quickLocate').value = ''; $('#quickLocate').setAttribute('aria-expanded', 'false'); $('#locateResults').hidden = true;
     }
-    for (const key of ['selected', 'feature', 'file', 'context']) if (!state.nodes.has(state[key])) state[key] = null;
+    for (const key of ['selected', 'feature', 'context']) if (!state.nodes.has(state[key])) state[key] = null;
     $('#currentProject').textContent = project?.name || '尚未選擇專案'; $('#projectTitle').textContent = project?.name || '';
     $('.project-identity').hidden = !project;
     $('#projectSwitch').hidden = !project;
@@ -101,7 +101,10 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     $('#versionNotice').textContent = changedVersion ? '版本已更新；歷史回答保留原版本。' : '';
     // Keep the overview's limitations together; the analysis panel retains
     // file-level diagnostics and historical indexing notes.
-    renderCoverage(); if (oldCommit !== project?.commit || !state.panelOpen) renderDetails(); showScreen(state.screen, false);
+    renderCoverage();
+    const keepDetails = !changedProject && !changedVersion && hasDetailSelection();
+    if (oldCommit !== project?.commit || !keepDetails) renderDetails();
+    showScreen(state.screen, false, keepDetails);
     document.title = project ? project.name + ' · RepoLore' : 'RepoLore';
   }
   function renderCoverage() {

@@ -1,14 +1,43 @@
 """Commit-scoped explanation cache: validation, fingerprints and atomic publication."""
 import hashlib
 import json
+from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
 
-from app.agent.explanations import PREPARATION_VERSION, PRODUCT_READING_VERSION, source_ranges, validate_explanations, node_prompt
+from app.agent.explanations import (PREPARATION_VERSION, PRODUCT_READING_VERSION, node_prompt,
+                                    reread_evidence, source_ranges, validate_explanations)
 from app.agent.prompt_loader import load_prompt
 from app.agent.schema import ANSWER_SCHEMA
 from app.agent.session import answer_result
 from app.indexer import PARSER_VERSION
+
+
+class _CacheField(Mapping):
+    """Expose one field by (commit, node) without keeping a second index."""
+
+    def __init__(self, records, field):
+        self.records = records
+        self.field = field
+
+    def __getitem__(self, key):
+        return self.records[key][self.field]
+
+    def __iter__(self):
+        return iter(self.records)
+
+    def __len__(self):
+        return len(self.records)
+
+    def __setitem__(self, key, value):
+        if key not in self.records:
+            self.records[key] = _record({'answer': None, 'model': None})
+        self.records[key][self.field] = value
+
+
+def _record(item):
+    return {'answer': item['answer'], 'model': item['model'],
+            'reasoning_effort': item.get('reasoning_effort'), 'metadata': item.get('metadata')}
 
 
 class ExplanationCache:
@@ -18,19 +47,19 @@ class ExplanationCache:
         # JSON escapes embedded newlines; avoid scanning the large cache for
         # universal-newline conversion while keeping strict UTF-8 decoding.
         saved_explanations = json.loads(self.explanations_path.read_bytes().decode('utf-8')) if self.explanations_path.exists() else []
-        self.explanations = {(item['commit'], item['node']): item['answer'] for item in saved_explanations}
-        self.explanation_models = {(item['commit'], item['node']): item['model'] for item in saved_explanations}
-        self.explanation_efforts = {(item['commit'], item['node']): item.get('reasoning_effort') for item in saved_explanations}
-        self.explanation_metadata = {(item['commit'], item['node']): item.get('metadata') for item in saved_explanations}
+        self.records = {(item['commit'], item['node']): _record(item) for item in saved_explanations}
+        self.explanations = _CacheField(self.records, 'answer')
+        self.explanation_models = _CacheField(self.records, 'model')
+        self.explanation_efforts = _CacheField(self.records, 'reasoning_effort')
 
     def needs_style_refresh(self, revision, node):
         key = (revision, node['id'])
-        metadata = self.explanation_metadata.get(key) or {}
-        return (node['type'] == 'Feature' and key in self.explanations
+        metadata = self.records.get(key, {}).get('metadata') or {}
+        return (node['type'] == 'Feature' and key in self.records
                 and metadata.get('product_reading_version', 0) < PRODUCT_READING_VERSION)
 
     def pending_nodes(self, revision, nodes):
-        return [node for node in nodes if (revision, node['id']) not in self.explanations
+        return [node for node in nodes if (revision, node['id']) not in self.records
                 or self.needs_style_refresh(revision, node)]
 
     def cache_metadata(self, source, node, answer, context_paths=()):
@@ -56,9 +85,6 @@ class ExplanationCache:
                 'relations': [{key: value for key, value in edge.items() if key != 'commit'} for edge in related]}
 
     def save(self, revision, answers, source=None, *, model=None, reasoning_effort=None, provenance='model', analysis_paths=()):
-        saved = [{'commit': commit, 'node': node, 'answer': value, 'model': self.explanation_models[(commit, node)],
-                  'reasoning_effort': self.explanation_efforts[(commit, node)], 'metadata': self.explanation_metadata.get((commit, node))}
-                 for (commit, node), value in self.explanations.items()]
         additions = [{'commit': revision, **item, 'model': item.get('model', model),
                       'reasoning_effort': item.get('reasoning_effort', reasoning_effort)} for item in answers]
         if source:
@@ -73,53 +99,48 @@ class ExplanationCache:
                     item['reasoning_effort'] = None
         pending = self.explanations_path.with_suffix('.pending.json')
         replaced = {(item['commit'], item['node']) for item in additions}
+        saved = [{'commit': commit, 'node': node, **record}
+                 for (commit, node), record in self.records.items() if (commit, node) not in replaced]
         with self.timings.measure('save', commit=revision, nodes=len(additions)):
-            pending.write_text(json.dumps([item for item in saved if (item['commit'], item['node']) not in replaced] + additions, ensure_ascii=False), encoding='utf-8')
+            pending.write_text(json.dumps(saved + additions, ensure_ascii=False), encoding='utf-8')
             pending.replace(self.explanations_path)
         for item in additions:
-            key = (revision, item['node'])
-            self.explanations[key] = item['answer']
-            self.explanation_models[key] = item['model']
-            self.explanation_efforts[key] = item['reasoning_effort']
-            self.explanation_metadata[key] = item.get('metadata')
+            self.records[(revision, item['node'])] = _record(item)
 
     def cached_answers(self, revision):
-        return [{'node': node, 'answer': answer, 'model': self.explanation_models[(commit, node)],
-                 'reasoning_effort': self.explanation_efforts[(commit, node)],
-                 'provenance': (self.explanation_metadata.get((commit, node)) or {}).get('provenance', 'model')}
-                for (commit, node), answer in self.explanations.items() if commit == revision]
+        return [{'node': node, 'answer': record['answer'], 'model': record['model'],
+                 'reasoning_effort': record['reasoning_effort'],
+                 'provenance': (record['metadata'] or {}).get('provenance', 'model')}
+                for (commit, node), record in self.records.items() if commit == revision]
 
     def revalidated_answers(self, source):
         reused = []
         for node in source.snapshot['nodes']:
-            if (source.revision, node['id']) in self.explanations:
+            if (source.revision, node['id']) in self.records:
                 continue
             # Feature grouping is an overview decision. Never infer unchanged
             # semantics from an unchanged display name alone.
             if node['type'] in {'Feature', 'Module'}:
                 continue
-            for (commit, node_id), previous in list(self.explanations.items()):
-                metadata = self.explanation_metadata.get((commit, node_id))
+            for (commit, node_id), record in self.records.items():
+                metadata = record.get('metadata')
                 if node_id != node['id'] or not metadata or commit == source.revision:
                     continue
                 try:
+                    previous = record['answer']
                     expected = self.cache_metadata(source, node, previous, metadata['sources'])
                     if any(metadata.get(key) != value for key, value in expected.items()):
                         continue
                     answer = {key: deepcopy(previous[key]) for key in ANSWER_SCHEMA['properties']}
                     answer['commit'] = source.revision
                     for claim in answer['claims']:
-                        for span in claim['evidence']:
-                            start = span['start']
-                            while start <= span['end']:
-                                part = source.read_source(span['path'], start, span['end'])
-                                start = part['end'] + 1
+                        reread_evidence(source, claim['evidence'])
                     checked = validate_explanations({'answers': [{'node': node_id, 'answer': answer}]}, [node], source)
                     if checked['errors']:
                         continue
                     result = answer_result(checked['answers'][0]['answer'], node_prompt(node), source.snapshot)
-                    reused.append({'node': node_id, 'answer': result, 'model': self.explanation_models[(commit, node_id)],
-                                   'reasoning_effort': self.explanation_efforts[(commit, node_id)], 'metadata': expected})
+                    reused.append({'node': node_id, 'answer': result, 'model': record['model'],
+                                   'reasoning_effort': record['reasoning_effort'], 'metadata': expected})
                     break
                 except (ValueError, KeyError):
                     continue

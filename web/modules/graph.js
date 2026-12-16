@@ -1,6 +1,6 @@
 import { $, $$, icon, types, nodeTypeLabel, iconButton, edgeNames, textElement, actionButton } from './dom.js';
 import { featureGraph as projectFeatureGraph, featurePreview, impactItems, groupRelations, nodePreview, nodeRelations } from './graph-data.js';
-import { claimLabel, flowText, markdown, readingClaims, summaryHasFlow, summaryStatements, uniqueEvidence } from './formatting.js';
+import { claimLabel, flowText, markdown, readingClaims, renderRisks, summaryHasFlow, summaryStatements, uniqueEvidence } from './formatting.js';
 import { effortLabel } from './models.js';
 
 function readingDisclosure(title, section) {
@@ -87,10 +87,10 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     const restoreActionFocus = () => {
       for (const details of $$('.feature-disclosure')) {
         if (openSections.includes(details.dataset.readingSection)) details.open = true;
-        if (focusedSection === details.dataset.readingSection && state.screen === 'map' && !state.panelOpen)
+        if (focusedSection === details.dataset.readingSection && state.screen === 'map' && !$('#detailPanel').open)
           details.querySelector('summary').focus({ preventScroll: true });
       }
-      if (!focusAction || state.panelOpen || state.screen !== 'map' || $('#detailPanel')?.open) return;
+      if (!focusAction || state.screen !== 'map' || $('#detailPanel').open) return;
       const previous = container.querySelector(focusAction);
       const target = previous && !previous.disabled ? previous : container.querySelector('.flow-ask');
       target?.focus({ preventScroll: true });
@@ -113,13 +113,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     actions.append(actionButton('詢問此功能', () => askQuestion(feature.id), 'folder-button flow-ask'));
     container.append(actions);
     const claims = readingClaims(answer);
-    const risks = [...new Set([...(answer?.risks || []), ...claims.filter(c => c.status === 'Unresolved').map(c => c.text)])];
-    if (risks.length) {
-      const limits = textElement('section', '', 'feature-risks');
-      limits.append(textElement('h4', '限制與待確認'));
-      const list = document.createElement('ul');
-      risks.forEach(risk => list.append(textElement('li', risk))); limits.append(list); container.append(limits);
-    }
+    renderRisks(container, answer, claims, 'feature-risks', 'h4');
     const introduction = olderStyle ? feature.description || '' : summary;
     const summaryLines = summaryStatements(summary);
     const introductionLines = olderStyle ? summaryStatements(introduction) : summaryLines;
@@ -590,7 +584,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       if (hub) viewport.scrollLeft = Math.max(0, hub.x - viewport.clientWidth / 2);
     }
     state.mapScroll = [viewport.scrollLeft, 0];
-    if (previousFocus && !state.panelOpen) [...diagram.querySelectorAll('[data-node]')].find(node => node.dataset.node === previousFocus)?.querySelector('.node-select')?.focus({ preventScroll: true });
+    if (previousFocus && !$('#detailPanel').open) [...diagram.querySelectorAll('[data-node]')].find(node => node.dataset.node === previousFocus)?.querySelector('.node-select')?.focus({ preventScroll: true });
   }
   function edgePath(d, edge, index, active = '') {
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');

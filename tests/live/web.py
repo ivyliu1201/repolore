@@ -3,7 +3,7 @@ import json
 import sys
 from contextlib import contextmanager
 
-from app.web_worker import WebProject
+from app.workspace.project import WebProject
 from tests.conftest import repository
 
 

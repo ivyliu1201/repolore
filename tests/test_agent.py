@@ -2,7 +2,7 @@ from copy import deepcopy
 
 import pytest
 
-from app.agent import AgentSession
+from app.agent.session import AgentSession
 from app.indexer import index_repository
 from app.storage import Storage
 
@@ -282,8 +282,8 @@ def test_sdk_disables_inherited_mcp_servers_before_model_turn(repository, monkey
     from types import SimpleNamespace
     import json
     import tomllib
-    from app.agent import CodexBackend
-    from app.tools import SourceTools
+    from app.agent.codex_backend import CodexBackend
+    from app.source_tools import SourceTools
     import openai_codex
     import openai_codex.client
 

@@ -1,3 +1,4 @@
+import { formatElapsed } from './formatting.js';
 import { $, icon, textElement, actionButton } from './dom.js';
 import { effortLabel, modelSelection } from './models.js';
 
@@ -197,7 +198,7 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
         if (entry.model) entry.element.append(textElement('span', '模型：' + entry.model + ' · 推理：' + effortLabel(entry.reasoningEffort), 'answer-model'));
       }
       const elapsed = textElement('span', '', 'answer-elapsed'); entry.element.append(elapsed);
-      elapsed.textContent = '已用 ' + Math.floor(((entry.finished ?? performance.now()) - entry.started) / 1000) + ' 秒';
+      elapsed.textContent = formatElapsed((entry.finished ?? performance.now()) - entry.started);
     }
     renderFollowups();
   }
@@ -261,7 +262,7 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
         state.preparationResumeAt = performance.now() + 10000;
         entry.finished = performance.now();
         renderConversation(); if (entry.status === 'complete') answerReady(entry, atBottom);
-        if (entry.element?.isConnected) entry.element.querySelector('.answer-elapsed').textContent = '已用 ' + Math.floor((entry.finished - entry.started) / 1000) + ' 秒';
+        if (entry.element?.isConnected) entry.element.querySelector('.answer-elapsed').textContent = formatElapsed(entry.finished - entry.started);
         renderQuestionStatus();
         }
       }

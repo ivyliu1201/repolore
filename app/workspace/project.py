@@ -1,21 +1,19 @@
 """Coordinate one selected project, its model sessions and its workspace operations."""
 import json
 from pathlib import Path
-import uuid
 
-from app.agent import AgentSession
 from app.agent.preparation import Preparation
-from app.agent.session import answer_result
+from app.agent.session import AgentSession, answer_result
 from app.agent.progress import QuestionProgress
 from app.agent.prompt_loader import load_prompt
 from app.agent.explanations import (MAX_BATCH_NODES, batch_prompt,
                                     explanation_batches, node_prompt, preparation_groups,
                                     structural_explanation, file_explanation)
+from app.questions import validate_question
 from app.repository import Repository, validate_database
 from app.storage import Storage
 from app.source_tools import SourceTools
 from app.settings import resolve_model
-from app.source_policy import sensitive
 from app.workspace.cache import ExplanationCache
 from app.workspace.knowledge import question_knowledge
 from app.workspace.readers import read_source, read_conversation
@@ -38,12 +36,11 @@ class WebProject:
         self.session.restore(self.saved_conversation['thread_id'], self.save_thread, self.save_model)
         self.catalog = ProjectCatalog(self.repository, self.database)
         self.cache = ExplanationCache(self.database.with_suffix('.explanations.json'), self.session.timings)
-        # Preserve existing read access; these aliases share the cache-owned maps.
+        # The legacy batch handler still reads individual fields by (commit, node).
         self.explanations_path = self.cache.explanations_path
         self.explanations = self.cache.explanations
         self.explanation_models = self.cache.explanation_models
         self.explanation_efforts = self.cache.explanation_efforts
-        self.explanation_metadata = self.cache.explanation_metadata
         self.catalog.reconcile()
 
     @property
@@ -71,15 +68,7 @@ class WebProject:
         return {'conversation': self.conversation()}
 
     def ask(self, request):
-        question = request.get('question', '')
-        if not isinstance(question, str) or not question.strip():
-            raise ValueError('請輸入問題')
-        question = question.strip()
-        if sensitive(question):
-            raise ValueError('問題包含疑似敏感內容，未保存或傳送')
-        message_id = request.get('message_id') or uuid.uuid4().hex
-        if not isinstance(message_id, str) or len(message_id) > 128:
-            raise ValueError('無效的訊息 ID')
+        question, message_id = validate_question(request)
         current = self.project()
         selected = next((n for n in current['nodes'] if n['id'] == request.get('node')), None)
         context = {key: selected[key] for key in ('id', 'type', 'name', 'path', 'line', 'end_line') if key in selected} if selected else None
@@ -94,7 +83,7 @@ class WebProject:
         context = message['context']
         prefix = load_prompt('chat-context', type=context['type'], name=context['name'], commit=context['commit']) if context else ''
         with self.session.timings.measure('knowledge', commit=current['commit']) as timing:
-            knowledge = question_knowledge(question, current, self.explanations, self.overview, context)
+            knowledge = question_knowledge(question, current, self.cache.explanations, self.catalog.overview, context)
             timing.update(related_nodes=len((knowledge or {}).get('related_knowledge', [])),
                           characters=len(json.dumps(knowledge, ensure_ascii=False)) if knowledge else 0)
         self.active_message = message_id
@@ -121,9 +110,6 @@ class WebProject:
             state['reader_stream'] = True
         return state
 
-    def cache_metadata(self, source, node, answer, context_paths=()):
-        return self.cache.cache_metadata(source, node, answer, context_paths)
-
     def save_explanations(self, revision, answers, source=None, provenance='model', analysis_paths=None):
         self.cache.save(revision, answers, source, model=self.session.model,
                         reasoning_effort=self.session.reasoning_effort, provenance=provenance,
@@ -148,7 +134,7 @@ class WebProject:
         if request.get('cached_only'):
             with self.session.timings.measure('cache', commit=source.revision) as timing:
                 reused = self.reuse_explanations(source)
-                cached = self.cached_answers(source.revision)
+                cached = self.cache.cached_answers(source.revision)
                 missing = self.cache.pending_nodes(source.revision, catalog)
                 pending_ids = {node['id'] for node in missing}
                 for item in cached:
@@ -193,9 +179,9 @@ class WebProject:
         derived = []
         with self.session.timings.measure('validation', commit=source.revision, provenance='derived') as timing:
             for node in catalog:
-                if (source.revision, node['id']) in self.explanations or node['id'] in excluded:
+                if (source.revision, node['id']) in self.cache.explanations or node['id'] in excluded:
                     continue
-                explanation = file_explanation(node, source, self.explanations)
+                explanation = file_explanation(node, source, self.cache.explanations)
                 if explanation and explanation['answers']:
                     item = explanation['answers'][0]
                     item['answer'] = answer_result(item['answer'], node_prompt(node), source.snapshot)
@@ -292,11 +278,12 @@ class WebProject:
             if selected is None:
                 raise ValueError('指定節點不在此版本中')
             key = (revision, selected['id'])
-            if refresh or key not in self.explanations:
+            if refresh or key not in self.cache.records:
                 question = node_prompt(selected)
                 answer = self.session.ask('explain', question, revision=revision, model=request.get('model'), reasoning_effort=effort)
                 self.save_explanations(revision, [{'node': selected['id'], 'answer': answer}], source)
-            result = {'answer': self.explanations[key], 'model': self.explanation_models[key], 'reasoning_effort': self.explanation_efforts[key]}
+            record = self.cache.records[key]
+            result = {field: record[field] for field in ('answer', 'model', 'reasoning_effort')}
             if self.cache.needs_style_refresh(revision, selected):
                 result['needs_style_refresh'] = True
             return result

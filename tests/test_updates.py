@@ -1,10 +1,10 @@
 import pytest
 
 import app.indexer as indexer
-from app.agent import AgentSession
+from app.agent.session import AgentSession
 from app.indexer import index_repository
 from app.storage import Storage
-from app.tools import SourceTools
+from app.source_tools import SourceTools
 
 
 def test_committed_safe_document_does_not_release_excluded_source(repository):

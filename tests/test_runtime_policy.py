@@ -3,9 +3,9 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from app.agent import CodexBackend
+from app.agent.codex_backend import CodexBackend
 from app.indexer import index_repository
-from app.tools import SourceTools
+from app.source_tools import SourceTools
 
 
 @pytest.mark.parametrize('violation', ['sandbox', 'approval', 'tools', 'instructions'])

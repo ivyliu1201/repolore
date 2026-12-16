@@ -1,5 +1,25 @@
 import { textElement, actionButton } from './dom.js';
-export function inlineText(parent, text) {
+export function formatElapsed(milliseconds, format = 'seconds') {
+  const seconds = Math.floor(milliseconds / 1000);
+  if (format === 'clock') {
+    const pad = value => String(value).padStart(2, '0');
+    return '已用 ' + pad(Math.floor(seconds / 60)) + ':' + pad(seconds % 60);
+  }
+  return '已用 ' + seconds + ' 秒';
+}
+
+export function renderRisks(container, answer, claims, sectionClass, heading = 'h3') {
+  const unresolved = claims.filter(claim => claim.status === 'Unresolved').map(claim => claim.text);
+  const risks = new Set([...(answer?.risks || []), ...unresolved]);
+  if (!risks.size) return;
+  const section = sectionClass ? textElement('section', '', sectionClass) : container;
+  const list = document.createElement('ul');
+  for (const risk of risks) list.append(textElement('li', risk));
+  section.append(textElement(heading, '限制與待確認'), list);
+  if (sectionClass) container.append(section);
+}
+
+function inlineText(parent, text) {
   for (const part of text.split(/(\*\*[^*]+\*\*|\x60[^\x60]+\x60)/g)) {
     if (part.startsWith('**') && part.endsWith('**')) parent.append(textElement('strong', part.slice(2, -2)));
     else if (part.startsWith('\x60') && part.endsWith('\x60')) parent.append(textElement('code', part.slice(1, -1)));
@@ -170,9 +190,6 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
         }
       }
     }
-    const risks = [...new Set([...(answer.risks || []), ...allClaims.filter(claim => claim.status === 'Unresolved').map(claim => claim.text)])];
-    const riskSection = textElement('section', '', 'answer-risks');
-    if (risks.length) { riskSection.append(textElement('h3', '限制與待確認')); const list = document.createElement('ul'); risks.forEach(risk => list.append(textElement('li', risk))); riskSection.append(list); }
     const scope = document.createDocumentFragment();
     for (const gap of answer.reading?.gaps || []) scope.append(textElement('p', gap, 'coverage-warning'));
     if (answer.reading?.next_step) scope.append(textElement('p', answer.reading.next_step));
@@ -216,7 +233,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
         } else list.append(li);
       }); section.append(list);
     }
-    if (risks.length) container.append(riskSection);
+    renderRisks(container, answer, allClaims, 'answer-risks');
     const details = document.createElement('details'); details.append(textElement('summary', '來源與完整分析'));
     details.append(textElement('p', 'commit ' + answer.commit.slice(0, 12), 'version'));
     for (const claim of matched.filter(claim => claim.status !== 'Inferred')) details.append(renderClaim(claim, answer.commit, false, citations));

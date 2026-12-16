@@ -39,6 +39,16 @@ def mount(*parts):
     return stream.getvalue()
 
 
+def _read_responses(process, responses):
+    try:
+        for line in process.stdout:
+            responses.put(json.loads(line))
+    except (ValueError, OSError):
+        pass
+    finally:
+        responses.put(None)
+
+
 class WorkerProcess:
     """Serial JSON requests over stdio shared by the native and Docker workers."""
     _model_catalog = None
@@ -55,16 +65,7 @@ class WorkerProcess:
         self.lock = threading.Lock()
         self.close_lock = threading.Lock()
         self.stopping = threading.Event()
-        threading.Thread(target=self._read, daemon=True).start()
-
-    def _read(self):
-        try:
-            for line in self.process.stdout:
-                self.responses.put(json.loads(line))
-        except (ValueError, OSError):
-            pass
-        finally:
-            self.responses.put(None)
+        threading.Thread(target=_read_responses, args=(self.process, self.responses), daemon=True).start()
 
     def dispatch(self, request):
         with self.lock:
@@ -127,15 +128,7 @@ class DockerProject(WorkerProcess):
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                     text=True, encoding='utf-8', creationflags=CREATE_FLAGS)
                 self.reader_responses = queue.Queue()
-                def read(process, responses):
-                    try:
-                        for line in process.stdout:
-                            responses.put(json.loads(line))
-                    except (ValueError, OSError):
-                        pass
-                    finally:
-                        responses.put(None)
-                threading.Thread(target=read, args=(self.reader_process, self.reader_responses), daemon=True).start()
+                threading.Thread(target=_read_responses, args=(self.reader_process, self.reader_responses), daemon=True).start()
             try:
                 self.reader_process.stdin.write(json.dumps(request, ensure_ascii=False) + '\n')
                 self.reader_process.stdin.flush()

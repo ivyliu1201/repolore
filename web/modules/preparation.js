@@ -1,3 +1,4 @@
+import { formatElapsed } from './formatting.js';
 // Owns preparation turns, retry counts and node statuses. UI effects are callbacks.
 // getContext reads current navigation/model selections; explanations is the shared cache.
 export function createPreparation({ getContext, api, explanations, titleOf, loadExplanation,
@@ -93,7 +94,7 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
       }
       next = result.next || [];
       const complete = project.nodes.filter(node => !needsPreparation(commit, node.id)).length;
-      const status = '說明快取 ' + complete + ' / ' + project.nodes.length + ' · ' + failures.size + ' 個失敗 · ' + (project.nodes.length - complete - failures.size) + ' 個待處理 · 已用 ' + Math.floor((performance.now() - started) / 1000) + ' 秒';
+      const status = '說明快取 ' + complete + ' / ' + project.nodes.length + ' · ' + failures.size + ' 個失敗 · ' + (project.nodes.length - complete - failures.size) + ' 個待處理 · ' + formatElapsed(performance.now() - started);
       setProgress(status);
       if (getContext().panelOpen && (previousAnswer !== explanations.get(selectedKey) || previousStatus !== states.get(selectedKey)?.status)) onDetailsChanged();
       updateExplanationStatus();

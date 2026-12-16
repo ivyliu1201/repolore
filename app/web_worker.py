@@ -1,4 +1,4 @@
-"""Line-delimited JSON worker and compatible public entry points."""
+"""Line-delimited JSON worker entry point."""
 import argparse
 import json
 import sys

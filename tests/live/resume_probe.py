@@ -6,9 +6,9 @@ from pathlib import Path
 import subprocess
 import sys
 
-from app.agent import CodexBackend
+from app.agent.codex_backend import CodexBackend
 from app.indexer import index_repository
-from app.tools import SourceTools
+from app.source_tools import SourceTools
 from tests.conftest import repository
 
 

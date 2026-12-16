@@ -4,7 +4,7 @@ from app.storage import Storage
 
 def test_python_declaration_upgrade_preserves_graph_overview_and_explanation_cache(repository):
     import json
-    from app.web_worker import WebProject
+    from app.workspace.project import WebProject
     from tests.support.fake_backend import Backend
 
     repo, database, write, commit, _ = repository

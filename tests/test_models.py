@@ -1,6 +1,6 @@
 import pytest
 
-from app.web_worker import WebProject
+from app.workspace.project import WebProject
 from tests.test_web import prepare
 from tests.support.fake_backend import Backend
 
@@ -77,9 +77,9 @@ def test_sdk_switch_resumes_thread_and_saves_id_before_turn(repository, tmp_path
     from types import SimpleNamespace as NS
     import openai_codex
     import openai_codex.client
-    from app.agent import CodexBackend
+    from app.agent.codex_backend import CodexBackend
     from app.indexer import index_repository
-    from app.tools import SourceTools
+    from app.source_tools import SourceTools
     repo, database, write, commit, _ = repository
     write('service.py', "def batch_status():\n    return 'ready'\n")
     revision = commit()

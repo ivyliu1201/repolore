@@ -110,6 +110,14 @@ def derived_file_members(node, snapshot):
     return [n for n in snapshot['nodes'] if n['path'] == node['path'] and n['type'] in {'Symbol', 'Test', 'API', 'DataModel'}]
 
 
+def reread_evidence(tools, spans):
+    for span in spans:
+        start = span['start']
+        while start <= span['end']:
+            part = tools.read_source(span['path'], start, span['end'])
+            start = part['end'] + 1
+
+
 def file_explanation(node, tools, saved):
     members = derived_file_members(node, tools.snapshot)
     if not members or any((tools.revision, item['id']) not in saved for item in members):
@@ -127,11 +135,7 @@ def file_explanation(node, tools, saved):
         risks.extend(answer['risks'])
     unique = list({(e['path'], e['start'], e['end']): e for e in evidence}.values())
     # Re-read the evidence even though the member answers were already saved.
-    for span in unique:
-        start = span['start']
-        while start <= span['end']:
-            part = tools.read_source(span['path'], start, span['end'])
-            start = part['end'] + 1
+    reread_evidence(tools, unique)
     summary = '\n'.join(summaries)
     answer = {'commit': tools.revision, 'summary': summary,
               'claims': [{'text': summary, 'status': 'Inferred', 'evidence': unique}],

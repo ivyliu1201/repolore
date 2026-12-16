@@ -6,7 +6,6 @@
 .feature-supporting { margin:14px 0; }
 .feature-supporting > summary { cursor:pointer; color:#526078; }
 .feature-reading-actions { flex-wrap:wrap; }
-.feature-reading-actions .flow-read { border:0; background:none; color:#526078; padding:8px; cursor:pointer; }
 #featureDescription > :first-child { margin-top:0; }
 #featureDescription > :last-child { margin-bottom:0; }
 #implementationGraph { border:0; border-radius:0; }
@@ -637,9 +636,6 @@ details[open]>summary {
 .root .node-label {
   font-size:17px
 }
-.detail-graph .graph-node.feature {
-  border-color:#a8bff1;background:#f7faff
-}
 .graph-node.relation-group {
   background:#f0f3ff;
   border-color:#b7c5ec
@@ -803,13 +799,6 @@ details[open]>summary {
 .detail-body .detail-question { display:block; }
 .agent-answer .answer-next-questions { padding-top:10px; }
 .answer-next-questions>summary { cursor:pointer;color:#425574;font-size:14px;font-weight:600; }
-.inferred-badge {
-  font-size:12px;
-  background:#f2eef9;
-  color:#6c4d8b;
-  padding:4px 7px;
-  border-radius:4px
-}
 #detailDescription {
   overflow-wrap:anywhere;
   color:var(--muted)
