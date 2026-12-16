@@ -42,11 +42,27 @@ def test_source_fingerprint_includes_paths_and_bytes_but_not_python_cache(tmp_pa
     assert source_fingerprint(right) == expected
 
 
-class FakeProcess:
+class FakeProcess(io.StringIO):
     def __init__(self, *responses, exit_code=None):
-        self.stdin = io.StringIO()
-        self.stdout = io.StringIO(''.join(json.dumps(response) + '\n' for response in responses))
+        super().__init__()
+        self.stdin = self
+        self.lines = queue.Queue()
+        self.stdout = iter(self.lines.get, None)
+        self.responses = iter(responses)
         self.exit_code = exit_code
+
+    def write(self, line):
+        request = json.loads(line)
+        request_id = request.pop('id')
+        # Record the application payload separately from the transport ID.
+        super().write(json.dumps(request) + '\n')
+        response = next(self.responses, None)
+        self.lines.put(json.dumps({'id': request_id, **response}) if response else None)
+        return len(line)
+
+    def close(self):
+        self.lines.put(None)
+        super().close()
 
     def poll(self):
         return self.exit_code
@@ -90,7 +106,7 @@ def test_docker_closes_worker_on_version_timeout(tmp_path, monkeypatch):
         assert request == {'action': 'version'} and timeout > 0
         raise queue.Empty
 
-    monkeypatch.setattr(DockerProject, '_exchange', timeout)
+    monkeypatch.setattr(DockerProject, 'request', timeout)
     with pytest.raises(RuntimeError, match='Docker 映像與目前程式不一致'):
         DockerProject(tmp_path)
     assert process.stdin.closed and process.poll() == 0
@@ -123,13 +139,13 @@ def test_worker_that_cannot_open_project_exits_after_version(tmp_path):
 
 
 def test_docker_reader_uses_saved_volume_only_after_worker_stops(tmp_path, monkeypatch):
-    process = FakeProcess({'ok': True, 'version': source_fingerprint(ROOT)})
+    process = FakeProcess({'ok': True, 'version': source_fingerprint(ROOT)},
+                          {'ok': True, 'text': 'live'}, {'ok': True, 'conversation': {'id': 'live'}})
     monkeypatch.setattr(subprocess, 'Popen', lambda *args, **kwargs: process)
     worker = DockerProject(tmp_path, volume='saved-project')
-    monkeypatch.setattr(worker, '_reader_request', lambda request: request['action'])
     try:
-        assert worker.read_source({'action': 'source'}) == 'source'
-        assert worker.read_conversation({'action': 'conversation'}) == 'conversation'
+        assert worker.read_source({'action': 'source'})['text'] == 'live'
+        assert worker.read_conversation({'action': 'conversation'})['conversation']['id'] == 'live'
     finally:
         worker.close()
 

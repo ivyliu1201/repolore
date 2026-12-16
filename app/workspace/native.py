@@ -7,8 +7,7 @@ import sys
 
 from app.repository import database_path
 from app.web_bridge import WorkerProcess
-from .control import marker
-from .readers import read_conversation, read_source
+from .readers import read_conversation
 from .windows_job import WorkerJob
 
 
@@ -40,18 +39,8 @@ class NativeProject(WorkerProcess):
             self.lease.close()
             raise
 
-    def read_source(self, request):
-        if not self.is_alive():
-            raise RuntimeError('專案已停止')
-        return {'ok': True, **read_source(self.root, self.database, request)}
-
-    def read_conversation(self, request):
+    def read_saved_conversation(self):
         return {'ok': True, **read_conversation(self.root, self.database)}
-
-    def yield_preparation(self, token=None):
-        token = token or self.prepare_token
-        if token and self.is_alive():
-            marker(token).touch()
 
     def close(self):
         with self.close_lock:

@@ -306,33 +306,33 @@ def test_chat_resumes_after_general_analysis_and_reopen(repository, analysis, fa
 def test_docker_reads_during_ask_recover_and_use_saved_volume_after_stop(tmp_path, monkeypatch):
     pending = queue.Queue()
     conversation = {'id': 'current', 'messages': []}
-    disconnect = False
+    fail_read = False
 
     class DockerPipe:
-        """Respond to JSON actions regardless of which process receives them."""
+        """Keep the ask pending while answering reads on the same pipe."""
         def __init__(self, command, **options):
             self.lines = queue.Queue()
             self.stdout = iter(self.lines.get, None)
             self.stdin = self
             self.returncode = None
 
-        def reply(self, **payload):
-            self.lines.put(json.dumps({'ok': True, **payload}) + '\n')
+        def reply(self, request, **payload):
+            self.lines.put(json.dumps({'id': request['id'], 'ok': True, **payload}) + '\n')
 
         def write(self, line):
             request = json.loads(line)
             action = request['action']
             if action == 'version':
-                self.reply(version=source_fingerprint(ROOT))
+                self.reply(request, version=source_fingerprint(ROOT))
             elif action == 'ask':
-                pending.put(self)
+                pending.put((self, request))
             elif action == 'conversation':
-                if disconnect or self.returncode is not None:
-                    self.close()
-                    raise BrokenPipeError
-                self.reply(conversation=conversation)
+                if fail_read:
+                    self.reply(request, ok=False, error='讀取失敗，可重試')
+                else:
+                    self.reply(request, conversation=conversation)
             elif action == 'source':
-                self.reply(commit=request['commit'], path=request['path'], text='return 42')
+                self.reply(request, commit=request['commit'], path=request['path'], text='return 42')
             else:
                 pytest.fail(f'Unexpected action: {action}')
 
@@ -363,7 +363,7 @@ def test_docker_reads_during_ask_recover_and_use_saved_volume_after_stop(tmp_pat
     read = {'action': 'conversation'}
     with closing(worker), ThreadPoolExecutor() as pool:
         question = pool.submit(worker.dispatch, {'action': 'ask', 'question': 'What changed?'})
-        channel = pending.get(timeout=5)
+        channel, ask = pending.get(timeout=5)
         try:
             source = pool.submit(worker.read_source, {
                 'action': 'source', 'commit': 'fixed', 'path': 'service.py',
@@ -375,13 +375,15 @@ def test_docker_reads_during_ask_recover_and_use_saved_volume_after_stop(tmp_pat
             latest = pool.submit(worker.read_conversation, read).result(timeout=5)
             assert latest['conversation'] == conversation
             assert not question.done()
+            fail_read = True
+            with pytest.raises(RuntimeError, match='重試'):
+                worker.read_conversation(read)
+            fail_read = False
+            assert worker.read_conversation(read)['conversation'] == conversation
+            assert not question.done()
         finally:
-            channel.reply(status='complete')
+            channel.reply(ask, status='complete')
         assert question.result(timeout=5)['status'] == 'complete'
-        disconnect = True
-        with pytest.raises(RuntimeError, match='重試'):
-            worker.read_conversation(read)
-        disconnect = False
         conversation['messages'][0]['status'] = 'complete'
         assert worker.read_conversation(read)['conversation'] == conversation
     assert worker.read_conversation(read)['conversation'] == {'id': 'saved'}

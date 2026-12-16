@@ -24,7 +24,6 @@ class Workspace:
         self.session_id = None
         self.condition = threading.Condition(self.state_lock)
         self.active_action = None
-        self.preparation_token = None
         self.waiting_question = False
         self.question = None
 
@@ -128,11 +127,11 @@ class Workspace:
                     if self.active_action == 'prepare':
                         # Signal only; the foreground still acquires the same lock
                         # after validated background results have been published.
-                        def yield_turn(target=worker, token=self.preparation_token):
+                        def yield_turn(target=worker):
                             try:
-                                target.yield_preparation(token)
+                                target.yield_preparation()
                             except (OSError, RuntimeError):
-                                pass  # Dead read channels retain the bounded wait.
+                                pass  # The foreground wait remains bounded.
                         threading.Thread(target=yield_turn, daemon=True).start()
                 if queued or request['action'] == 'prepare' and self.waiting_question:
                     while operation_lock.locked() or not queued and self.waiting_question:
@@ -150,9 +149,6 @@ class Workspace:
                 if queued:
                     self.waiting_question = False
                 self.active_action = request['action']
-                if request['action'] == 'prepare' and not request.get('cached_only'):
-                    self.preparation_token = uuid.uuid4().hex
-                    request = {**request, '_prepare_token': self.preparation_token}
                 if request['action'] == 'ask':
                     self.remember_question(request)
             waiting_seconds = monotonic() - queued_at
@@ -202,7 +198,6 @@ class Workspace:
                     operation_lock.release()
                     if session == self.session_id:
                         self.active_action = None
-                        self.preparation_token = None
                         if request['action'] == 'ask':
                             self.question = None
                     self.condition.notify_all()
