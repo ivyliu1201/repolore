@@ -1,15 +1,11 @@
 """Foreground preemption preserves validated work and remains serialized."""
 import threading
-import uuid
-import io
-import queue
-from types import SimpleNamespace
 from time import monotonic
 import pytest
 import subprocess
 import sys
 
-from app.workspace.control import marker
+from tests.test_build_info import FakeProcess
 from tests.test_web import prepare
 from tests.test_explanation_batches import PreparationBackend
 from tests.test_workspace_cancel import workspace_fixture
@@ -30,7 +26,7 @@ def test_question_yields_background_before_taking_the_operation_lock(repository)
         order.append('question')
         return {'answer': 'done'}
     worker.dispatch = dispatch
-    worker.yield_preparation = lambda token: (order.append('yield'), released.set())
+    worker.yield_preparation = lambda: (order.append('yield'), released.set())
     thread = threading.Thread(target=lambda: outcomes.append(workspace.execute({'action':'prepare'})))
     thread.start()
     assert started.wait(2)
@@ -53,7 +49,7 @@ def test_slow_yield_channel_does_not_block_project_navigation(repository):
         worker.entered.set()
         worker.release.wait(3)
         return {'interrupted':True}
-    def signal(token):
+    def signal():
         signalling.set(); signal_release.wait(3)
     worker.dispatch, worker.yield_preparation = dispatch, signal
     def execute(request):
@@ -94,17 +90,16 @@ def test_cancelled_preparation_keeps_cache_and_can_resume(repository):
     feature = next(n for n in current['nodes'] if n['type']=='Feature')
     cached = project.dispatch({'action':'explain','node':feature['id'],'commit':revision})['answer']
     released.clear()
-    token, outcomes = uuid.uuid4().hex, []
-    thread = threading.Thread(target=lambda: outcomes.append(project.dispatch({'action':'prepare','commit':revision,'_prepare_token':token})))
+    outcomes = []
+    thread = threading.Thread(target=lambda: outcomes.append(project.dispatch({'action':'prepare','commit':revision,'id':'running'})))
     thread.start()
     assert started.wait(2)
-    marker(token).touch()
+    project.yield_preparation('running')
     thread.join(3)
     try:
         assert not thread.is_alive()
         assert outcomes[0]['interrupted'] and outcomes[0]['errors'] == []
         assert project.explanations[(revision,feature['id'])] == cached
-        assert not marker(token).exists()
         backend.blocking = False
         for _ in range(10):
             result = project.dispatch({'action':'prepare','commit':revision})
@@ -120,14 +115,37 @@ def test_preparation_signal_before_dispatch_does_not_start_model(repository):
     backend = PreparationBackend()
     project, revision = prepare(repository, backend)
     project.dispatch({'action':'index'})
-    token = uuid.uuid4().hex
-    marker(token).touch()
+    project.queue_preparation('queued')
+    project.yield_preparation('queued')
     before = len(backend.calls)
     try:
-        result = project.dispatch({'action':'prepare','commit':revision,'_prepare_token':token})
+        result = project.dispatch({'action':'prepare','commit':revision,'id':'queued'})
         assert result['interrupted'] and not result['errors']
         assert len(backend.calls) == before
         assert result['pending']
+    finally:
+        project.close()
+
+
+def test_yield_for_finished_preparation_does_not_interrupt_the_next_turn(repository):
+    class Backend(PreparationBackend):
+        def run(self, mode, question, tools, **options):
+            if mode == 'prepare':
+                project.yield_preparation('finished')
+            return super().run(mode, question, tools, **options)
+
+    backend = Backend()
+    project, revision = prepare(repository, backend)
+    request = {'action': 'prepare', 'commit': revision}
+    try:
+        nodes = project.dispatch({'action': 'index'})['project']['nodes']
+        project.dispatch({**request, 'id': 'finished', 'exclude': [n['id'] for n in nodes]})
+        before = len(backend.calls)
+        project.queue_preparation('next')
+        project.yield_preparation('finished')
+        result = project.dispatch({**request, 'id': 'next'})
+        assert len(backend.calls) > before
+        assert result['answers'] and not result['errors'] and not result.get('interrupted')
     finally:
         project.close()
 
@@ -137,58 +155,42 @@ def test_model_catalog_reuse_is_bounded_copied_and_never_hides_dead_worker(monke
     monkeypatch.setattr(DockerProject, '_model_catalog', None)
     monkeypatch.setattr(bridge, 'resolve_model', lambda: 'configured')
     worker = DockerProject.__new__(DockerProject)
-    worker.lock, worker.stopping = threading.Lock(), threading.Event()
-    worker.process = SimpleNamespace(poll=lambda:None, stdin=io.StringIO())
-    worker.responses = queue.Queue()
-    worker.responses.put({'ok':True,'models':[{'id':'a'}],'default':'a'})
+    process = FakeProcess(*({'ok': True, 'models': [{'id': name}], 'default': name} for name in 'abc'))
+    monkeypatch.setattr(subprocess, 'Popen', lambda *args, **kwargs: process)
+    worker._start(['docker'])
     first = worker.dispatch({'action':'models'})
     first['models'].clear()
     second = worker.dispatch({'action':'models'})
     assert second['models'] == [{'id':'a'}]
     assert len(worker.process.stdin.getvalue().splitlines()) == 1
     DockerProject._model_catalog = ('configured',monotonic()-301,second)
-    worker.responses.put({'ok':True,'models':[{'id':'b'}],'default':'b'})
     assert worker.dispatch({'action':'models'})['default'] == 'b'
     monkeypatch.setattr(bridge, 'resolve_model', lambda:'changed')
-    worker.responses.put({'ok':True,'models':[{'id':'c'}],'default':'c'})
     assert worker.dispatch({'action':'models'})['default'] == 'c'
     worker.stopping.set()
     with pytest.raises(RuntimeError,match='停止'):
         worker.dispatch({'action':'models'})
+    worker.close()
 
 
-def test_reader_process_reuses_latest_conversation_and_recovers(repository, monkeypatch):
+def test_worker_reads_latest_conversation_and_recovers(repository):
     from app.storage import Storage
     project, revision = prepare(repository, PreparationBackend())
     project.dispatch({'action':'index'})
-    original = subprocess.Popen
-    processes = []
-    def launch(command, **options):
-        assert command[-1] == '--reader'
-        process = original([sys.executable,'-m','app.web_worker',str(repository[0]),'--database',str(repository[1]),'--reader'], **options)
-        processes.append(process)
-        return process
-    monkeypatch.setattr(subprocess, 'Popen', launch)
     worker = DockerProject.__new__(DockerProject)
-    worker.stopping = threading.Event()
-    worker.process = SimpleNamespace(poll=lambda:None)
-    worker.reader_process = None
-    worker.reader_lock = threading.Lock()
-    worker.name = 'owned-test-reader'
+    worker._start([sys.executable, '-X', 'utf8', '-m', 'app.web_worker', str(repository[0]),
+                   '--database', str(repository[1])])
     try:
-        first = worker._reader_request({'action':'conversation'})
+        first = worker.read_conversation({})
         with Storage(repository[1]) as store:
             store.begin_message(first['conversation']['id'],'new-message','New live question',None,revision,None,None)
-        second = worker._reader_request({'action':'conversation'})
-        assert len(processes) == 1
+        second = worker.read_conversation({})
         assert second['conversation']['messages'][-1]['question'] == 'New live question'
-        source = worker._reader_request({'action':'source','commit':revision,'path':'service.py','start':1,'end':2})
+        source = worker.read_source({'commit':revision,'path':'service.py','start':1,'end':2})
         assert 'def' in source['text']
-        processes[0].kill(); processes[0].wait(timeout=5)
-        assert worker._reader_request({'action':'conversation'})['conversation'] == second['conversation']
-        assert len(processes) == 2
+        with pytest.raises(RuntimeError, match='讀取失敗，可重試'):
+            worker.read_source({})
+        assert worker.read_conversation({})['conversation'] == second['conversation']
     finally:
-        for process in processes:
-            if process.poll() is None:
-                process.stdin.close(); process.wait(timeout=5)
+        worker.close()
         project.close()

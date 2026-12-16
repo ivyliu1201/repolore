@@ -18,8 +18,10 @@ class Repository:
     def git(self, *args):
         env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1",
                "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"}
+        # Inheriting the worker's busy stdin can block Git startup on Windows.
         result = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false",
-                                 "-C", str(self.root), *args], env=env, capture_output=True, timeout=30)
+                                 "-C", str(self.root), *args], env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=30)
         if result.returncode:
             # Do not forward Git error text that may contain repository-controlled content.
             raise RuntimeError("Git 讀取失敗：需要可讀取且具有有效 commit 的本機 Repository")

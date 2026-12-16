@@ -1,5 +1,7 @@
 """Coordinate one selected project, its model sessions and its workspace operations."""
+from contextlib import contextmanager
 import json
+import threading
 from pathlib import Path
 
 from app.agent.preparation import Preparation
@@ -16,7 +18,6 @@ from app.settings import resolve_model
 from app.workspace.cache import ExplanationCache
 from app.workspace.knowledge import question_knowledge
 from app.workspace.readers import read_source, read_conversation
-from app.workspace.control import marker, preparation_control
 from app.workspace.catalog import ProjectCatalog
 
 
@@ -28,6 +29,10 @@ class WebProject:
         self.session = AgentSession(self.repository.root, self.database, backend)
         self.preparation = Preparation(self.repository.root, self.database,
                                        preparation_backend_factory or (lambda: backend))
+        self._turn_lock = threading.Lock()
+        self._turns = {}
+        self._active = None
+        self._interrupt = None
         self.active_message = None
         with Storage(self.database) as store:
             self.saved_conversation = store.current_conversation(str(self.repository.root))
@@ -116,7 +121,43 @@ class WebProject:
             self.save_explanations(source.revision, reused, source, provenance='revalidated')
         return reused
 
-    def prepare(self, request):
+    def queue_preparation(self, request_id):
+        # Register before submitting work so an earlier-running read can cancel it.
+        with self._turn_lock:
+            self._turns[request_id] = threading.Event()
+
+    def yield_preparation(self, target=None):
+        with self._turn_lock:
+            if target is None:
+                target = self._active
+            cancelled = self._turns.get(target)
+            if cancelled is None or cancelled.is_set():
+                return
+            cancelled.set()
+            if target == self._active:
+                self._interrupt = threading.Thread(target=self.preparation.interrupt,
+                                                   args=(self._done,), daemon=True)
+                self._interrupt.start()
+
+    @contextmanager
+    def _preparation_turn(self, request_id):
+        with self._turn_lock:
+            # In-process callers dispatch directly, without the worker's queue.
+            cancelled = self._turns.setdefault(request_id, threading.Event())
+            self._active = request_id
+            self._done = threading.Event()
+        try:
+            yield cancelled
+        finally:
+            with self._turn_lock:
+                self._done.set()
+                del self._turns[request_id]
+                self._active = None
+                interrupt, self._interrupt = self._interrupt, None
+            if interrupt:
+                interrupt.join()
+
+    def prepare(self, request, cancelled=None):
         source = SourceTools(self.repository.root, self.database, request['commit'])
         catalog = source.snapshot['nodes']
         priority = request.get('priority_node')
@@ -158,13 +199,13 @@ class WebProject:
         nodes = [node for group in groups for node in group]
         result = {'answers': [], 'errors': []}
         self.preparation.catalog = getattr(self.session.backend, 'catalog', None)
-        with preparation_control(request.get('_prepare_token'), self.preparation) as cancelled:
-            if nodes:
-                for part, paths in self.preparation.run(groups, source.revision, request.get('model'), request.get('reasoning_effort'), cancelled):
-                    if part['answers']:
-                        self.save_explanations(source.revision, part['answers'], source, analysis_paths=paths)
-                    result['answers'].extend(part['answers'])
-                    result['errors'].extend(part['errors'])
+        cancelled = cancelled or threading.Event()
+        if nodes and not cancelled.is_set():
+            for part, paths in self.preparation.run(groups, source.revision, request.get('model'), request.get('reasoning_effort'), cancelled):
+                if part['answers']:
+                    self.save_explanations(source.revision, part['answers'], source, analysis_paths=paths)
+                result['answers'].extend(part['answers'])
+                result['errors'].extend(part['errors'])
         if cancelled.is_set():
             result['errors'] = []
             result['interrupted'] = True
@@ -191,6 +232,9 @@ class WebProject:
                 'next': [n['id'] for group in preparation_groups(remaining, source.snapshot, priority) for n in group]}
 
     def dispatch(self, request):
+        if request.get('action') == 'prepare' and not request.get('cached_only'):
+            with self._preparation_turn(request.get('id', object())) as cancelled:
+                return self._dispatch(request, cancelled)
         if request.get('action') in {'index', 'explain'}:
             # General descriptions must never inherit or overwrite chat history.
             # Cache writes happen inside this scope to retain the generating model.
@@ -198,7 +242,7 @@ class WebProject:
                 return self._dispatch(request)
         return self._dispatch(request)
 
-    def _dispatch(self, request):
+    def _dispatch(self, request, cancelled=None):
         action = request.get('action')
         effort = request.get('reasoning_effort')
         if effort is not None and (not isinstance(effort, str) or not effort):
@@ -206,7 +250,7 @@ class WebProject:
         if action == 'project':
             return {'project': self.project()}
         if action == 'prepare':
-            return self.prepare(request)
+            return self.prepare(request, cancelled)
         if action == 'conversation':
             return {'conversation': self.conversation()}
         if action == 'conversation_new':
@@ -252,10 +296,6 @@ class WebProject:
 
     def is_alive(self):
         return not self.closed
-
-    def yield_preparation(self, token):
-        if token and self.is_alive():
-            marker(token).touch()
 
     def close(self):
         self.closed = True

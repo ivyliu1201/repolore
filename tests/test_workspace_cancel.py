@@ -30,7 +30,7 @@ class BlockingWorker:
     def is_alive(self):
         return not self.closed
 
-    def yield_preparation(self, token):
+    def yield_preparation(self):
         pass
 
     def close(self):

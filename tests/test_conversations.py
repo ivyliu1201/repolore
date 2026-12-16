@@ -97,7 +97,7 @@ def test_question_progress_counts_only_current_reads_and_hides_completed(reposit
 
 
 def test_worker_readonly_cli_preserves_pending_and_fixed_source(repository):
-    """Both independent worker flags must preserve persisted state and wire data."""
+    """The saved conversation CLI and live source query preserve persisted state."""
     import json
     import os
     import subprocess
@@ -123,10 +123,11 @@ def test_worker_readonly_cli_preserves_pending_and_fixed_source(repository):
         assert payload['conversation']['messages'][-1]['status'] == 'pending'
         assert 'thread_id' not in payload['conversation']
         write('service.py', 'UNCOMMITTED_SENTINEL\n')
-        source = subprocess.run([*command, '--reader'], input=json.dumps({'action': 'source', 'commit': sha, 'path': 'service.py', 'start': 1, 'end': 2}),
+        source = subprocess.run(command, input=json.dumps({'id': 'excerpt', 'action': 'source', 'commit': sha, 'path': 'service.py', 'start': 1, 'end': 2}),
                                 capture_output=True, text=True, encoding='utf-8', env=env, timeout=30)
         assert source.returncode == 0, source.stderr
         payload = json.loads(source.stdout)
+        assert payload['id'] == 'excerpt'
         assert payload['ok'] is True and payload['commit'] == sha
         assert "return 'ready'" in payload['text'] and 'UNCOMMITTED_SENTINEL' not in payload['text']
         assert database.read_bytes() == before

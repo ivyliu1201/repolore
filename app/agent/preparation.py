@@ -45,6 +45,18 @@ class Preparation:
             for future in as_completed(futures):
                 yield future.result()
 
+    def interrupt(self, done):
+        # A session may still be starting its SDK when cancellation arrives.
+        while not done.is_set():
+            for session in list(self.sessions):
+                backend = session.backend
+                if backend and hasattr(backend, 'close'):
+                    try:
+                        backend.close()
+                    except (OSError, RuntimeError, AttributeError):
+                        pass  # Retry until the cancelled turn has drained.
+            done.wait(.1)
+
     def close(self):
         for session in self.sessions:
             session.close()
