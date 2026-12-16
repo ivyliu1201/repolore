@@ -34,7 +34,7 @@ HTTP 層驗證 loopback 來源並轉換請求。協調器依專案工作階段�
 | Windows 安裝與發版 | `packaging/windows/build.py` 建置可攜 ZIP，`install_command.py` 將資產網址與雜湊寫入可複製的指令。`install.ps1` 負責下載、校驗、安裝與啟動。`.github/workflows/windows-release.yml` 將指令放入 Release 說明。 | `tests/test_windows_installer.py`、`packaging/windows/check.py`、`tests/live/windows_release.py` |
 | HTTP 端點與工作排程 | `app/workspace/http.py` 管同源、安全標頭、明列靜態資產與錯誤映射；`coordinator.py` 管專案切換、工作身分、取消與前景優先。 | `tests/test_web.py`、`tests/test_conversations.py` |
 | 本機／Docker 程序傳輸 | `app/web_bridge.py` 共用 stdin/stdout JSON 及 Docker 容器生命週期；`app/workspace/native.py` 管原生 worker 與同專案鎖；`windows_job.py` 回收子程序。 | `tests/test_windows_desktop.py`、`tests/test_performance.py` |
-| Worker 協定與專案操作 | `app/web_worker.py` 解析 JSON、CLI 旗標與讀取模式；`app/workspace/project.py` 組裝專案操作、工作階段與能力協商。 | `tests/test_web.py`、`tests/test_explanation_batches.py` |
+| Worker 協定與專案操作 | `app/web_worker.py` 解析 JSON、CLI 旗標與讀取模式；`app/workspace/project.py` 組裝專案操作與工作階段。 | `tests/test_web.py`、`tests/test_explanation_batches.py` |
 | 索引與概述的發布、恢復 | `app/workspace/catalog.py` 對齊快照與概述，發布時原子替換概述；失敗恢復前一有效版本。概述閱讀版本獨立於節點說明，同 commit 更新介紹保留功能身分與來源，不使既有節點說明失效。`app/indexer.py` 負責增量解析、快照與覆蓋摘要。 | `tests/test_index_reuse.py`、`tests/test_updates.py`、`tests/test_web.py` |
 | 已提交來源、語言與圖譜 | `app/repository.py` 讀提交樹與 blob；`source_policy.py` 過濾路徑及敏感內容；`app/parsers/` 解析語言；`app/graph.py` 建立節點及可查證關係。 | `tests/test_indexer.py`、`tests/test_languages.py` |
 | 讀檔、符號搜尋與引用 | `app/source_tools.py` 共用固定版本、行號範圍及證據紀錄；`app/tools.py` 將六項查詢包成 stdio MCP。`app/workspace/readers.py` 獨立讀取來源與 SQLite 對話。 | `tests/test_tools.py`、`tests/test_runtime_policy.py` |
@@ -42,7 +42,7 @@ HTTP 層驗證 loopback 來源並轉換請求。協調器依專案工作階段�
 | 模型限制與輸出品質 | `app/agent/runtime_policy.py` 強制唯讀與工具範圍；`schema.py` 定義格式；`validation.py` 驗證 commit、來源與候選。 `prompts/system.md` 管共用指令，`prompts/tasks/` 管各任務；`prompt_loader.py` 只載入產品允許的名稱。 | `tests/test_runtime_policy.py`、`tests/test_agent.py` |
 | 準備說明與知識重用 | `app/agent/preparation.py` 管隔離 session；`explanations.py` 分組、還原來源索引及驗證；`app/workspace/control.py` 管讓出訊號；`cache.py` 驗證依賴指紋與原子保存；`knowledge.py` 依本題選取同版摘要。 | `tests/test_explanation_batches.py`、`tests/test_knowledge.py` |
 | 儲存、進度與效能 | `app/questions.py` 共用問題驗證與訊息 ID 比對，`app/storage.py` 管 SQLite 快照／FTS／會話／訊息，`app/agent/progress.py` 對應單題暫存進度，`telemetry.py` 記錄階段耗時與實際數量。 | `tests/test_storage.py`、`tests/test_conversations.py`、`tests/test_performance.py` |
-| 畫面與操作 | `web/app.js` 管跨頁狀態、事件與焦點；`web/modules/` 依問答、說明、圖譜、來源、模型選擇及準備拆分。`graph-data.js` 依宣告種類分組並整理已查證的呼叫方向。`graph.js` 在選取卡片顯示呼叫端與對象，`details.js` 提供完整清單。`preparation.js` 管批次與重試。 | `tests/ui/frontend.spec.mjs` 與 `tests/ui/cases/` |
+| 畫面與操作 | `web/app.js` 管跨頁狀態、事件與焦點；`web/modules/` 依問答、說明、圖譜、來源、模型選擇及準備拆分。`graph-data.js` 依宣告種類分組並整理已查證的呼叫方向。`graph.js` 在選取卡片顯示呼叫端與對象，`details.js` 提供完整清單。`preparation.js` 管準備回合與重試。 | `tests/ui/frontend.spec.mjs` 與 `tests/ui/cases/` |
 
 ## 邊界與資料擁有者
 
@@ -51,6 +51,6 @@ HTTP 層驗證 loopback 來源並轉換請求。協調器依專案工作階段�
 - **對話與說明。** 同一專案有一個目前會話，先保存問題，再執行模型。工作階段建立成功時保存 thread ID，驗證後才保存答案。一般概述與說明在隔離環境執行；開新對話重置 thread 與證據紀錄，保留索引和歷史。獨立讀取通道不會中斷 pending 訊息。專案切換以 session ID 隔離過期請求與回應。
 - **索引與快取。** 概述負責建立功能目錄。查詢、生成單項說明與讀快取不改寫圖譜。SQLite 保存結構與歷史，專案外的 JSON 保存相容概述與說明。已驗證知識可作為新題定位起點，不能充當新題已讀來源。原生版以正規化專案路徑隔離資料庫；同專案同時只允許一個原生 worker 持鎖。
 - **呈現與資料。** 前端在目前工作階段與固定 commit 內合併相同來源請求；失敗不進快取、切專案清除。UI 儲存閱讀定位與草稿，完整來源及答案由後端取得。圖譜投影、關係分組與影響標示只改變顯示，不回寫節點或邊。
-- **模組入口。** 保留 `python -m app.main`、`python -m app.web`、`python -m app.tools` 與 `python -m app.web_worker`。舊 worker 以能力欄位協商批次說明、準備、優先序、重新生成與獨立讀取。
+- **模組入口。** 保留 `python -m app.main`、`python -m app.web`、`python -m app.tools` 與 `python -m app.web_worker`。Docker 啟動時由主機與 worker 共用 `app/build_info.py` 計算原始碼指紋，通過比對才建立專案。
 
 公開行為、欄位、時間門檻與驗收集中於[產品規格](../spec.md)。本機開發、驗收命令與實測限制見[開發指南](development.md)及[驗證紀錄](verification.md)。

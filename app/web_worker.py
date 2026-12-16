@@ -3,6 +3,7 @@ import argparse
 import json
 import sys
 
+from app.build_info import ROOT, source_fingerprint
 from app.workspace.control import marker
 from app.workspace.project import WebProject
 from app.workspace.readers import read_conversation, read_source
@@ -12,7 +13,6 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('repository')
     parser.add_argument('--database', default='/data/project.sqlite3')
-    parser.add_argument('--source', action='store_true')
     parser.add_argument('--conversation', action='store_true')
     parser.add_argument('--reader', action='store_true')
     args = parser.parse_args(argv)
@@ -34,26 +34,32 @@ def main(argv=None):
                 result = {'ok': False, 'error': '讀取失敗，可重試'}
             print(json.dumps(result, ensure_ascii=False), flush=True)
         return
-    if args.source or args.conversation:
+    if args.conversation:
         try:
-            result = {'ok': True, **(read_conversation(args.repository, args.database) if args.conversation
-                                     else read_source(args.repository, args.database, json.loads(sys.stdin.readline())))}
+            result = {'ok': True, **read_conversation(args.repository, args.database)}
         except (ValueError, KeyError, OSError, RuntimeError):
-            result = {'ok': False, 'error': '無法讀取已保存對話' if args.conversation else '無法讀取指定 commit 來源'}
+            result = {'ok': False, 'error': '無法讀取已保存對話'}
         print(json.dumps(result, ensure_ascii=False), flush=True)
         return
-    project = WebProject(args.repository, args.database)
+    project = None
     try:
         for line in sys.stdin:
             try:
-                result = {'ok': True, **project.dispatch(json.loads(line))}
+                request = json.loads(line)
+                if request.get('action') == 'version':
+                    result = {'ok': True, 'version': source_fingerprint(ROOT)}
+                else:
+                    if project is None:
+                        project = WebProject(args.repository, args.database)
+                    result = {'ok': True, **project.dispatch(request)}
             except (ValueError, OSError, RuntimeError, KeyError) as error:
-                result = {'ok': False, 'error': str(error), 'project': project.project()}
+                result = {'ok': False, 'error': str(error), 'project': project.project() if project else None}
             except Exception:
-                result = {'ok': False, 'error': '後端處理失敗，請檢查執行環境', 'project': project.project()}
+                result = {'ok': False, 'error': '後端處理失敗，請檢查執行環境', 'project': project.project() if project else None}
             print(json.dumps(result, ensure_ascii=False), flush=True)
     finally:
-        project.close()
+        if project is not None:
+            project.close()
 
 
 if __name__ == '__main__':

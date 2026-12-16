@@ -27,6 +27,12 @@ class BlockingWorker:
             return {'project': {'commit': 'late-old-result', 'nodes': []}}
         return {'project': {'commit': self.marker, 'nodes': []}}
 
+    def is_alive(self):
+        return not self.closed
+
+    def yield_preparation(self, token):
+        pass
+
     def close(self):
         self.closed = True
         self.release.set()

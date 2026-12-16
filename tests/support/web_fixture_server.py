@@ -30,14 +30,20 @@ class UIBackend(Backend):
         if mode == 'prepare':
             from tests.test_explanation_batches import PreparationBackend
             self.damage = None
-            return PreparationBackend.run(self, mode, question, tools)
+            result = PreparationBackend.run(self, mode, question, tools)
+            for item in result['answers']:
+                if item['details']:
+                    item['summary'] = '取得批次狀態。'
+                    item['details'] = ['無輸入參數。', '回傳 ready 字串。', '1. 進入方法。\n2. 回傳固定狀態。']
+                else:
+                    item['summary'] = '處理流程：' + item['summary']
+            return result
         time.sleep(1.2)
         if '測試失敗' in question:
             raise RuntimeError('Synthetic model failure')
         answer = super().run(mode, question, tools)
-        if mode in {'explain', 'explain_batch'}:
-            for item in ([entry['answer'] for entry in answer['answers']] if mode == 'explain_batch' else [answer]):
-                item['summary'] = '**這個方法是什麼**\n取得批次狀態。\n\n**資料輸入**\n無輸入參數。\n\n**資料輸出**\n回傳 ready 字串。\n\n**處理流程**\n1. 進入方法。\n2. 回傳固定狀態。'
+        if mode == 'explain':
+            answer['summary'] = '**這個方法是什麼**\n取得批次狀態。\n\n**資料輸入**\n無輸入參數。\n\n**資料輸出**\n回傳 ready 字串。\n\n**處理流程**\n1. 進入方法。\n2. 回傳固定狀態。'
         if mode == 'chat':
             if '長回答定位' in question:
                 answer['summary'] = '這是新答案的開頭結論。\n\n' + '\n\n'.join('第 ' + str(i) + ' 段：' + '完整的流程說明。' * 12 for i in range(30))
@@ -69,17 +75,6 @@ class UIBackend(Backend):
         return answer
 
 
-class LegacyUIProject(WebProject):
-    """Keep the established suite exercising the supported legacy transport.
-
-    The new preparation UI scenario explicitly opts into the real capability.
-    """
-    def project(self):
-        result = super().project()
-        result.pop('preparation_version', None)
-        return result
-
-
 def main():
     with tempfile.TemporaryDirectory(prefix='pua-ui-') as directory:
         root = Path(directory)
@@ -97,7 +92,7 @@ def main():
                'GIT_COMMITTER_NAME': 'Fixture', 'GIT_COMMITTER_EMAIL': 'fixture@example.invalid'}
         for args in [('init', '-q'), ('add', '--all'), ('commit', '-qm', 'Synthetic UI fixture')]:
             subprocess.run(['git', '-c', 'core.hooksPath=' + os.devnull, '-C', str(repo), *args], env=env, check=True)
-        workspace = Workspace(lambda: str(repo), lambda path: LegacyUIProject(path, root / 'index.sqlite3', UIBackend()))
+        workspace = Workspace(lambda: str(repo), lambda path: WebProject(path, root / 'index.sqlite3', UIBackend()))
         server = create_server(8767, workspace)
         original_handler = server.RequestHandlerClass
         class FixtureHandler(original_handler):

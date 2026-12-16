@@ -112,10 +112,7 @@ class Workspace:
             if not self.worker:
                 raise ValueError('請先選擇本機資料夾')
             worker, session, operation_lock = self.worker, self.session_id, self.lock
-            reader = getattr(worker, {'source': 'read_source', 'conversation': 'read_conversation'}.get(request['action'], ''), None)
-            if request['action'] == 'conversation' and not getattr(worker, 'conversation_readonly', True):
-                reader = None
-            readonly = reader is not None
+            readonly = request['action'] in ('source', 'conversation')
             queued = False
             queued_at = monotonic()
             if not readonly:
@@ -128,7 +125,7 @@ class Workspace:
                         raise RuntimeError('已有問題等待目前分析完成')
                     self.waiting_question = queued = True
                     self.remember_question(request)
-                    if self.active_action == 'prepare' and hasattr(worker, 'yield_preparation'):
+                    if self.active_action == 'prepare':
                         # Signal only; the foreground still acquires the same lock
                         # after validated background results have been published.
                         def yield_turn(target=worker, token=self.preparation_token):
@@ -162,7 +159,12 @@ class Workspace:
         try:
             try:
                 service_started = monotonic()
-                response = reader(request) if readonly else worker.dispatch(request)
+                if request['action'] == 'source':
+                    response = worker.read_source(request)
+                elif request['action'] == 'conversation':
+                    response = worker.read_conversation(request)
+                else:
+                    response = worker.dispatch(request)
                 if request['action'] == 'ask':
                     response['waiting_seconds'] = waiting_seconds
                     response['service_seconds'] = monotonic() - service_started
@@ -175,8 +177,8 @@ class Workspace:
                 if session != self.session_id:
                     raise CancelledOperation('專案已切換，舊操作已取消')
                 if request['action'] == 'conversation':
-                    alive = worker.is_alive() if hasattr(worker, 'is_alive') else True
-                    response['work'] = {'action': self.active_action if alive and readonly else None,
+                    alive = worker.is_alive()
+                    response['work'] = {'action': self.active_action if alive else None,
                                         'message_id': self.question['id'] if self.question else None,
                                         'queued': self.waiting_question, 'alive': alive}
                     conversation = response.get('conversation')

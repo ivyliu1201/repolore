@@ -14,11 +14,20 @@ export async function projectAction(page, selector) {
 }
 
 export async function mockNodeExplanations(page, handler) {
-  await page.route('**/api/explain', async route => {
+  await page.route('**/api/explain', handler);
+  // Include any nodes supplied by a scenario's project or index response.
+  let projectResponse;
+  page.on('response', response => {
+    if (/\/api\/(project|index|select-folder)$/.test(response.url()) && response.ok()) projectResponse = response;
+  });
+  const saved = new Map();
+  await page.route('**/api/prepare', async route => {
     const body = route.request().postDataJSON();
-    if (!body.nodes) return handler(route);
-    const answers = [], errors = [];
-    for (const node of body.nodes) {
+    const { project } = await projectResponse.json();
+    const pending = project.nodes.map(n => n.id).filter(id => !saved.has(id) && !body.exclude?.includes(id));
+    if (body.cached_only) return route.fulfill({ json: { answers: [...saved.values()], pending, next: pending } });
+    const answers = [], errors = [], attempted = pending.slice(0, 16);
+    for (const node of attempted) {
       await handler({
         request: () => ({ postDataJSON: () => ({ ...body, node }) }),
         fulfill: async result => {
@@ -27,7 +36,9 @@ export async function mockNodeExplanations(page, handler) {
         },
       });
     }
-    await route.fulfill({ json: { answers, errors, pending: [] } });
+    for (const item of answers) saved.set(item.node, item);
+    const next = pending.filter(id => !saved.has(id));
+    await route.fulfill({ json: { answers, errors, attempted, next, pending: pending.slice(attempted.length) } });
   });
 }
 

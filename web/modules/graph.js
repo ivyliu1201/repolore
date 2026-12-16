@@ -142,12 +142,10 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       }
       appendix.append(supporting);
     }
-    if (state.project.explanation_refresh) {
-      const update = iconButton(status === 'refreshing' ? '正在更新流程說明' : status === 'refresh_failed' ? '更新失敗，重試流程說明' : '更新此功能流程說明', 'refresh', () => refreshExplanation(feature), 'tertiary-button flow-refresh');
-      update.disabled = state.busy || status === 'refreshing';
-      actions.append(update);
-      if (status === 'refreshing' || status === 'refresh_failed') container.append(textElement('p', status === 'refreshing' ? '更新中，舊說明仍可閱讀。' : '更新失敗，舊說明與來源仍保留。', 'feature-reading-status'));
-    }
+    const update = iconButton(status === 'refreshing' ? '正在更新流程說明' : status === 'refresh_failed' ? '更新失敗，重試流程說明' : '更新此功能流程說明', 'refresh', () => refreshExplanation(feature), 'tertiary-button flow-refresh');
+    update.disabled = state.busy || status === 'refreshing';
+    actions.append(update);
+    if (status === 'refreshing' || status === 'refresh_failed') container.append(textElement('p', status === 'refreshing' ? '更新中，舊說明仍可閱讀。' : '更新失敗，舊說明與來源仍保留。', 'feature-reading-status'));
     if (olderStyle && status === 'queued') container.append(textElement('p', '正在整理白話說明。', 'feature-reading-status'));
     const sourceList = uniqueEvidence([...(answer?.evidence || []), ...(feature.evidence || [])]);
     if (feature.description && featurePreview(feature.description) !== feature.description

@@ -5,7 +5,7 @@ from pathlib import Path
 import threading
 from app.settings import resolve_model
 from .models import list_models, validate_effort
-from .schema import ANSWER_SCHEMA, BATCH_ANSWER_SCHEMA, PREPARATION_SCHEMA
+from .schema import ANSWER_SCHEMA, PREPARATION_SCHEMA
 from .prompt_loader import INSTRUCTIONS
 from .runtime_policy import runtime_config, toml_value, validate_thread
 
@@ -144,7 +144,7 @@ class CodexBackend:
                              "instruction": instruction}, ensure_ascii=False)
         if self.on_model:
             self.on_model(model or self.model)
-        schema = PREPARATION_SCHEMA if mode == 'prepare' else BATCH_ANSWER_SCHEMA if mode == 'explain_batch' else ANSWER_SCHEMA
+        schema = PREPARATION_SCHEMA if mode == 'prepare' else ANSWER_SCHEMA
         result = self.thread.run(prompt, output_schema=schema, model=model or self.model,
                                  effort=reasoning_effort if reasoning_effort is not None else self.default_effort)
         self.thread_id = self.thread.id

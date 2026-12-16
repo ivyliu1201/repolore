@@ -31,7 +31,7 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     $('#nodeGeneration').textContent = answer?.generation
       ? '模型：' + (answer.generation.model || '預設') + ' · 推理：' + effortLabel(answer.generation.reasoning_effort) : '';
     $('#nodeStatus').hidden = $('#nodeStatus').textContent === '說明已就緒';
-    if (answer && node && project.explanation_refresh) { $('#retryExplanation').hidden = false; $('#retryExplanation').textContent = '更新此節點說明'; }
+    if (answer && node) { $('#retryExplanation').hidden = false; $('#retryExplanation').textContent = '更新此節點說明'; }
     else $('#retryExplanation').textContent = '重試說明';
     if (answer) {
       const summary = answer.summary || '';
@@ -163,7 +163,7 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     if (hasDetailSelection() && state.selected === node.id && state.project.commit === commit) renderDetails();
   }
   async function refreshExplanation(node) {
-    if (state.busy || !state.project.explanation_refresh) return;
+    if (state.busy) return;
     const commit = state.project.commit, key = commit + ':' + node.id, epoch = state.navigationEpoch;
     const selection = modelSelection(state);
     preparation.setNodeStatus(key, {status:'refreshing'}); renderDetails(); refreshFlow();
@@ -191,5 +191,5 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     });
     if (state.selected !== node.id && hasDetailSelection()) renderDetails();
   }
-  return { renderDetails, loadExplanation, explainNode, refreshExplanation, prepareExplanations, hasMissingExplanations, updateExplanationStatus };
+  return { renderDetails, explainNode, refreshExplanation, prepareExplanations, hasMissingExplanations, updateExplanationStatus };
 }

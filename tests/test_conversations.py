@@ -9,7 +9,7 @@ from tests.test_models import ModelBackend
 from tests.test_web import prepare
 
 
-@pytest.mark.parametrize('action', ['explain', 'batch', 'overview'])
+@pytest.mark.parametrize('action', ['explain', 'overview'])
 @pytest.mark.parametrize('fail', [False, True])
 def test_reusable_analysis_does_not_inherit_or_replace_chat(repository, action, fail):
     class ThreadBackend(ModelBackend):
@@ -40,10 +40,9 @@ def test_reusable_analysis_does_not_inherit_or_replace_chat(repository, action, 
             saved = store.current_conversation(str(repository[0].resolve()))
         node = next(n for n in project.project()['nodes'] if n['type'] == 'Symbol')
         request = {'action': 'index', 'refresh_overview': True} if action == 'overview' else {
-            'action': 'explain', 'commit': sha,
-            **({'nodes': [node['id']]} if action == 'batch' else {'node': node['id'], 'refresh': True})}
+            'action': 'explain', 'commit': sha, 'node': node['id'], 'refresh': True}
         backend.fail_analysis = fail
-        if fail and action != 'batch':
+        if fail:
             with pytest.raises(RuntimeError, match='analysis failed'):
                 project.dispatch(request)
         else:
@@ -124,7 +123,7 @@ def test_worker_readonly_cli_preserves_pending_and_fixed_source(repository):
         assert payload['conversation']['messages'][-1]['status'] == 'pending'
         assert 'thread_id' not in payload['conversation']
         write('service.py', 'UNCOMMITTED_SENTINEL\n')
-        source = subprocess.run([*command, '--source'], input=json.dumps({'commit': sha, 'path': 'service.py', 'start': 1, 'end': 2}),
+        source = subprocess.run([*command, '--reader'], input=json.dumps({'action': 'source', 'commit': sha, 'path': 'service.py', 'start': 1, 'end': 2}),
                                 capture_output=True, text=True, encoding='utf-8', env=env, timeout=30)
         assert source.returncode == 0, source.stderr
         payload = json.loads(source.stdout)
@@ -171,21 +170,6 @@ def test_live_conversation_read_does_not_wait_or_repeat_running_message(reposito
         workspace.close()
     assert len(results) == 1
     assert len([c for c in backend.calls if c[0] == 'chat']) == 2
-
-
-def test_legacy_conversation_read_does_not_report_itself_as_active_work(repository):
-    from app.workspace.coordinator import Workspace
-    project, _ = prepare(repository, ModelBackend())
-    project.conversation_readonly = False
-    workspace = Workspace(factory=lambda _: project)
-    workspace.open_project(repository[0])
-    try:
-        result = workspace.execute({'action': 'conversation'})
-        assert result['conversation']['messages'] == []
-        assert result['work']['action'] is None
-        assert result['work']['queued'] is False
-    finally:
-        workspace.close()
 
 
 def test_explicit_refresh_replaces_only_one_cached_explanation_and_keeps_old_on_failure(repository):

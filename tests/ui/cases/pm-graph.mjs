@@ -109,7 +109,6 @@ test('PM-G01 legacy feature offers a readable next step without promising a flow
 
 test('PM-G02 preparing feature gains flow guidance and truthful card labels when evidence arrives', async ({ page }) => {
   const project = await indexedProject(page), feature = project.nodes.find(node => node.type === 'Feature');
-  project.preparation_version = 1;
   const claim = { text: '流程／讀取狀態後回傳 ready。', status: 'Verified', flow: true, kind: 'code', label: '程式來源已查證', evidence: [{ path: 'service.py', start: 1, end: 2 }] };
   const answer = { commit: project.commit, summary: '取得批次目前狀態。', reading: { version: 1, claims: [claim] }, evidence: claim.evidence, risks: [] };
   let release, waiting = false;
