@@ -261,6 +261,43 @@ test('S03 changing selection during automatic explanation preserves the current 
   await expect(page.locator('#nodeExplanation')).not.toContainText('說明尚未完成，可重試或查看來源');
 });
 
+test('S03 a late successful explanation stays with its original node', async ({ page }) => {
+  const project = await indexedProject(page);
+  const previous = project.nodes.find(node => node.name === 'batch_status');
+  const explanation = node => ({ node: node.id, answer: {
+    commit: project.commit, summary: node.name + ' 的用途說明。', evidence: [], risks: [],
+  } });
+  let release;
+  const gate = new Promise(resolve => release = resolve);
+  await page.route('**/api/prepare', async route => {
+    if (route.request().postDataJSON().cached_only) return route.fulfill({ json: {
+      answers: project.nodes.filter(node => node.id !== previous.id).map(explanation),
+      pending: [previous.id], next: [previous.id],
+    } });
+    await gate;
+    await route.fulfill({ json: { answers: [explanation(previous)], attempted: [previous.id], pending: [] } });
+  });
+  const started = page.waitForRequest(request => request.url().endsWith('/api/prepare') && !request.postDataJSON().cached_only);
+  await page.goto('/');
+  const open = name => page.getByRole('button', { name: '查看 ' + name + ' 說明', exact: true }).click();
+  try {
+    await started;
+    await page.getByRole('button', { name: 'Batch status', exact: true }).click();
+    await expandGroups(page);
+    await open('batch_status');
+    await page.keyboard.press('Escape');
+    await open('service.py');
+    await expect(page.locator('#nodeExplanation')).toContainText('service.py 的用途說明。');
+  } finally { release(); }
+  await expect(page.locator('#cacheState')).toContainText('快取齊全');
+  await expect(page.locator('#detailTitle')).toHaveText('service.py');
+  await expect(page.locator('#nodeExplanation')).toContainText('service.py 的用途說明。');
+  await expect(page.locator('#nodeExplanation')).not.toContainText('batch_status 的用途說明。');
+  await page.keyboard.press('Escape');
+  await open('batch_status');
+  await expect(page.locator('#nodeExplanation')).toContainText('batch_status 的用途說明。');
+});
+
 test('B04 B05 preparation permits questions and source reading between turns', async ({ page }) => {
   const project = await indexedProject(page);
   const nodes = ['Feature', 'Symbol', 'File'].map(type => project.nodes.find(n => n.path === 'service.py' && n.type === type));
