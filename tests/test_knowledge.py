@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from app.web_worker import WebProject
+from app.workspace.project import WebProject
 from app.workspace.knowledge import MAX_KNOWLEDGE_CHARS, MAX_RELATED_NODES, question_knowledge
 from tests.support.fake_backend import Backend
 

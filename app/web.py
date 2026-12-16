@@ -1,8 +1,7 @@
 """Stable local web entry point; implementation lives in app.workspace."""
 import argparse
 
-from app.workspace.coordinator import CancelledOperation, Workspace
-from app.workspace.http import WEB_ROOT, create_server
+from app.workspace.http import create_server
 
 
 def main():

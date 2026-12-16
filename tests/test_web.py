@@ -5,9 +5,10 @@ from urllib.request import Request, urlopen
 
 import pytest
 
-from app.web_worker import WebProject
+from app.workspace.project import WebProject
 from tests.support.fake_backend import Backend
-from app.web import Workspace, create_server
+from app.workspace.coordinator import Workspace
+from app.workspace.http import create_server
 
 
 def test_only_product_modules_are_served():

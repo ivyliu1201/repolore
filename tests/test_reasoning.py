@@ -5,10 +5,10 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from app.agent import CodexBackend
+from app.agent.codex_backend import CodexBackend
 from app.agent.models import read_models
 from app.storage import Storage
-from app.web_worker import WebProject
+from app.workspace.project import WebProject
 from tests.test_models import ModelBackend
 from tests.test_web import prepare
 

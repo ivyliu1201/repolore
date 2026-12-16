@@ -7,7 +7,8 @@ from urllib.request import Request, urlopen
 
 import pytest
 
-from app.web import Workspace, create_server
+from app.workspace.coordinator import Workspace
+from app.workspace.http import create_server
 
 
 class BlockingWorker:

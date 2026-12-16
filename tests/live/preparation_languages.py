@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from time import monotonic
 
-from app.web_worker import WebProject
+from app.workspace.project import WebProject
 from app.storage import Storage
 from tests.conftest import repository
 from tests.live.languages import JAVA, VUE

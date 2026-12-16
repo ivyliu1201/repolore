@@ -10,7 +10,7 @@ pytestmark = pytest.mark.skipif(sys.platform != 'win32', reason='Windows desktop
 
 
 def test_desktop_login_context_keeps_personal_configuration(tmp_path, monkeypatch):
-    from app.agent import cli_runtime
+    import app.agent.cli_runtime as cli_runtime
 
     personal = tmp_path / 'personal'
     personal.mkdir()
@@ -37,7 +37,7 @@ def test_desktop_login_context_keeps_personal_configuration(tmp_path, monkeypatc
 
 @pytest.mark.parametrize('dedicated', [False, True])
 def test_first_login_continues_in_same_context(tmp_path, monkeypatch, capsys, dedicated):
-    from app.agent import cli_runtime
+    import app.agent.cli_runtime as cli_runtime
 
     local = tmp_path / 'local'
     personal = tmp_path / 'personal'
@@ -68,7 +68,7 @@ def test_first_login_continues_in_same_context(tmp_path, monkeypatch, capsys, de
 
 
 def test_login_timeout_explains_next_action(tmp_path, monkeypatch):
-    from app.agent import cli_runtime
+    import app.agent.cli_runtime as cli_runtime
 
     monkeypatch.setenv('CODEX_HOME', str(tmp_path))
     monkeypatch.setenv('PUA_DESKTOP_CODEX_BIN', '')
@@ -82,7 +82,7 @@ def test_login_timeout_explains_next_action(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('outcome', [1, 'interrupt', 'unconfirmed'])
 def test_unsuccessful_login_can_resume(tmp_path, monkeypatch, outcome):
-    from app.agent import cli_runtime
+    import app.agent.cli_runtime as cli_runtime
 
     monkeypatch.setenv('CODEX_HOME', str(tmp_path))
     monkeypatch.setenv('PUA_DESKTOP_CODEX_BIN', '')
@@ -98,7 +98,7 @@ def test_unsuccessful_login_can_resume(tmp_path, monkeypatch, outcome):
 
 
 def test_headless_login_failure_never_opens_login(tmp_path, monkeypatch):
-    from app.agent import cli_runtime
+    import app.agent.cli_runtime as cli_runtime
 
     monkeypatch.setenv('CODEX_HOME', str(tmp_path))
     monkeypatch.setenv('PUA_DESKTOP_CODEX_BIN', '')

@@ -3,7 +3,8 @@ import argparse
 import json
 from pathlib import Path
 
-from app.web import Workspace, create_server
+from app.workspace.coordinator import Workspace
+from app.workspace.http import create_server
 
 
 def main():

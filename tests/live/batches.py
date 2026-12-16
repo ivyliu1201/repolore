@@ -6,8 +6,9 @@ import time
 from urllib.request import Request, urlopen
 
 from app.indexer import index_repository
-from app.web import Workspace, create_server
-from app.web_worker import WebProject
+from app.workspace.coordinator import Workspace
+from app.workspace.http import create_server
+from app.workspace.project import WebProject
 from tests.conftest import repository
 
 

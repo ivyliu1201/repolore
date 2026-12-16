@@ -4,7 +4,7 @@ import threading
 import pytest
 
 from app.storage import Storage
-from app.web_worker import WebProject
+from app.workspace.project import WebProject
 from tests.test_models import ModelBackend
 from tests.test_web import prepare
 
@@ -136,7 +136,7 @@ def test_worker_readonly_cli_preserves_pending_and_fixed_source(repository):
 
 
 def test_live_conversation_read_does_not_wait_or_repeat_running_message(repository):
-    from app.web import Workspace
+    from app.workspace.coordinator import Workspace
     entered, release = threading.Event(), threading.Event()
     class SlowBackend(ModelBackend):
         def run(self, mode, question, tools, model=None):
@@ -174,7 +174,7 @@ def test_live_conversation_read_does_not_wait_or_repeat_running_message(reposito
 
 
 def test_legacy_conversation_read_does_not_report_itself_as_active_work(repository):
-    from app.web import Workspace
+    from app.workspace.coordinator import Workspace
     project, _ = prepare(repository, ModelBackend())
     project.conversation_readonly = False
     workspace = Workspace(factory=lambda _: project)
@@ -220,7 +220,7 @@ def test_explicit_refresh_replaces_only_one_cached_explanation_and_keeps_old_on_
 
 
 def test_dead_worker_reports_interrupted_without_restarting_or_mutating_pending(repository):
-    from app.web import Workspace
+    from app.workspace.coordinator import Workspace
     backend = ModelBackend()
     project, sha = prepare(repository, backend)
     workspace = Workspace(factory=lambda _: project)
@@ -396,7 +396,8 @@ def test_http_service_restart_restores_conversation_and_rejects_busy_new(reposit
     import threading
     from urllib.error import HTTPError
     from urllib.request import Request, urlopen
-    from app.web import Workspace, create_server
+    from app.workspace.coordinator import Workspace
+    from app.workspace.http import create_server
     project, sha = prepare(repository, ModelBackend())
     project.dispatch({'action': 'index'})
     project.close()
@@ -433,7 +434,7 @@ def test_http_service_restart_restores_conversation_and_rejects_busy_new(reposit
 
 def test_resume_failure_keeps_history_and_requires_explicit_new_conversation(repository, tmp_path, monkeypatch):
     import openai_codex.client
-    from app.agent import CodexBackend
+    from app.agent.codex_backend import CodexBackend
     project, sha = prepare(repository, ModelBackend())
     project.dispatch({'action': 'index'})
     project.dispatch({'action': 'ask', 'question': 'Saved answer', 'message_id': 'saved'})

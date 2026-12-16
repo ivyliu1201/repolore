@@ -1,7 +1,7 @@
 import pytest
 
 from app.indexer import index_repository
-from app.tools import SourceTools
+from app.source_tools import SourceTools
 
 
 def test_tools_only_read_indexed_commit_and_known_relations(repository):

@@ -3,7 +3,7 @@ import argparse
 import json
 import sys
 
-from app.agent import AgentSession
+from app.agent.session import AgentSession
 from app.agent.prompt_loader import load_prompt
 from app.indexer import index_repository, status_summary
 from app.repository import Repository, database_path, validate_database

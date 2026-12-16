@@ -6,6 +6,8 @@ import sqlite3
 from datetime import datetime, timezone
 import uuid
 
+from app.questions import matches_message
+
 
 def message_from_row(row):
     """Decode a saved message identically for writable and read-only connections."""
@@ -31,13 +33,14 @@ class Storage:
                 root UNINDEXED, revision UNINDEXED, id UNINDEXED, text);
             CREATE TABLE IF NOT EXISTS conversations (
                 id TEXT PRIMARY KEY, root TEXT NOT NULL, current INTEGER NOT NULL,
-                thread_id TEXT, model TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+                thread_id TEXT, model TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                reasoning_effort TEXT);
             CREATE UNIQUE INDEX IF NOT EXISTS current_conversation ON conversations(root) WHERE current=1;
             CREATE TABLE IF NOT EXISTS messages (
                 conversation_id TEXT NOT NULL, id TEXT NOT NULL, question TEXT NOT NULL,
                 context TEXT, status TEXT NOT NULL, answer TEXT, revision TEXT NOT NULL,
                 model TEXT, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-                PRIMARY KEY(conversation_id, id));
+                reasoning_effort TEXT, PRIMARY KEY(conversation_id, id));
         """)
         with self.connection:
             for table in ('conversations', 'messages'):
@@ -101,10 +104,8 @@ class Storage:
         return [message_from_row(row) for row in rows]
 
     def begin_message(self, conversation_id, message_id, question, context, revision, model, reasoning_effort=None):
-        existing = next((m for m in self.messages(conversation_id) if m['id'] == message_id), None)
+        existing = next((m for m in self.messages(conversation_id) if matches_message(m, message_id, question)), None)
         if existing:
-            if existing['question'] != question:
-                raise ValueError('同一訊息 ID 不能用於不同問題')
             if existing['status'] == 'complete':
                 return existing
             if existing['status'] == 'pending':

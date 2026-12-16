@@ -1,10 +1,10 @@
 import { $, nodeTypeLabel, textElement, actionButton } from './dom.js';
 import { nodeRelations } from './graph-data.js';
-import { markdown, readingClaims, uniqueEvidence, summaryHasFlow, summaryStatements } from './formatting.js';
+import { markdown, readingClaims, renderRisks, uniqueEvidence, summaryHasFlow, summaryStatements } from './formatting.js';
 import { modelSelection, effortLabel } from './models.js';
 import { suggestedQuestions } from './chat.js';
 
-export function createDetails({ state, preparation, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode, allNodes, evidenceButton, renderClaim, refreshFlow, loadNodeSource, chooseNode, askQuestion }) {
+export function createDetails({ state, preparation, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode, allNodes, evidenceButton, renderClaim, hasDetailSelection, refreshFlow, loadNodeSource, chooseNode, askQuestion }) {
   const { prepareExplanations, hasMissingExplanations } = preparation;
   const nextQuestions = textElement('details', '', 'detail-next-questions');
   nextQuestions.id = 'detailNextQuestions';
@@ -59,12 +59,7 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
         fields[0].before(contract); contract.append(...fields);
       }
       const claims = readingClaims(answer);
-      const risks = [...new Set([...(answer.risks || []), ...claims.filter(c => c.status === 'Unresolved').map(c => c.text)])];
-      if (risks.length) {
-        const list = document.createElement('ul');
-        list.append(...risks.map(risk => textElement('li', risk)));
-        explanation.append(textElement('h3', '限制與待確認'), list);
-      }
+      renderRisks(explanation, answer, claims);
       const citations = new Map();
       const supporting = document.createElement('details'); supporting.className = 'supporting-claims';
       supporting.append(textElement('summary', '補充說明與逐項依據'));
@@ -165,7 +160,7 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     if (result.answer.commit !== commit || state.project?.commit !== commit) throw new Error('說明版本已改變，未套用更新');
     state.explanations.set(key, { ...result.answer, generation: { model: result.model, reasoning_effort: result.reasoning_effort,
       ...(result.needs_style_refresh ? { needs_style_refresh: true } : {}) } });
-    if (state.panelOpen && state.selected === node.id && state.project.commit === commit) renderDetails();
+    if (hasDetailSelection() && state.selected === node.id && state.project.commit === commit) renderDetails();
   }
   async function refreshExplanation(node) {
     if (state.busy || !state.project.explanation_refresh) return;
@@ -181,7 +176,7 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
       } catch (error) {
         if (epoch === state.navigationEpoch) preparation.setNodeStatus(key, {status:'refresh_failed',error:error.message});
         throw error;
-      } finally { if (epoch === state.navigationEpoch) { updateExplanationStatus(); refreshFlow(); if (state.panelOpen) renderDetails(); } }
+      } finally { if (epoch === state.navigationEpoch) { updateExplanationStatus(); refreshFlow(); if (hasDetailSelection()) renderDetails(); } }
     });
     state.foregroundWork = work;
     try { await work; } finally { if (state.foregroundWork === work) state.foregroundWork = null; }
@@ -194,7 +189,7 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
       try { await loadExplanation(node, commit); updateExplanationStatus(); notify('說明已完成'); }
       catch (error) { if (error.name === 'AbortError') throw error; if (state.selected === node.id && state.project?.commit === commit) { $('#nodeExplanation').replaceChildren(textElement('p', '說明尚未完成，可重試或查看來源。')); $('#retryExplanation').hidden = false; } throw error; }
     });
-    if (state.selected !== node.id && state.panelOpen) renderDetails();
+    if (state.selected !== node.id && hasDetailSelection()) renderDetails();
   }
   return { renderDetails, loadExplanation, explainNode, refreshExplanation, prepareExplanations, hasMissingExplanations, updateExplanationStatus };
 }

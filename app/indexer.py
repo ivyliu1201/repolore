@@ -2,9 +2,9 @@
 from datetime import datetime, timezone
 from app.graph import build_graph
 from app.storage import Storage
-from app.repository import Repository, database_path, validate_database
-from app.source_policy import MAX_FILE_BYTES, EXCLUDED_DIRS, SECRET_CONTENT, excluded_path, sensitive
-from app.parsers import parse_file, parse_python, parse_tree_sitter
+from app.repository import Repository, validate_database
+from app.source_policy import excluded_path
+from app.parsers import parse_file
 
 PARSER_VERSION = 'python-declarations-3'
 

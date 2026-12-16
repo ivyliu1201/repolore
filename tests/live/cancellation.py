@@ -5,7 +5,7 @@ import subprocess
 import threading
 import time
 
-from app.web import CancelledOperation, Workspace
+from app.workspace.coordinator import CancelledOperation, Workspace
 from tests.conftest import repository
 
 
@@ -25,7 +25,7 @@ def main():
             workspace.execute({'action': 'select'})
             volume = workspace.worker.volume
             # Seed validated persistent results with the existing explicit test backend.
-            seed = """from app.web_worker import WebProject
+            seed = """from app.workspace.project import WebProject
 from tests.support.fake_backend import Backend
 p = WebProject('/repository', '/data/project.sqlite3', Backend())
 project = p.dispatch({'action': 'index'})['project']
