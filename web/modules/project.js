@@ -88,7 +88,7 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     const coverage = project?.coverage;
     $('#languages').replaceChildren(...(coverage?.languages || []).map(language => textElement('span', '解析語言 · ' + language)));
     $('#cacheState').textContent = !project?.commit ? '尚未索引' : project.head !== project.commit ? '顯示保存版本 · 待更新至 ' + project.head.slice(0, 12) : project.needs_index ? '目前版本 · 部分分析待完成' : '目前版本 · 可重用快取';
-    if (project?.preparation_version === 1 && project.commit && !project.needs_index && !changedProject && oldCommit === project.commit) {
+    if (project?.commit && !project.needs_index && !changedProject && oldCommit === project.commit) {
       const complete = project.nodes.filter(node => state.explanations.has(project.commit + ':' + node.id)).length;
       if (complete === project.nodes.length) $('#cacheState').textContent = '說明快取 ' + complete + ' / ' + complete + ' · 快取齊全';
       else if (state.preparing) $('#cacheState').textContent = preparationStatus;

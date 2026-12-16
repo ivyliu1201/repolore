@@ -18,11 +18,7 @@ ANSWER_SCHEMA = object_schema({
     "features": {"type": "array", "items": object_schema({"name": STRING, "description": STRING, "evidence": EVIDENCES})},
 })
 
-BATCH_ANSWER_SCHEMA = object_schema({
-    'answers': {'type': 'array', 'items': object_schema({'node': STRING, 'answer': ANSWER_SCHEMA})},
-})
-
-# Internal negotiated preparation format. HTTP answers keep the original shape.
+# Internal preparation format. HTTP answers keep the original shape.
 PREPARATION_SCHEMA = object_schema({
     'answers': {'type': 'array', 'items': object_schema({
         'node': {'type': 'integer'}, 'summary': STRING,

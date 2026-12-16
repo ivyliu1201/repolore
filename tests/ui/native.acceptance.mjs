@@ -16,9 +16,13 @@ const page = await browser.newPage({ baseURL: process.env.PUA_WEB_URL || 'http:/
 const errors = []; page.on('pageerror', error => errors.push(error.message));
 const prepared = [], responses = [];
 if (usage) page.on('response', response => {
-  if (!response.url().endsWith('/api/explain')) return;
+  if (!response.url().endsWith('/api/prepare')) return;
   responses.push(response.json().then(result => {
-    prepared.push({ request: response.request().postDataJSON(), ...result });
+    const request = response.request().postDataJSON();
+    for (const item of result.answers || []) {
+      // Rule-based and derived answers have no model. The cache returns an explicit null.
+      prepared.push({ request: { ...request, node: item.node }, model: null, ...item });
+    }
     console.log('EXPLANATION_READY: ' + prepared.length);
   }));
 });
@@ -56,6 +60,7 @@ try {
   const { project } = await (await page.request.get('/api/project')).json();
   expect(project.path).toBe(fixture.repository); expect(project.commit).toBe(fixture.commit);
   if (usage) {
+    await expect(page.locator('#cacheState')).toContainText('快取齊全', { timeout: 900000 });
     await Promise.all(responses);
     expect(prepared.map(item => item.request.node).sort()).toEqual(project.nodes.map(node => node.id).sort());
     for (const item of prepared) { expect(item.error).toBeUndefined(); expect(item.answer.commit).toBe(project.commit); }
@@ -82,7 +87,9 @@ try {
     const selection = page.waitForResponse(r => r.url().endsWith('/api/select-folder'), { timeout: 600000 });
     await page.locator('#folderButton').click();
     console.log('REOPEN_PICKER: select owned fixture ' + fixture.repository);
-    expect((await (await selection).json()).project.path).toBe(fixture.repository); await idle(); await Promise.all(responses);
+    expect((await (await selection).json()).project.path).toBe(fixture.repository); await idle();
+    await expect(page.locator('#cacheState')).toContainText('快取齊全', { timeout: 900000 });
+    await Promise.all(responses);
     const restored = prepared.slice(count);
     expect(restored.length).toBe(count);
     for (const item of restored) {

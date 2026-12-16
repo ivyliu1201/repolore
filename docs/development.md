@@ -47,7 +47,7 @@ docker run --rm --mount type=volume,source=pua-codex,target=/home/agent/.codex -
 
 依 Codex 顯示的網址與裝置代碼完成授權。若裝置登入受限，確認帳號或工作區的裝置代碼登入設定。[官方登入說明](https://learn.chatgpt.com/docs/auth?surface=cli)
 
-改動容器中的 Python 或 Prompt 後，重新建置映像並在網頁重選專案。主機 HTTP 程式改動需要重啟服務。前端靜態檔更新後重新整理網頁即可。
+改動 `app/` 程式、`prompts/` 指令或 `config/` 設定後須重建映像，否則開啟專案時會顯示「Docker 映像與目前程式不一致，請在專案根目錄執行 `docker build -t pua-mvp:local .` 後重新選擇專案」。主機 HTTP 程式改動需要重啟服務。前端靜態檔更新後重新整理網頁即可。
 
 直接在容器測試 CLI 時，將來源以唯讀模式掛載，並為每個目標專案選擇獨立的資料卷。若目標是 Git worktree，外部 Git 物件目錄也必須能由容器存取。
 

@@ -3,7 +3,6 @@ import { indexedProject, mockNodeExplanations } from '../helpers.mjs';
 
 test('a feature awaiting plain-language copy leads with its catalog purpose and retains the full original', async ({ page }) => {
   const project = await indexedProject(page), feature = project.nodes.find(node => node.type === 'Feature');
-  project.preparation_version = 1;
   feature.description = '一次登記多筆收入或支出。';
   const evidence = [{ path: 'service.py', start: 1, end: 2 }];
   const oldSummary = 'Worker 驗證非空陣列後產生 UUID，最後寫入交易。';

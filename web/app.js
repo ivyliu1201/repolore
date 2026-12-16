@@ -30,7 +30,7 @@ const preparation = createPreparation({
   getContext: () => ({ project: state.project, nodes: state.nodes, selected: state.selected,
     epoch: state.navigationEpoch, panelOpen: hasDetailSelection(), busy: state.busy,
     foregroundWork: state.foregroundWork, resumeAt: state.preparationResumeAt, selection: modelSelection(state) }),
-  api, explanations: state.explanations, titleOf, loadExplanation: (...args) => loadExplanation(...args), notify,
+  api, explanations: state.explanations, notify,
   setProgress: text => { $('#cacheState').textContent = text; },
   onDetailsChanged: () => renderDetails(), updateExplanationStatus: () => updateExplanationStatus(),
   refreshFlow: () => refreshFlow(),
@@ -39,7 +39,7 @@ const preparation = createPreparation({
     if (pending?.element) pending.element.querySelector('.pending-answer').lastChild.textContent = '正在分析…';
   },
 });
-const { renderDetails, loadExplanation, explainNode, refreshExplanation, prepareExplanations, hasMissingExplanations, updateExplanationStatus } = createDetails({ state, preparation, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode,
+const { renderDetails, explainNode, refreshExplanation, prepareExplanations, hasMissingExplanations, updateExplanationStatus } = createDetails({ state, preparation, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode,
   allNodes, evidenceButton, renderClaim, hasDetailSelection, refreshFlow: () => refreshFlow(), loadNodeSource: node => loadNodeSource(node), chooseNode: openDetails,
   askQuestion: question => openQuestion(question) });
 const { loadNodeSource, loadSource, appendSource, renderSource } = createSource({ state, api, runBusy: runSource, notify, showScreen });
@@ -251,7 +251,7 @@ async function restoreProject() {
 }
 async function prepareProject() {
   const epoch = state.navigationEpoch;
-  state.preparing = true; setBusy(state.project?.preparation_version !== 1);
+  state.preparing = true; setBusy(false);
   try { await prepareExplanations(); }
   finally { if (epoch === state.navigationEpoch) { state.preparing = false; setBusy(state.busy); refreshFlow(); } }
 }

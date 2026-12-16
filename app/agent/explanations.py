@@ -5,9 +5,6 @@ from .prompt_loader import load_prompt
 from .validation import validate_answer
 
 
-MAX_BATCH_NODES = 5
-MAX_BATCH_LINES = 400
-MAX_BATCH_BYTES = 24000
 PREPARATION_VERSION = 'source-groups-6-reading'
 # Bump only when previously generated introductions need a new presentation.
 PRODUCT_READING_VERSION = 2
@@ -39,7 +36,7 @@ def source_ranges(node, snapshot):
     return [{'path': path, 'start': 1, 'end': snapshot['files'][path]['line_count']} for path in paths]
 
 
-def within_budget(nodes, snapshot, max_lines=MAX_BATCH_LINES, max_bytes=MAX_BATCH_BYTES):
+def within_budget(nodes, snapshot, max_lines, max_bytes):
     ranges = {}
     for node in nodes:
         for item in source_ranges(node, snapshot):
@@ -259,27 +256,6 @@ def structural_explanation(node, tools):
               'claims': [{'text': summary, 'status': 'Verified' if evidence else 'Unresolved', 'evidence': evidence}],
               'risks': [], 'candidates': [], 'impact': [], 'recommendations': [], 'verification': [], 'features': []}
     return validate_explanations({'answers': [{'node': node['id'], 'answer': answer}]}, [node], tools)
-
-
-def explanation_batches(nodes, snapshot):
-    groups = {}
-    for node in nodes:
-        groups.setdefault(node['path'], []).append(node)
-    for group in groups.values():
-        batch = []
-        for node in group:
-            if batch and (len(batch) == MAX_BATCH_NODES or not within_budget([*batch, node], snapshot)):
-                yield batch
-                batch = []
-            batch.append(node)
-        if batch:
-            yield batch
-
-
-def batch_prompt(nodes):
-    return json.dumps({'instructions': load_prompt('explain-batch'),
-                       'nodes': [{'node': node['id'], 'prompt': node_prompt(node),
-                                  'evidence': node.get('evidence', [])} for node in nodes]}, ensure_ascii=False)
 
 
 def validate_explanations(response, nodes, tools):

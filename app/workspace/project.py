@@ -6,8 +6,7 @@ from app.agent.preparation import Preparation
 from app.agent.session import AgentSession, answer_result
 from app.agent.progress import QuestionProgress
 from app.agent.prompt_loader import load_prompt
-from app.agent.explanations import (MAX_BATCH_NODES, batch_prompt,
-                                    explanation_batches, node_prompt, preparation_groups,
+from app.agent.explanations import (node_prompt, preparation_groups,
                                     structural_explanation, file_explanation)
 from app.questions import validate_question
 from app.repository import Repository, validate_database
@@ -17,7 +16,7 @@ from app.settings import resolve_model
 from app.workspace.cache import ExplanationCache
 from app.workspace.knowledge import question_knowledge
 from app.workspace.readers import read_source, read_conversation
-from app.workspace.control import preparation_control
+from app.workspace.control import marker, preparation_control
 from app.workspace.catalog import ProjectCatalog
 
 
@@ -36,11 +35,9 @@ class WebProject:
         self.session.restore(self.saved_conversation['thread_id'], self.save_thread, self.save_model)
         self.catalog = ProjectCatalog(self.repository, self.database)
         self.cache = ExplanationCache(self.database.with_suffix('.explanations.json'), self.session.timings)
-        # The legacy batch handler still reads individual fields by (commit, node).
+        self.closed = False
         self.explanations_path = self.cache.explanations_path
         self.explanations = self.cache.explanations
-        self.explanation_models = self.cache.explanation_models
-        self.explanation_efforts = self.cache.explanation_efforts
         self.catalog.reconcile()
 
     @property
@@ -103,12 +100,7 @@ class WebProject:
             self.active_message = None
 
     def project(self):
-        state = self.catalog.state()
-        state.update(explanation_batch_size=MAX_BATCH_NODES, preparation_version=1,
-                     preparation_priority=True, explanation_refresh=True, conversation_readonly=True)
-        if state['commit'] is not None:
-            state['reader_stream'] = True
-        return state
+        return self.catalog.state()
 
     def save_explanations(self, revision, answers, source=None, provenance='model', analysis_paths=None):
         self.cache.save(revision, answers, source, model=self.session.model,
@@ -198,39 +190,6 @@ class WebProject:
                 'pending': [n['id'] for n in pending],
                 'next': [n['id'] for group in preparation_groups(remaining, source.snapshot, priority) for n in group]}
 
-    def explain_batch(self, request, source):
-        ids = request['nodes']
-        if ('node' in request or not isinstance(ids, list) or not 1 <= len(ids) <= MAX_BATCH_NODES
-                or any(not isinstance(node, str) for node in ids) or len(set(ids)) != len(ids)):
-            raise ValueError('批次需提供 1～5 個不重複節點，不能同時指定 node')
-        catalog = {node['id']: node for node in source.snapshot['nodes']}
-        if any(node not in catalog for node in ids):
-            raise ValueError('指定節點不在此版本中')
-        revision = source.revision
-        missing = [catalog[node] for node in ids if (revision, node) not in self.explanations]
-        errors = []
-        # One HTTP request performs at most one bounded model turn; later groups
-        # return to the caller instead of multiplying the bridge's timeout.
-        nodes = next(explanation_batches(missing, source.snapshot), [])
-        if nodes:
-            try:
-                result = self.session.ask('explain_batch', batch_prompt(nodes), revision=revision,
-                                          model=request.get('model'), reasoning_effort=request.get('reasoning_effort'),
-                                          explanation_nodes=nodes)
-            except (ValueError, RuntimeError, OSError):
-                errors.extend({'node': node['id'], 'error': '此批說明未完成，請檢查模型與連線後重試。'} for node in nodes)
-            else:
-                if result['answers']:
-                    self.save_explanations(revision, result['answers'], source)
-                errors.extend(result['errors'])
-        attempted = {node['id'] for node in nodes}
-        return {'answers': [{'node': node, 'answer': self.explanations[(revision, node)],
-                             'model': self.explanation_models[(revision, node)],
-                             'reasoning_effort': self.explanation_efforts[(revision, node)],
-                             **({'needs_style_refresh': True} if self.cache.needs_style_refresh(revision, catalog[node]) else {})}
-                            for node in ids if (revision, node) in self.explanations], 'errors': errors,
-                'pending': [node for node in ids if (revision, node) not in self.explanations and node not in attempted]}
-
     def dispatch(self, request):
         if request.get('action') in {'index', 'explain'}:
             # General descriptions must never inherit or overwrite chat history.
@@ -269,11 +228,9 @@ class WebProject:
             if 'refresh' in request and not isinstance(request['refresh'], bool):
                 raise ValueError('更新旗標必須是布林值')
             refresh = request.get('refresh') is True
-            if refresh and (revision != self.repository.head() or 'nodes' in request):
+            if refresh and revision != self.repository.head():
                 raise ValueError('僅可更新目前版本的單一節點')
             source = SourceTools(self.repository.root, self.database, revision)
-            if 'nodes' in request:
-                return self.explain_batch(request, source)
             selected = next((n for n in source.snapshot['nodes'] if n['id'] == request.get('node')), None)
             if selected is None:
                 raise ValueError('指定節點不在此版本中')
@@ -293,7 +250,15 @@ class WebProject:
             return self.ask(request)
         raise ValueError('不支援的操作')
 
+    def is_alive(self):
+        return not self.closed
+
+    def yield_preparation(self, token):
+        if token and self.is_alive():
+            marker(token).touch()
+
     def close(self):
+        self.closed = True
         self.preparation.close()
         self.session.close()
 

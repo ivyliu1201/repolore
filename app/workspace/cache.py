@@ -49,8 +49,6 @@ class ExplanationCache:
         saved_explanations = json.loads(self.explanations_path.read_bytes().decode('utf-8')) if self.explanations_path.exists() else []
         self.records = {(item['commit'], item['node']): _record(item) for item in saved_explanations}
         self.explanations = _CacheField(self.records, 'answer')
-        self.explanation_models = _CacheField(self.records, 'model')
-        self.explanation_efforts = _CacheField(self.records, 'reasoning_effort')
 
     def needs_style_refresh(self, revision, node):
         key = (revision, node['id'])

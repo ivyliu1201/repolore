@@ -3,13 +3,11 @@ import { createPreparation } from '../../../web/modules/preparation.js';
 
 function preparationFixture(api) {
   const nodes = ['cached', 'retry', 'success'].map(id => ({ id, name: id, path: 'service.py' }));
-  const context = { project: { commit: 'current', head: 'current', overview: {}, nodes,
-    preparation_version: 1, preparation_priority: true }, nodes: new Map(nodes.map(n => [n.id, n])),
+  const context = { project: { commit: 'current', head: 'current', overview: {}, nodes }, nodes: new Map(nodes.map(n => [n.id, n])),
     epoch: 1, selected: 'retry', panelOpen: false, busy: false,
     selection: { model: 'original', reasoning_effort: 'low' } };
   const explanations = new Map();
   const preparation = createPreparation({ getContext: () => context, api, explanations,
-    titleOf: n => n.name, loadExplanation: () => { throw new Error('Unexpected legacy call'); },
     notify() {}, setProgress() {}, onDetailsChanged() {}, onTurnComplete() {},
     updateExplanationStatus() {}, refreshFlow() {} });
   return { context, explanations, preparation };
@@ -81,7 +79,7 @@ import { projectAction, mockNodeExplanations, indexedProject, expandGroups, open
 
 test('A09 cold project does not report empty preparation as completed', async ({ page }) => {
   const project = await indexedProject(page);
-  const empty = { ...project, commit: null, overview: null, nodes: [], edges: [], needs_index: true, preparation_version: 1 };
+  const empty = { ...project, commit: null, overview: null, nodes: [], edges: [], needs_index: true };
   let release, indexed = false;
   const gate = new Promise(resolve => release = resolve);
   await page.route('**/api/project', route => route.fulfill({json:{project:indexed ? project : empty}}));
@@ -99,7 +97,6 @@ test('A09 cold project does not report empty preparation as completed', async ({
 
 test('A11 explicit single-node refresh keeps old prose after failure and replaces it after retry', async ({ page }) => {
   const project = await indexedProject(page), feature = project.nodes.find(n => n.type === 'Feature');
-  project.explanation_refresh = true;
   await page.route('**/api/project', route => route.fulfill({json:{project}}));
   let updates=0;
   await mockNodeExplanations(page, route => {
@@ -121,11 +118,11 @@ test('A11 explicit single-node refresh keeps old prose after failure and replace
   expect(updates).toBe(2);
 });
 
-test('P01 real batch HTTP prepares all nodes with fewer requests and reuses saved explanations', async ({ page }, info) => {
+test('P01 real preparation HTTP prepares all nodes with fewer requests and reuses saved explanations', async ({ page }, info) => {
   const batches = [], completed = new Set(), failures = [];
   page.on('pageerror', error => failures.push(error.message));
   page.on('response', async response => {
-    if (!response.url().endsWith('/api/explain')) return;
+    if (!response.url().endsWith('/api/prepare')) return;
     const body = response.request().postDataJSON();
     batches.push(body);
     const result = await response.json();
@@ -136,9 +133,10 @@ test('P01 real batch HTTP prepares all nodes with fewer requests and reuses save
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   const { project } = await (await page.request.get('/api/project')).json();
-  expect([...completed].sort()).toEqual(project.nodes.map(node => node.id).sort());
+  await expect.poll(() => [...completed].sort(), { timeout: 90000 }).toEqual(project.nodes.map(node => node.id).sort());
   expect(batches.length).toBeLessThan(project.nodes.length);
-  expect(batches.every(body => body.nodes.length <= 5 && body.commit === project.commit)).toBe(true);
+  expect(batches[0].cached_only).toBe(true);
+  expect(batches.every(body => body.commit === project.commit)).toBe(true);
   expect(failures).toEqual([]);
   await info.attach('batch-http-counts', { body: JSON.stringify({ nodes: project.nodes.length, requests: batches.length }), contentType: 'application/json' });
   const count = batches.length;
@@ -151,25 +149,9 @@ test('P01 real batch HTTP prepares all nodes with fewer requests and reuses save
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await expect(page.locator('#statusMessage')).toContainText('可以開始問答');
   await expect(page.locator('#cacheState')).toContainText(`${project.nodes.length} / ${project.nodes.length}`);
+  expect(batches.slice(count)).toHaveLength(1);
+  expect(batches[count].cached_only).toBe(true);
   expect(failures).toEqual([]);
-});
-
-test('P04 older workers continue using the single-node contract', async ({ page }) => {
-  const project = await indexedProject(page);
-  delete project.explanation_batch_size;
-  const requests = [];
-  await page.route('**/api/project', route => route.fulfill({ json: { project } }));
-  await page.route('**/api/explain', route => {
-    const body = route.request().postDataJSON(); requests.push(body);
-    if (body.nodes) return route.fulfill({ status: 400, json: { error: 'Old worker only supports node' } });
-    return route.fulfill({ json: { answer: { commit: body.commit, summary: '舊後端的完整說明。', evidence: [], risks: [] } } });
-  });
-  await page.goto('/');
-  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  expect(requests.map(body => body.node).sort()).toEqual(project.nodes.map(node => node.id).sort());
-  await expect(page.locator('#statusLine')).not.toHaveClass(/error/);
-  await expect(page.locator('#statusMessage')).toContainText('可以開始問答');
-  await expect(page.locator('#cacheState')).toContainText(`${project.nodes.length} / ${project.nodes.length}`);
 });
 
 test('U01 prepares every explanation automatically and opens prepared content without another request', async ({ page }) => {
@@ -188,11 +170,11 @@ test('U01 prepares every explanation automatically and opens prepared content wi
   try {
     await expect(page.locator('#projectCommit')).toHaveText(/[a-f0-9]{12}/, { timeout: 90000 });
     await expect.poll(() => requests.length).toBe(1);
-    await expect(page.locator('#statusLine')).toHaveClass(/busy/);
-    await expect(page.locator('#statusMessage')).toContainText('0 /');
-    await expect(page.locator('#statusMessage')).toContainText('完成後即可提問');
+    await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
+    await expect(page.locator('#cacheState')).toContainText('0 /');
+    await expect(page.locator('#statusMessage')).toContainText('可以先閱讀功能或提問');
   } finally { release(); }
-  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
+  await expect(page.locator('#cacheState')).toContainText('快取齊全', { timeout: 90000 });
   const { project } = await (await page.request.get('/api/project')).json();
   expect(requests.map(r => r.node).sort()).toEqual(project.nodes.map(n => n.id).sort());
   expect(requests.every(r => r.commit === project.commit)).toBe(true);
@@ -208,7 +190,8 @@ test('U01 partial failure keeps completed explanations and retries only missing 
   const requests = []; let failed;
   await mockNodeExplanations(page, route => {
     const body = route.request().postDataJSON(); requests.push(body.node);
-    if (!failed) { failed = body.node; return route.fulfill({ status: 500, json: { error: 'Synthetic explanation failure' } }); }
+    failed ??= body.node;
+    if (body.node === failed && requests.filter(id => id === failed).length <= 2) { return route.fulfill({ status: 500, json: { error: 'Synthetic explanation failure' } }); }
     return route.fulfill({ json: { answer: { commit: body.commit, summary: '已準備的說明。', evidence: [], risks: [] } } });
   });
   await page.goto('/');
@@ -216,16 +199,17 @@ test('U01 partial failure keeps completed explanations and retries only missing 
   await expect.poll(() => requests.length).toBeGreaterThan(0);
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   const { project } = await (await page.request.get('/api/project')).json();
-  expect(requests.length).toBe(project.nodes.length);
   await expect(page.locator('#statusLine')).toHaveClass(/error/);
+  expect(requests.length).toBe(project.nodes.length + 1);
   await expect(page.locator('#statusMessage')).toContainText('部分說明未完成');
-  await expect(page.locator('#cacheState')).toContainText('1 個未完成');
+  await expect(page.locator('#cacheState')).toContainText((project.nodes.length - 1) + ' / ' + project.nodes.length + ' · 未完成，可重試');
   const indexRequests = [];
   page.on('request', request => { if (request.url().endsWith('/api/index')) indexRequests.push(request); });
   await page.locator('#analysisDetails > summary').click();
   await page.getByRole('button', { name: '重試未完成說明', exact: true }).click();
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
-  expect(requests.slice(project.nodes.length)).toEqual([failed]);
+  await expect(page.locator('#cacheState')).toContainText('快取齊全');
+  expect(requests.slice(project.nodes.length + 1)).toEqual([failed]);
   expect(indexRequests).toHaveLength(0);
   await expect(page.locator('#statusLine')).not.toHaveClass(/error/);
 });
@@ -267,7 +251,7 @@ test('S03 changing selection during automatic explanation preserves the current 
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
   await expandGroups(page);
   await page.getByRole('button', { name: '查看 batch_status 說明', exact: true }).click();
-  await expect(page.locator('#statusLine')).toHaveClass(/busy/);
+  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '查看 service.py 說明', exact: true }).click();
   release();
@@ -277,9 +261,8 @@ test('S03 changing selection during automatic explanation preserves the current 
   await expect(page.locator('#nodeExplanation')).not.toContainText('說明尚未完成，可重試或查看來源');
 });
 
-test('B04 B05 negotiated preparation permits questions and source reading between turns', async ({ page }) => {
+test('B04 B05 preparation permits questions and source reading between turns', async ({ page }) => {
   const project = await indexedProject(page);
-  project.preparation_version = 1;
   const nodes = ['Feature', 'Symbol', 'File'].map(type => project.nodes.find(n => n.path === 'service.py' && n.type === type));
   project.nodes = nodes;
   const answer = id => ({ node: id, answer: { commit: project.commit, summary: '已驗證的節點用途與流程。', evidence: [{ path: 'service.py', start: 1, end: 2 }], risks: [] } });
@@ -341,7 +324,6 @@ test('B04 B05 negotiated preparation permits questions and source reading betwee
 
 for (const persistent of [false, true]) test(`B03 preparation retries invalid nodes once (${persistent ? 'persistent' : 'transient'})`, async ({ page }) => {
   const project = await indexedProject(page);
-  project.preparation_version = 1;
   const node = project.nodes.find(n => n.type === 'Symbol' && n.path === 'service.py');
   project.nodes = [node]; project.edges = [];
   await page.route('**/api/project', route => route.fulfill({ json: { project } }));

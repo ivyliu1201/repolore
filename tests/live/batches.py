@@ -5,6 +5,7 @@ import threading
 import time
 from urllib.request import Request, urlopen
 
+from app.agent.codex_backend import CodexBackend
 from app.indexer import index_repository
 from app.workspace.coordinator import Workspace
 from app.workspace.http import create_server
@@ -18,9 +19,8 @@ def main():
         revision = commit()
         index_repository(repo, database, revision)
         calls = []
-        def factory(path):
-            project = WebProject(path, database)
-            backend = project.session.get_backend()
+        def observed_backend():
+            backend = CodexBackend(database.parent)
             run = backend.run
             def observed(mode, question, tools, **options):
                 event = {'mode': mode}
@@ -31,8 +31,9 @@ def main():
                 finally:
                     event['seconds'] = round(time.monotonic() - started, 3)
             backend.run = observed
-            return project
-        workspace = Workspace(lambda: str(repo), factory)
+            return backend
+        workspace = Workspace(lambda: str(repo), lambda path: WebProject(
+            path, database, preparation_backend_factory=observed_backend))
         server = create_server(0, workspace)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -46,9 +47,11 @@ def main():
             current = post('/api/select-folder', {})['project']
             ids = [node['id'] for node in current['nodes']]
             assert 1 < len(ids) <= 5
-            request = {'commit': revision, 'nodes': ids}
+            request = {'commit': revision, 'cached_only': True}
             print('Running real SDK batch through HTTP', flush=True)
-            result = post('/api/explain', request)
+            turn = post('/api/prepare', {'commit': revision})
+            assert not turn['errors'] and not turn['pending'], turn['errors']
+            result = post('/api/prepare', request)
             assert not result['errors'] and not result['pending'], result['errors']
             assert {item['node'] for item in result['answers']} == set(ids)
             for item in result['answers']:
@@ -59,7 +62,7 @@ def main():
             assert len(calls) == 1
             post('/api/leave', {})
             post('/api/select-folder', {})
-            assert post('/api/explain', request) == result
+            assert post('/api/prepare', request) == result
             assert len(calls) == 1
             assert git('status', '--porcelain', '--untracked-files=all') == ''
             assert git('rev-parse', 'HEAD') == revision

@@ -1,7 +1,7 @@
 import { formatElapsed } from './formatting.js';
 // Owns preparation turns, retry counts and node statuses. UI effects are callbacks.
 // getContext reads current navigation/model selections; explanations is the shared cache.
-export function createPreparation({ getContext, api, explanations, titleOf, loadExplanation,
+export function createPreparation({ getContext, api, explanations,
   notify, setProgress, onDetailsChanged, onTurnComplete, updateExplanationStatus, refreshFlow }) {
   let states, currentTurn = null, resultSummary;
   function needsPreparation(commit, id) {
@@ -10,63 +10,11 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
   }
   function hasMissingExplanations() {
     const { nodes, project } = getContext();
-    return [...nodes.keys()].some(id => project.preparation_version === 1
-      ? needsPreparation(project.commit, id) : !explanations.has(project.commit + ':' + id));
+    return [...nodes.keys()].some(id => needsPreparation(project.commit, id));
   }
   async function prepareExplanations() {
     const project = getContext().project;
     if (!project?.overview || project.commit !== project.head) return;
-    if (project.preparation_version === 1) return prepareSourceGroups(project);
-    const nodes = [...getContext().nodes.values()], commit = project.commit, failures = [], selection = getContext().selection;
-    const batchSize = Number.isInteger(project.explanation_batch_size) ? Math.max(1, Math.min(5, project.explanation_batch_size)) : 1;
-    let complete = nodes.filter(node => explanations.has(commit + ':' + node.id)).length;
-    const groups = new Map();
-    for (const node of nodes) {
-      if (explanations.has(commit + ':' + node.id)) continue;
-      if (!groups.has(node.path)) groups.set(node.path, []);
-      groups.get(node.path).push(node);
-    }
-    for (const group of groups.values()) {
-      let remaining = group.map(node => node.id);
-      while (remaining.length) {
-        const batch = remaining.slice(0, batchSize);
-        const progress = '正在整理說明 ' + complete + ' / ' + nodes.length;
-        setProgress(progress + ' · ' + titleOf(getContext().nodes.get(batch[0])));
-        notify(progress + '，完成後即可提問');
-        try {
-          if (batchSize === 1) {
-            await loadExplanation(getContext().nodes.get(batch[0]), commit, selection);
-            complete++; remaining.shift(); continue;
-          }
-          const result = await api('/api/explain', { nodes: batch, commit, ...selection });
-          const pending = new Set(result.pending || []);
-          if (batch.every(id => pending.has(id))) throw new Error('批次說明未回傳處理結果，可重試。');
-          for (const id of batch) {
-            const item = result.answers?.find(answer => answer.node === id);
-            if (item?.answer?.commit === commit) {
-              const answer = item.needs_style_refresh ? { ...item.answer, generation: {
-                ...item.answer.generation, needs_style_refresh: true } } : item.answer;
-              explanations.set(commit + ':' + id, answer); complete++;
-            } else if (pending.has(id)) continue;
-            else failures.push(result.errors?.find(error => error.node === id)?.error || '節點說明未完成，可重試。');
-          }
-          remaining = remaining.filter(id => !batch.includes(id) || pending.has(id));
-          if (getContext().panelOpen) onDetailsChanged();
-        } catch (error) {
-          if (error.name === 'AbortError') throw error;
-          failures.push(...batch.map(() => error.message));
-          remaining = remaining.filter(id => !batch.includes(id));
-        }
-      }
-    }
-    const progress = '說明快取 ' + complete + ' / ' + nodes.length;
-    const completion = failures.length ? ' · ' + failures.length + ' 個未完成，可重試。' + failures[0] : ' · 快取齊全';
-    notify(project.needs_index ? '部分內容尚未整理完成，請查看「分析狀態」' : '可以開始問答' + (failures.length ? ' · 部分說明未完成，可在「分析狀態」重試' : ''), Boolean(failures.length));
-    setProgress((project.needs_index ? '部分索引待完成 · ' : '目前版本 · ') + progress + completion);
-    updateExplanationStatus();
-    if (getContext().panelOpen) onDetailsChanged();
-  }
-  async function prepareSourceGroups(project) {
     const epoch = getContext().epoch, commit = project.commit, started = performance.now();
     const selection = getContext().selection;
     const failures = new Map(), failedAttempts = new Map();
@@ -110,7 +58,7 @@ export function createPreparation({ getContext, api, explanations, titleOf, load
       for (const id of next) if ((failedAttempts.get(id) || 0) < 2) states.set(commit + ':' + id, { status: 'queued' });
       if (getContext().panelOpen && needsPreparation(commit, getContext().selected)) onDetailsChanged();
       if (next.includes(getContext().selected)) refreshFlow();
-      const priority = project.preparation_priority && getContext().selected ? { priority_node: getContext().selected } : {};
+      const priority = getContext().selected ? { priority_node: getContext().selected } : {};
       const turn = api('/api/prepare', { commit, exclude: [...failures.keys()].filter(id => failedAttempts.get(id) >= 2), ...priority, ...selection });
       currentTurn = turn;
       if (!getContext().busy) notify('正在補齊說明，可以先閱讀功能或提問');

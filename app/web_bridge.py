@@ -12,6 +12,7 @@ import threading
 import uuid
 from copy import deepcopy
 from time import monotonic
+from app.build_info import ROOT, source_fingerprint
 from app.settings import resolve_model
 
 
@@ -55,8 +56,6 @@ class WorkerProcess:
     start_error = '分析程序無法啟動，請確認安裝內容完整'
 
     def _start(self, command, **process_options):
-        self.conversation_readonly = False
-        self.reader_stream = False
         self.prepare_token = None
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.DEVNULL, text=True, encoding='utf-8',
@@ -67,6 +66,11 @@ class WorkerProcess:
         self.stopping = threading.Event()
         threading.Thread(target=_read_responses, args=(self.process, self.responses), daemon=True).start()
 
+    def _exchange(self, request, timeout):
+        self.process.stdin.write(json.dumps(request, ensure_ascii=False) + '\n')
+        self.process.stdin.flush()
+        return self.responses.get(timeout=timeout)
+
     def dispatch(self, request):
         with self.lock:
             if self.stopping.is_set() or self.process.poll() is not None:
@@ -75,12 +79,10 @@ class WorkerProcess:
             if request['action'] == 'models' and cached and cached[0] == resolve_model() and monotonic() - cached[1] < 300:
                 return deepcopy(cached[2])
             try:
-                if request['action'] == 'prepare' and not request.get('cached_only') and self.reader_stream:
+                if request['action'] == 'prepare' and not request.get('cached_only'):
                     self.prepare_token = request.get('_prepare_token') or uuid.uuid4().hex
                     request = {**request, '_prepare_token': self.prepare_token}
-                self.process.stdin.write(json.dumps(request, ensure_ascii=False) + '\n')
-                self.process.stdin.flush()
-                result = self.responses.get(timeout=300)
+                result = self._exchange(request, timeout=300)
             except (BrokenPipeError, OSError, queue.Empty):
                 self.close()
                 raise RuntimeError('分析程序未回應，請檢查登入狀態後重新選取專案') from None
@@ -88,9 +90,6 @@ class WorkerProcess:
                 self.prepare_token = None
             if result is None:
                 raise RuntimeError(self.start_error)
-            if result.get('project') is not None:
-                self.conversation_readonly = result['project'].get('conversation_readonly', False)
-                self.reader_stream = result['project'].get('reader_stream', False)
             if request['action'] == 'models' and result.get('ok') is not False:
                 type(self)._model_catalog = (resolve_model(), monotonic(), deepcopy(result))
             return result
@@ -116,7 +115,21 @@ class DockerProject(WorkerProcess):
                    '--mount', mount('type=volume', f'source={self.volume}', 'target=/data'),
                    '--mount', 'type=volume,source=pua-codex,target=/home/agent/.codex',
                    '--entrypoint', 'python', 'pua-mvp:local', '-m', 'app.web_worker', '/repository']
-        self._start(command)
+        expected = source_fingerprint(ROOT)
+        try:
+            self._start(command)
+        except OSError as error:
+            raise RuntimeError(self.start_error) from error
+        try:
+            result = self._exchange({'action': 'version'}, timeout=30)
+        except (OSError, queue.Empty):
+            result = None
+        if not isinstance(result, dict) or result.get('ok') is not True or result.get('version') != expected:
+            self.close()
+            # Docker run reserves 125–127 for failures starting the container or command.
+            if result is None and self.process.poll() in (125, 126, 127):
+                raise RuntimeError(self.start_error)
+            raise RuntimeError('Docker 映像與目前程式不一致，請在專案根目錄執行 docker build -t pua-mvp:local . 後重新選擇專案')
 
     def _reader_request(self, request):
         with self.reader_lock:
@@ -144,7 +157,7 @@ class DockerProject(WorkerProcess):
 
     def yield_preparation(self, token=None):
         token = token or self.prepare_token
-        if token and self.reader_stream:
+        if token:
             return self._reader_request({'action': 'yield_preparation', 'token': token})
 
     def close(self):
@@ -169,28 +182,15 @@ class DockerProject(WorkerProcess):
                     raise RuntimeError('無法停止舊專案，請確認 Docker 狀態後重試返回或更換專案') from None
 
     def read_source(self, request):
-        if self.stopping.is_set():
-            raise RuntimeError('專案已停止')
-        if self.reader_stream:
-            return self._reader_request(request)
-        result = subprocess.run(['docker', 'exec', '-i', self.name, 'python', '-m', 'app.web_worker',
-                                 '/repository', '--source'], input=json.dumps(request), capture_output=True,
-                                text=True, encoding='utf-8', creationflags=CREATE_FLAGS, timeout=30)
-        if result.returncode:
-            raise RuntimeError('來源讀取失敗，請重試')
-        return json.loads(result.stdout)
+        return self._reader_request(request)
 
     def read_conversation(self, request):
-        if self.reader_stream and self.is_alive():
-            return self._reader_request(request)
         if self.is_alive():
-            command = ['docker', 'exec', self.name, 'python', '-m', 'app.web_worker', '/repository', '--conversation']
-        else:
-            # A stopped worker has no exec endpoint. Read only the product's
-            # saved conversation, with no repository or login volume mounted.
-            command = ['docker', 'run', '--rm', '--network', 'none', '--read-only',
-                       '--mount', mount('type=volume', f'source={self.volume}', 'target=/data', 'readonly'),
-                       '--entrypoint', 'python', 'pua-mvp:local', '-m', 'app.web_worker', '/repository', '--conversation']
+            return self._reader_request(request)
+        # A stopped worker has no exec endpoint. Mount only saved data, read-only.
+        command = ['docker', 'run', '--rm', '--network', 'none', '--read-only',
+                   '--mount', mount('type=volume', f'source={self.volume}', 'target=/data', 'readonly'),
+                   '--entrypoint', 'python', 'pua-mvp:local', '-m', 'app.web_worker', '/repository', '--conversation']
         result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8',
                                 creationflags=CREATE_FLAGS, timeout=30)
         if result.returncode:

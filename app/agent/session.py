@@ -105,9 +105,9 @@ class AgentSession:
 
     def ask(self, mode, question, revision=None, model=None, reasoning_effort=None, explanation_nodes=None,
             progress=None, knowledge=None, check_overview=None):
-        if mode not in {"overview", "explain", "explain_batch", "prepare", "analyze", "chat"}:
+        if mode not in {"overview", "explain", "prepare", "analyze", "chat"}:
             raise ValueError("Unknown question mode")
-        if mode in {'explain_batch', 'prepare'} and not explanation_nodes:
+        if mode == 'prepare' and not explanation_nodes:
             raise ValueError('批次說明需要明確節點')
         pinned = revision is not None
         revision = revision or self.repository.head()
@@ -148,9 +148,8 @@ class AgentSession:
                                       nodes=len(explanation_nodes or [])) as timing:
                 response = backend.run(mode, question, tools, **options)
                 timing['model'] = self.model
-            if mode in {'explain_batch', 'prepare'}:
-                if mode == 'prepare':
-                    response = expand_preparation(response, revision, explanation_nodes, sorted(tools.snapshot['files']))
+            if mode == 'prepare':
+                response = expand_preparation(response, revision, explanation_nodes, sorted(tools.snapshot['files']))
                 with self.timings.measure('validation', commit=revision) as timing:
                     result = validate_explanations(response, explanation_nodes, tools)
                     timing.update(completed=len(result['answers']), failed=len(result['errors']))
