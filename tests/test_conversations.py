@@ -1,3 +1,5 @@
+from contextlib import closing
+from pathlib import Path
 import sqlite3
 import threading
 
@@ -29,8 +31,14 @@ def test_reusable_analysis_does_not_inherit_or_replace_chat(repository, action, 
                 raise RuntimeError('analysis failed')
             return super().run(mode, question, tools, model)
 
+    def general_backend():
+        general = ThreadBackend()
+        general.incoming = backend.incoming
+        general.fail_analysis = backend.fail_analysis
+        return general
+
     backend = ThreadBackend()
-    project, sha = prepare(repository, backend)
+    project, sha = prepare(repository, backend, backend_factory=general_backend)
     try:
         project.dispatch({'action': 'index'})
         project.dispatch({'action': 'ask', 'question': '刪除審核功能'})
@@ -57,6 +65,85 @@ def test_reusable_analysis_does_not_inherit_or_replace_chat(repository, action, 
         assert backend.incoming[-1] == ('chat', chat_thread)
     finally:
         project.close()
+
+
+@pytest.mark.parametrize('outcome', ['success', 'model_error', 'validation_error'])
+def test_general_sessions_release_resources_and_preserve_chat(repository, outcome):
+    class TrackedBackend(ModelBackend):
+        thread_id = None
+        close_count = 0
+
+        def run(self, mode, question, tools, model=None):
+            self.log = tools.evidence_log
+            if mode == 'chat':
+                self.thread_id = self.thread_id or 'chat-thread'
+                self.on_thread(self.thread_id)
+                self.reasoning_effort = 'low'
+                return super().run(mode, question, tools, 'synthetic-a')
+            assert self.thread_id is self.on_thread is self.on_model is None
+            self.thread_id = 'general-thread'
+            self.reasoning_effort = 'high'
+            self.fail = mode == 'explain' and outcome == 'model_error'
+            self.invalid = mode == 'explain' and outcome == 'validation_error'
+            return super().run(mode, question, tools, 'synthetic-b')
+
+        def close(self):
+            self.close_count += 1
+
+    general = []
+
+    def factory():
+        general.append(TrackedBackend())
+        return general[-1]
+
+    repo, database, _, _, _ = repository
+    first, revision = prepare(repository, TrackedBackend(), backend_factory=factory)
+    with closing(first):
+        indexed = first.dispatch({'action': 'index'})['project']
+        first.dispatch({'action': 'ask', 'question': 'Start a conversation'})
+
+    chat = TrackedBackend()
+    with closing(WebProject(repo, database, chat, preparation_backend_factory=factory)) as project:
+        project.dispatch({'action': 'ask', 'question': 'Continue after reopening'})
+        assert project.session.thread_id == chat.thread_id == 'chat-thread'
+        directory = project.session._temporary.name
+        evidence = chat.log.read_bytes()
+        with Storage(database) as store:
+            saved = store.current_conversation(str(repo.resolve()))
+        assert (saved['thread_id'], saved['model']) == ('chat-thread', 'synthetic-a')
+
+        node = next(n['id'] for n in indexed['nodes'] if n['type'] == 'Symbol')
+        request = {'action': 'explain', 'commit': revision, 'node': node}
+        if outcome == 'model_error':
+            with pytest.raises(RuntimeError, match='Synthetic model failure'):
+                project.dispatch(request)
+        elif outcome == 'validation_error':
+            with pytest.raises(ValueError, match='不存在的來源'):
+                project.dispatch(request)
+        else:
+            project.dispatch(request)
+        assert chat.close_count == 0
+        if outcome == 'success':
+            cached = project.cache.records[revision, node]
+            assert (cached['model'], cached['reasoning_effort']) == ('synthetic-b', 'high')
+        else:
+            assert (revision, node) not in project.cache.records
+        explanation = general[-1]
+        assert explanation.calls[0][0] == 'explain'
+        assert explanation.log.parent != Path(directory)
+        assert explanation.close_count == 1 and not explanation.log.parent.exists()
+
+        project.dispatch({'action': 'index'})
+        overview = project.dispatch({'action': 'index', 'refresh_overview': True})['project']['overview']
+        assert (overview['model'], overview['reasoning_effort']) == ('synthetic-b', 'high')
+        assert general[-1] is not explanation and general[-1].close_count == 1
+        assert not general[-1].log.parent.exists()
+        assert project.session.backend is chat and chat.close_count == 0
+        assert project.session.thread_id == chat.thread_id == 'chat-thread'
+        assert project.session._temporary.name == directory
+        assert chat.log.parent == Path(directory) and chat.log.read_bytes() == evidence
+        with Storage(database) as store:
+            assert store.current_conversation(str(repo.resolve())) == saved
 
 
 def test_question_progress_counts_only_current_reads_and_hides_completed(repository):

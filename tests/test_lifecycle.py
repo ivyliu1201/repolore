@@ -32,6 +32,8 @@ def test_question_interrupts_preparation_and_resumes_only_missing_nodes(reposito
 
     class Background(PreparationBackend):
         def run(self, mode, question, tools, **options):
+            if mode != 'prepare':
+                return super().run(mode, question, tools, **options)
             targets = [n['type'] for n in json.loads(question)['nodes']]
             if 'Symbol' in targets and not started.is_set():
                 order.append('preparing')
@@ -270,6 +272,8 @@ def test_chat_resumes_after_general_analysis_and_reopen(repository, analysis, fa
     turns = []
 
     class ThreadBackend(ModelBackend):
+        thread_id = None
+
         def run(self, mode, question, tools, **options):
             turns.append((mode, self.thread_id))
             if not self.thread_id:
@@ -280,7 +284,7 @@ def test_chat_resumes_after_general_analysis_and_reopen(repository, analysis, fa
                 raise RuntimeError('General analysis failed')
             return super().run(mode, question, tools, **options)
 
-    project, revision = prepare(repository, ThreadBackend())
+    project, revision = prepare(repository, ThreadBackend(), backend_factory=ThreadBackend)
     with closing(project):
         nodes = project.dispatch({'action': 'index'})['project']['nodes']
         turns.clear()

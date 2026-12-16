@@ -1,5 +1,5 @@
 """Coordinate one selected project, its model sessions and its workspace operations."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import json
 import threading
 from pathlib import Path
@@ -27,8 +27,8 @@ class WebProject:
         self.database = Path(database)
         validate_database(self.repository.root, self.database)
         self.session = AgentSession(self.repository.root, self.database, backend)
-        self.preparation = Preparation(self.repository.root, self.database,
-                                       preparation_backend_factory or (lambda: backend))
+        self._backend_factory = preparation_backend_factory or (lambda: backend)
+        self.preparation = Preparation(self.repository.root, self.database, self._backend_factory)
         self._turn_lock = threading.Lock()
         self._turns = {}
         self._active = None
@@ -107,10 +107,14 @@ class WebProject:
     def project(self):
         return self.catalog.state()
 
-    def save_explanations(self, revision, answers, source=None, provenance='model', analysis_paths=None):
-        self.cache.save(revision, answers, source, model=self.session.model,
-                        reasoning_effort=self.session.reasoning_effort, provenance=provenance,
-                        analysis_paths=getattr(self.session, 'analysis_paths', ()) if analysis_paths is None else analysis_paths)
+    def save_explanations(self, revision, answers, source=None, provenance='model', analysis_paths=None, session=None):
+        if session is None:
+            session = self.session
+        if analysis_paths is None:
+            analysis_paths = getattr(session, 'analysis_paths', ())
+        self.cache.save(revision, answers, source, model=session.model,
+                        reasoning_effort=session.reasoning_effort, provenance=provenance,
+                        analysis_paths=analysis_paths)
 
     def cached_answers(self, revision):
         return self.cache.cached_answers(revision)
@@ -231,15 +235,14 @@ class WebProject:
                 'pending': [n['id'] for n in pending],
                 'next': [n['id'] for group in preparation_groups(remaining, source.snapshot, priority) for n in group]}
 
+    def _general_session(self):
+        # A separate session keeps general descriptions from inheriting or rewriting chat history.
+        return closing(AgentSession(self.repository.root, self.database, self._backend_factory()))
+
     def dispatch(self, request):
         if request.get('action') == 'prepare' and not request.get('cached_only'):
             with self._preparation_turn(request.get('id', object())) as cancelled:
                 return self._dispatch(request, cancelled)
-        if request.get('action') in {'index', 'explain'}:
-            # General descriptions must never inherit or overwrite chat history.
-            # Cache writes happen inside this scope to retain the generating model.
-            with self.session.isolated():
-                return self._dispatch(request)
         return self._dispatch(request)
 
     def _dispatch(self, request, cancelled=None):
@@ -263,8 +266,11 @@ class WebProject:
             return {'models': self.session.list_models(), 'default': resolve_model()}
         if action == 'index':
             current = self.project()
-            if self.catalog.refresh(current, self.session, refresh_overview=request.get('refresh_overview') is True,
-                                    retry_parser=request.get('retry_parser'), model=request.get('model'), reasoning_effort=effort):
+            with self._general_session() as general:
+                refreshed = self.catalog.refresh(current, general, refresh_overview=request.get('refresh_overview') is True,
+                                                 retry_parser=request.get('retry_parser'), model=request.get('model'),
+                                                 reasoning_effort=effort)
+            if refreshed:
                 current = self.project()
             return {'project': current}
         if action == 'explain':
@@ -281,8 +287,10 @@ class WebProject:
             key = (revision, selected['id'])
             if refresh or key not in self.cache.records:
                 question = node_prompt(selected)
-                answer = self.session.ask('explain', question, revision=revision, model=request.get('model'), reasoning_effort=effort)
-                self.save_explanations(revision, [{'node': selected['id'], 'answer': answer}], source)
+                with self._general_session() as general:
+                    answer = general.ask('explain', question, revision=revision, model=request.get('model'),
+                                         reasoning_effort=effort)
+                    self.save_explanations(revision, [{'node': selected['id'], 'answer': answer}], source, session=general)
             record = self.cache.records[key]
             result = {field: record[field] for field in ('answer', 'model', 'reasoning_effort')}
             if self.cache.needs_style_refresh(revision, selected):
