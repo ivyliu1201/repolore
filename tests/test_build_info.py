@@ -113,6 +113,15 @@ def test_worker_version_does_not_open_repository_or_database(tmp_path):
     assert not database.exists()
 
 
+def test_worker_that_cannot_open_project_exits_after_version(tmp_path):
+    result = subprocess.run(
+        [sys.executable, '-X', 'utf8', '-m', 'app.web_worker', str(tmp_path / 'missing'),
+         '--database', str(tmp_path / 'project.sqlite3')],
+        input='{"action":"version"}\n{"action":"project"}\n', capture_output=True, encoding='utf-8', timeout=30)
+    assert result.returncode != 0
+    assert [json.loads(line) for line in result.stdout.splitlines()] == [{'ok': True, 'version': source_fingerprint(ROOT)}]
+
+
 def test_docker_reader_uses_saved_volume_only_after_worker_stops(tmp_path, monkeypatch):
     process = FakeProcess({'ok': True, 'version': source_fingerprint(ROOT)})
     monkeypatch.setattr(subprocess, 'Popen', lambda *args, **kwargs: process)

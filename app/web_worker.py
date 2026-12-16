@@ -44,22 +44,30 @@ def main(argv=None):
     project = None
     try:
         for line in sys.stdin:
+            if project is None:
+                # Docker checks the image before any project data is opened.
+                if is_version_request(line):
+                    print(json.dumps({'ok': True, 'version': source_fingerprint(ROOT)}), flush=True)
+                    continue
+                # A project that cannot open ends the worker, so the host reports a start failure.
+                project = WebProject(args.repository, args.database)
             try:
-                request = json.loads(line)
-                if request.get('action') == 'version':
-                    result = {'ok': True, 'version': source_fingerprint(ROOT)}
-                else:
-                    if project is None:
-                        project = WebProject(args.repository, args.database)
-                    result = {'ok': True, **project.dispatch(request)}
+                result = {'ok': True, **project.dispatch(json.loads(line))}
             except (ValueError, OSError, RuntimeError, KeyError) as error:
-                result = {'ok': False, 'error': str(error), 'project': project.project() if project else None}
+                result = {'ok': False, 'error': str(error), 'project': project.project()}
             except Exception:
-                result = {'ok': False, 'error': '後端處理失敗，請檢查執行環境', 'project': project.project() if project else None}
+                result = {'ok': False, 'error': '後端處理失敗，請檢查執行環境', 'project': project.project()}
             print(json.dumps(result, ensure_ascii=False), flush=True)
     finally:
         if project is not None:
             project.close()
+
+
+def is_version_request(line):
+    try:
+        return json.loads(line).get('action') == 'version'
+    except (ValueError, AttributeError):
+        return False
 
 
 if __name__ == '__main__':
