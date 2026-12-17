@@ -3,6 +3,9 @@ import json
 from pathlib import Path
 import sys
 
+ENABLED_TOOLS = ("index_status", "list_files", "search_symbols", "read_source", "search_source",
+                 "dependencies", "blame", "commit_info")
+
 
 def validate_thread(started):
     if started.sandbox.root.type != 'readOnly':
@@ -52,7 +55,7 @@ def runtime_config(tools, cwd):
                      tools.revision, "--evidence-log", str(tools.evidence_log)],
             "cwd": str(Path(__file__).resolve().parents[2]),
             "required": True, "startup_timeout_sec": 30,
-            "enabled_tools": ["index_status", "list_files", "search_symbols", "read_source", "search_source", "dependencies"],
+            "enabled_tools": list(ENABLED_TOOLS),
         }},
     }
 

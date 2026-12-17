@@ -102,7 +102,8 @@ def test_sdk_switch_resumes_thread_and_saves_id_before_turn(repository, tmp_path
                 return NS(sandbox=NS(root=NS(type='readOnly')), approval_policy=NS(root='never'), instruction_sources=[],
                           thread=NS(id='probe-thread' if params.get('ephemeral') else 'same-thread'),
                           model=params['model'], reasoning_effort='low')
-            return NS(data=[NS(name='pua', tools=dict.fromkeys(['index_status', 'list_files', 'search_symbols', 'read_source', 'search_source', 'dependencies']))], next_cursor=None)
+            return NS(data=[NS(name='pua', tools=dict.fromkeys(['index_status', 'list_files', 'search_symbols',
+                'read_source', 'search_source', 'dependencies', 'blame', 'commit_info']))], next_cursor=None)
     class Thread:
         def __init__(self, client, id): self.id = id
         def run(self, *args, **kwargs):

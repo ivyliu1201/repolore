@@ -1,4 +1,4 @@
-"""Stdio MCP entry point for the six commit-scoped source queries."""
+"""Stdio MCP entry point for commit-scoped source and history queries."""
 import argparse
 
 from app.source_tools import SourceTools
@@ -43,6 +43,16 @@ def create_server(source):
     def dependencies(symbol_id: str, direction: str = "both", depth: int = 1) -> dict:
         """Get bounded incoming/outgoing static relationships with evidence status."""
         return source.dependencies(symbol_id, direction, depth)
+
+    @server.tool(annotations=annotations)
+    def blame(path: str, start: int = 1, end: int = 100) -> dict:
+        """Find the commits that last changed up to 200 lines at the pinned revision."""
+        return source.blame(path, start, end)
+
+    @server.tool(annotations=annotations)
+    def commit_info(commit: str, path: str | None = None) -> dict:
+        """Read a full SHA's message and allowed changes, optionally limiting the diff to one path."""
+        return source.commit_info(commit, path)
 
     return server
 

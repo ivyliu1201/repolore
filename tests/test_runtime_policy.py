@@ -8,7 +8,7 @@ from app.indexer import index_repository
 from app.source_tools import SourceTools
 
 
-@pytest.mark.parametrize('violation', ['sandbox', 'approval', 'tools', 'instructions'])
+@pytest.mark.parametrize('violation', ['sandbox', 'approval', 'tools', 'missing_history', 'instructions'])
 @pytest.mark.parametrize('resume', [False, True])
 def test_unsafe_start_or_resume_never_reaches_model(repository, monkeypatch, tmp_path, violation, resume):
     import openai_codex
@@ -33,9 +33,12 @@ def test_unsafe_start_or_resume_never_reaches_model(repository, monkeypatch, tmp
                           approval_policy=AskForApproval(AskForApprovalValue.on_request if violation == 'approval' else AskForApprovalValue.never),
                           instruction_sources=['/repository/AGENTS.md'] if violation == 'instructions' else [],
                           model='synthetic-a', thread=NS(id='synthetic-thread'))
-            names = {'index_status', 'list_files', 'search_symbols', 'read_source', 'search_source', 'dependencies'}
+            names = {'index_status', 'list_files', 'search_symbols', 'read_source', 'search_source',
+                     'dependencies', 'blame', 'commit_info'}
             if violation == 'tools':
                 names.add('write_source')
+            if violation == 'missing_history':
+                names.remove('commit_info')
             return NS(data=[NS(name='pua', tools=dict.fromkeys(names))], next_cursor=None)
 
     class Thread:

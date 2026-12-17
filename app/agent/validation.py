@@ -1,5 +1,6 @@
 """Validate source evidence before publishing answers."""
 import json
+import re
 from app.source_policy import sensitive
 from .schema import ANSWER_SCHEMA
 
@@ -41,9 +42,11 @@ def validate_answer(answer, tools):
         raise ValueError("模型引用了不同的 commit")
     if not isinstance(answer["summary"], str) or sensitive(json.dumps(answer, ensure_ascii=False)):
         raise ValueError("模型輸出無效或包含疑似敏感內容")
-    reads = list(tools.read_ranges)
-    if tools.evidence_log and tools.evidence_log.exists():
-        reads.extend(json.loads(line) for line in tools.evidence_log.read_text(encoding="utf-8").splitlines() if line)
+    reads, commits = tools.session_evidence()
+    for key in ("summary", "claims", "candidates", "recommendations", "risks", "impact", "verification"):
+        for prefix in re.findall(r"commit:([0-9a-f]{7,64})(?![0-9a-f])", json.dumps(answer[key]).lower()):
+            if not any(commit.startswith(prefix) for commit in commits):
+                raise ValueError("模型引用了未查證的 commit")
 
     def check_evidence(evidence, required=True):
         if not isinstance(evidence, list) or (required and not evidence):
