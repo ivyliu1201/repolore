@@ -1,5 +1,5 @@
 import { $, icon, statuses, textElement } from './dom.js';
-import { markdown } from './formatting.js';
+import { markdown, renderSendLimit } from './formatting.js';
 
 export function createProject({ state, viewport, renderConversation, renderDetails, showScreen, evidenceButton, resetModels, hasDetailSelection }) {
   function allNodes() { return [...state.nodes.values()]; }
@@ -56,8 +56,10 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     const description = project?.overview?.summary || (project?.commit ? '專案介紹尚未完成。' : '首次整理完成後會自動顯示專案介紹與功能清單。');
     const introduction = description.split(/(?<=[。！？])\s*/u)[0];
     markdown($('.project-description'), introduction);
+    renderSendLimit($('.project-description'), project?.overview);
     const fullIntroduction = project?.overview?.summary?.trim() || '';
     markdown($('#overviewFull'), fullIntroduction);
+    renderSendLimit($('#overviewFull'), project?.overview);
     $('#overviewIntroduction').hidden = !fullIntroduction;
     const analysisRisk = risk => /索引|解析器|解析不完整|靜態關係/.test(risk);
     const productRisks = [...new Set((project?.overview?.risks || []).map(risk => risk.trim()).filter(risk => risk && !analysisRisk(risk)))];

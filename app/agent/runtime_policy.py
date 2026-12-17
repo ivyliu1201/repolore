@@ -52,7 +52,8 @@ def runtime_config(tools, cwd):
         "mcp_servers": {"pua": {
             "command": sys.executable,
             "args": ["-m", "app.tools", str(tools.repository.root), str(Path(tools.database).resolve()),
-                     tools.revision, "--evidence-log", str(tools.evidence_log)],
+                     tools.revision, "--evidence-log", str(tools.evidence_log),
+                     "--send-limit", str(tools.send_limit)],
             "cwd": str(Path(__file__).resolve().parents[2]),
             "required": True, "startup_timeout_sec": 30,
             "enabled_tools": list(ENABLED_TOOLS),

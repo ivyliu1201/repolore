@@ -34,9 +34,9 @@ def test_history_receipts_separate_snapshot_and_target(repository, tmp_path):
     second = commit()
     log = tmp_path / 'receipts.jsonl'
     tools = indexed_tools(repository, log)
-    tools.blame('service.py', 1, 2)
-    tools.commit_info(first)
-    tools.commit_info(second, 'other.py')
+    segments = tools.blame('service.py', 1, 2)['segments']
+    details = [tools.commit_info(first), tools.commit_info(second, 'other.py')]
+    sent = [len(item['message']) + len(item['diff']) for item in details]
     expected = [
         dict(kind='history', tool='blame', target=first, path='service.py', start=1, end=1),
         dict(kind='history', tool='blame', target=second, path='service.py', start=2, end=2),
@@ -44,8 +44,9 @@ def test_history_receipts_separate_snapshot_and_target(repository, tmp_path):
         dict(kind='history', tool='commit_info', target=first, path='service.py'),
         dict(kind='history', tool='commit_info', target=second, path=None)]
     receipts = read_receipts(log)
-    assert receipts == [dict(item, commit=second) for item in expected]
-    assert sent_items(receipts) == {'items': expected}
+    chars = [len(segments[0]['summary']), len(segments[1]['summary']), sent[0], 0, sent[1]]
+    assert receipts == [dict(item, commit=second, chars=size) for item, size in zip(expected, chars)]
+    assert sent_items(receipts) == {'items': expected, 'chars': sum(chars), 'limit_reached': False}
     assert tools.session_evidence() == ([], {first, second})
 
 

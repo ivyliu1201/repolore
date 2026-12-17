@@ -1,6 +1,6 @@
 import { $, $$, icon, types, nodeTypeLabel, iconButton, edgeNames, textElement, actionButton } from './dom.js';
 import { featureGraph as projectFeatureGraph, featurePreview, impactItems, groupRelations, nodePreview, nodeRelations } from './graph-data.js';
-import { claimLabel, flowText, markdown, readingClaims, renderRisks, summaryHasFlow, summaryStatements, uniqueEvidence } from './formatting.js';
+import { claimLabel, flowText, markdown, readingClaims, renderRisks, renderSendLimit, summaryHasFlow, summaryStatements, uniqueEvidence } from './formatting.js';
 import { effortLabel } from './models.js';
 
 function readingDisclosure(title, section) {
@@ -102,6 +102,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     if (!feature) return;
     const olderStyle = answer?.generation?.needs_style_refresh === true;
     renderFeatureIntroduction($('#featureDescription'), olderStyle ? '' : summary, feature.description);
+    renderSendLimit($('#featureDescription'), answer);
     const documentScope = '文件支持，實作未確認';
     if (feature.description?.includes(documentScope) && !$('#featureDescription').innerText.includes(documentScope)) {
       $('#featureDescription').append(textElement('p', documentScope, 'coverage-warning'));

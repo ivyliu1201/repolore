@@ -45,7 +45,8 @@ def test_sent_includes_repair_but_not_previous_question(repository):
         second = session.ask('chat', 'Second', reference='second')
     assert first['sent']['items'] == [read, dict(kind='search', path='service.py', line=2),
                                       dict(kind='metadata', tool='index_status', calls=1, results=1), read]
-    assert second['sent'] == {'items': [read]}
+    source = "def batch_status():\n    return 'ready'"
+    assert second['sent'] == {'items': [read], 'chars': len(source), 'limit_reached': False}
     with Storage(database) as store:
         rows = store.connection.execute('SELECT reference, kind FROM disclosures ORDER BY id')
         assert [tuple(row) for row in rows] == [

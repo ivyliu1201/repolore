@@ -4,13 +4,20 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+from threading import Lock
 
-from app.agent.disclosure import read_receipts
+from app.agent.disclosure import current_turn, read_receipts, sent_chars
 from app.graph import related
 from app.indexer import status_summary
 from app.repository import Repository, validate_database
+from app.settings import DEFAULT_SEND_LIMIT
 from app.source_policy import excluded_path, sensitive
 from app.storage import Storage
+
+
+class SendLimitReached(ValueError):
+    def __init__(self, limit):
+        super().__init__(f"已達本次請求的送出上限（{limit} 字元）；請改用已取得的證據作答，並說明已達送出上限。")
 
 
 def _redact_line(line, *, diff=False):
@@ -25,12 +32,14 @@ def _redact_line(line, *, diff=False):
 
 
 class SourceTools:
-    def __init__(self, repository, database, revision, evidence_log=None):
+    def __init__(self, repository, database, revision, evidence_log=None, *, send_limit=None):
         self.repository = Repository(repository)
         validate_database(self.repository.root, database)
         self.database = database
         self.revision = revision
         self.evidence_log = Path(evidence_log) if evidence_log else None
+        self.send_limit = DEFAULT_SEND_LIMIT if send_limit is None else send_limit
+        self._evidence_lock = Lock()
         self.read_ranges = []
         self.history_commits = set()
         with Storage(database) as store:
@@ -64,7 +73,7 @@ class SourceTools:
             raise ValueError("路徑不在允許的 commit 內容範圍內")
         return self.snapshot["files"][path]
 
-    def read_source(self, path, start=1, end=100):
+    def read_source(self, path, start=1, end=100, *, numbered=False):
         entry = self._source_entry(path)
         if start < 1 or end < start:
             raise ValueError("Invalid line range")
@@ -83,16 +92,34 @@ class SourceTools:
             raise ValueError("Line exceeds tool output limit")
         result = {"commit": self.revision, "path": path, "start": start, "end": start + len(selected) - 1,
                   "text": "\n".join(selected), "status": "Verified"}
+        if numbered:
+            result["numbered_text"] = "\n".join(f"{number}: {line}" for number, line in enumerate(selected, start))
         receipt = {k: result[k] for k in ("commit", "path", "start", "end")}
-        self._log_evidence("read", "read_source", [receipt])
+        returned_chars = len(result["text"]) + len(result.get("numbered_text", ""))
+        self._log_evidence("read", "read_source", [dict(receipt, chars=returned_chars)])
         self.read_ranges.append(receipt)
         return result
 
+    def begin_turn(self):
+        with self.evidence_log.open("a", encoding="utf-8") as log:
+            log.write(json.dumps({"kind": "turn", "limit": self.send_limit}) + "\n")
+        return self.evidence_log.stat().st_size
+
     def _log_evidence(self, kind, tool, receipts):
-        if self.evidence_log and receipts:
-            with self.evidence_log.open("a", encoding="utf-8") as log:
-                for item in receipts:
-                    log.write(json.dumps({"kind": kind, "tool": tool, "commit": self.revision, **item}) + "\n")
+        if not self.evidence_log or not receipts:
+            return
+        with self._evidence_lock:
+            if kind != "metadata":
+                limit, previous = current_turn(read_receipts(self.evidence_log))
+                if limit is not None and sent_chars(previous) + sum(r["chars"] for r in receipts) > limit:
+                    self._append_receipts("limit", tool, [{}])
+                    raise SendLimitReached(limit)
+            self._append_receipts(kind, tool, receipts)
+
+    def _append_receipts(self, kind, tool, receipts):
+        with self.evidence_log.open("a", encoding="utf-8") as log:
+            for item in receipts:
+                log.write(json.dumps({"kind": kind, "tool": tool, "commit": self.revision, **item}) + "\n")
 
     def session_evidence(self):
         """Include receipts from the separate stdio MCP process."""
@@ -119,7 +146,8 @@ class SourceTools:
                                  "date": line["date"], "summary": _redact_line(line["summary"])[:200]})
         result = {"commit": self.revision, "path": path, "start": start, "end": end, "segments": segments}
         self._log_evidence("history", "blame", [
-            {"path": path, "target": s["commit"], "start": s["start"], "end": s["end"]} for s in segments])
+            {"path": path, "target": s["commit"], "start": s["start"], "end": s["end"],
+             "chars": len(s["summary"])} for s in segments])
         self.history_commits.update(s["commit"] for s in segments)
         return result
 
@@ -163,8 +191,9 @@ class SourceTools:
         truncated = len(message) > 4000 or len(allowed) > 200 or len(lines) > 300 or len(diff) > 16000
         result = {"commit": self.revision, "target": target, "date": details["date"], "message": message[:4000],
                   "paths": allowed[:200], "excluded_paths": len(excluded), "diff": diff[:16000], "truncated": truncated}
-        self._log_evidence("history", "commit_info", [
-            {"target": target, "path": name} for name in sorted(diff_paths) or [None]])
+        receipts = [{"target": target, "path": name, "chars": 0} for name in sorted(diff_paths) or [None]]
+        receipts[0]["chars"] = len(result["message"]) + len(result["diff"])
+        self._log_evidence("history", "commit_info", receipts)
         self.history_commits.add(target)
         return result
 
@@ -195,5 +224,6 @@ class SourceTools:
     def _search_result(self, matches, truncated):
         result = {"commit": self.revision, "matches": matches, "truncated": truncated}
         self._log_evidence("search", "search_source", [
-            {"path": hit["path"], "start": hit["line"], "end": hit["line"]} for hit in matches])
+            {"path": hit["path"], "start": hit["line"], "end": hit["line"],
+             "chars": len(hit["text"])} for hit in matches])
         return result
