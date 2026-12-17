@@ -15,7 +15,7 @@ export function suggestedQuestions(node, name) {
   return questions[node?.type] || [`${name} 服務誰、能完成什麼？`, `使用 ${name} 時，從開始到完成會經過哪些步驟？`, `了解 ${name} 時，有哪些限制或尚未確認的地方？`];
 }
 
-export function createChat({ state, api, runBusy, applyProject, notify, titleOf, renderAnswer, showImpact, showAnswerNode }) {
+export function createChat({ state, api, runBusy, runModelWork, applyProject, notify, titleOf, renderAnswer, showImpact, showAnswerNode }) {
   const jump = actionButton('閱讀新答案開頭', () => {
     const entry = state.chats.find(item => item.id === jump.dataset.message);
     if (entry) focusAnswer(entry);
@@ -210,12 +210,19 @@ export function createChat({ state, api, runBusy, applyProject, notify, titleOf,
     input.style.overflowY = input.scrollHeight + 2 > maximum ? 'auto' : 'hidden';
   }
   function requestAnswer(entry) {
-    if (state.busy) return;
-    const epoch = state.navigationEpoch;
-    entry.status = 'pending'; entry.started = performance.now(); entry.finished = null;
-    entry.progress = null; state.remoteWork = null; jump.hidden = true;
-    renderConversation();
-    return runBusy('分析中', async () => {
+    return runModelWork('分析中', async () => {
+      const epoch = state.navigationEpoch;
+      const isNew = !entry.status;
+      if (isNew) {
+        state.chats.push(entry);
+        if ($('#questionInput').value.trim() === entry.question) $('#questionInput').value = '';
+        resizeInput();
+      }
+      entry.status = 'pending'; entry.started = performance.now(); entry.finished = null;
+      entry.progress = null; state.remoteWork = null; jump.hidden = true;
+      renderConversation();
+      if (isNew) $('#conversation').scrollTop = $('#conversation').scrollHeight;
+      renderQuestionStatus();
       let atBottom = false;
       let stopped = false, pollTimer;
       const poll = async () => {

@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import json
 import threading
 from urllib.error import HTTPError
@@ -5,6 +7,8 @@ from urllib.request import Request, urlopen
 
 import pytest
 
+from app.agent.session import SendingNotConfirmed
+from app.storage import Storage
 from app.workspace.project import WebProject
 from tests.support.fake_backend import Backend
 from app.workspace.coordinator import Workspace
@@ -42,7 +46,168 @@ def prepare(repository, backend=None, *, backend_factory=None):
     repo, database, write, commit, git = repository
     write('service.py', "def batch_status():\n    return 'ready'\n")
     sha = commit()
+    with Storage(database) as store:
+        store.confirm_sending(str(repo.resolve()))
     return WebProject(repo, database, backend or Backend(), backend_factory=backend_factory), sha
+
+
+def test_unconfirmed_project_keeps_local_work_and_restores_consent(repository):
+    repo, database, write, commit, _ = repository
+    write('service.py', "def batch_status():\n    return 'ready'\n")
+    write('.nvmrc', '20\n')
+    sha = commit()
+    backend = Backend()
+    with closing(WebProject(repo, database, backend)) as project:
+        assert project.project()['sending_confirmed'] is False
+        for payload in ({}, {'accepted': False}, {'accepted': 1}, {'accepted': 'true'}):
+            with pytest.raises(ValueError):
+                project.dispatch({'action': 'consent', **payload})
+        local = project.dispatch({'action': 'index'})['project']
+        assert local['commit'] == sha and local['overview'] is None
+        assert local['coverage']['semantic_state'] == 'pending'
+        symbol = next(n['id'] for n in local['nodes'] if n['type'] == 'Symbol')
+        explain = dict(action='explain', node=symbol, commit=sha)
+        with pytest.raises(SendingNotConfirmed):
+            project.dispatch(dict(action='ask', question='Status?', message_id='blocked'))
+        with pytest.raises(SendingNotConfirmed):
+            project.dispatch(explain)
+        assert project.dispatch({'action': 'conversation'})['conversation']['messages'] == []
+        assert 'ready' in project.dispatch(dict(action='source', path='service.py', commit=sha))['text']
+        cached = project.dispatch(dict(action='explanations', commit=sha))['answers']
+        assert cached and all('sent' not in item['answer'] for item in cached)
+        assert project.dispatch({**explain, 'node': cached[0]['node']})['answer'] == cached[0]['answer']
+        assert project.dispatch({'action': 'disclosures'})['disclosures']['total'] == 0
+        assert backend.calls == []
+        assert project.dispatch(dict(action='consent', accepted=True))['project']['sending_confirmed'] is True
+        overview = project.dispatch({'action': 'index'})['project']['overview']
+        assert overview['sent']['items'] == [dict(kind='read', path='service.py', start=1, end=2)]
+        answer = project.dispatch(explain)['answer']
+        assert answer['sent'] == overview['sent']
+    with closing(WebProject(repo, database, backend)) as reopened:
+        assert reopened.project()['sending_confirmed'] is True
+        assert reopened.overview['sent'] == overview['sent']
+        assert reopened.dispatch(explain)['answer'] == answer
+        assert len(backend.calls) == 2
+    with Storage(database) as store:
+        rows = store.connection.execute('SELECT action, reference FROM disclosures ORDER BY id')
+        assert [tuple(row) for row in rows] == [('map', None), ('explain', symbol)]
+
+
+def test_failed_repair_records_both_attempts_and_keeps_messages_independent(repository):
+    class Invalid(Backend):
+        def run(self, mode, question, tools):
+            answer = super().run(mode, question, tools)
+            if mode == 'chat':
+                answer['candidates'] = [dict(path='missing.py', symbol='', classification='可能修改')]
+            return answer
+
+    project, _ = prepare(repository, Invalid())
+    with closing(project):
+        project.dispatch({'action': 'index'})
+        with pytest.raises(ValueError, match='修改候選驗證失敗'):
+            project.dispatch(dict(action='ask', question='Status?', message_id='failed'))
+        with Storage(repository[1]) as store:
+            rows = store.connection.execute("SELECT reference, path FROM disclosures WHERE action='ask'")
+            assert [tuple(row) for row in rows] == [('failed', 'service.py')] * 2
+        messages = project.conversation()['messages']
+        assert messages[0]['status'] == 'failed'
+        assert project.dispatch({'action': 'disclosures_clear'})['disclosures']['total'] == 0
+        assert project.conversation()['messages'] == messages
+        project.dispatch({'action': 'index', 'refresh_overview': True})
+        project.dispatch({'action': 'conversation_new'})
+        assert project.dispatch({'action': 'disclosures'})['disclosures']['total'] == 1
+
+
+def test_read_disclosures_while_asking(repository):
+    entered, release = threading.Event(), threading.Event()
+
+    class Blocking(Backend):
+        def run(self, mode, question, tools):
+            if mode == 'chat':
+                entered.set()
+                assert release.wait(10)
+                tools.search_source('ready')
+                tools.status()
+            return super().run(mode, question, tools)
+
+    project, _ = prepare(repository, Blocking())
+    with closing(Workspace(factory=lambda _: project)) as workspace, ThreadPoolExecutor() as pool:
+        workspace.open_project(repository[0])
+        workspace.execute({'action': 'index'})
+        running = pool.submit(workspace.execute, dict(action='ask', question='Status?', message_id='pending'))
+        try:
+            assert entered.wait(5)
+            result = pool.submit(workspace.execute, {'action': 'disclosures'}).result(timeout=3)
+            assert result['disclosures']['total'] == 1 and not running.done()
+        finally:
+            release.set()
+        answer = running.result(timeout=5)['answer']
+        assert project.conversation()['messages'][0]['answer']['sent'] == answer['sent']
+        totals = workspace.execute({'action': 'disclosures'})['disclosures']
+        assert totals['total'] == 4 and totals['files'][0]['kinds'] == ['read', 'search']
+        assert totals['metadata'] == [dict(tool='index_status', calls=1)]
+
+
+def test_worker_serves_disclosures_outside_serial_queue(repository, monkeypatch):
+    from types import SimpleNamespace
+    from app import web_worker
+
+    started, finished = threading.Event(), threading.Event()
+    replies = []
+
+    class Blocking(Backend):
+        def run(self, mode, question, tools):
+            started.set()
+            assert finished.wait(5)
+            return super().run(mode, question, tools)
+
+    project, _ = prepare(repository, Blocking())
+
+    def requests():
+        yield json.dumps(dict(action='index', id='busy'))
+        assert started.wait(5)
+        yield json.dumps(dict(action='disclosures', id='read'))
+
+    def respond(line, flush):
+        replies.append(json.loads(line))
+        finished.set()
+
+    monkeypatch.setattr(web_worker, 'WebProject', lambda *_: project)
+    monkeypatch.setattr(web_worker, 'sys', SimpleNamespace(stdin=requests()))
+    monkeypatch.setattr(web_worker, 'print', respond, raising=False)
+    web_worker.serve(SimpleNamespace(repository=repository[0], database=repository[1]))
+    assert [r['id'] for r in replies] == ['read', 'busy']
+    assert replies[0]['disclosures']['total'] == 0 and replies[1]['ok']
+
+
+def test_disclosure_http_routes_check_origin_and_headers(repository):
+    repo, database, write, commit, _ = repository
+    write('service.py', "def batch_status():\n    return 'ready'\n")
+    commit()
+    with closing(Workspace(factory=lambda path: WebProject(path, database, Backend()))) as workspace:
+        workspace.open_project(repo)
+        with create_server(0, workspace) as server, ThreadPoolExecutor() as pool:
+            base = f'http://127.0.0.1:{server.server_port}'
+
+            def request(path, data=None, **headers):
+                pool.submit(server.handle_request)
+                req = Request(base + '/api/' + path, data=data, headers={
+                    'Content-Type': 'application/json', 'X-PUA-Request': '1', 'Origin': base, **headers})
+                with urlopen(req, timeout=5) as response:
+                    return json.load(response)
+
+            accept = b'{"accepted":true}'
+            for path, data in [('consent', accept), ('disclosures', None), ('disclosures/clear', b'{}')]:
+                with pytest.raises(HTTPError) as rejected:
+                    request(path, data, Origin='http://other.example')
+                assert rejected.value.code == 403
+            with pytest.raises(HTTPError) as rejected:
+                request('consent', accept, **{'X-PUA-Request': '0'})
+            assert rejected.value.code == 403
+            assert request('consent', accept)['project']['sending_confirmed']
+            request('index', b'{}')
+            assert request('disclosures')['disclosures']['total'] == 1
+            assert request('disclosures/clear', b'{}')['disclosures']['total'] == 0
 
 
 def test_web_index_is_real_and_source_is_pinned(repository):
@@ -458,6 +623,8 @@ def test_http_picker_cancel_invalid_folder_index_and_committed_source(repository
     write('service.py', "def batch_status():\n    return 'ready'\n")
     sha = commit()
     selections = iter([str(repo), None, str(tmp_path)])
+    with Storage(database) as store:
+        store.confirm_sending(str(repo.resolve()))
     picked = []
     def picker():
         picked.append(True)

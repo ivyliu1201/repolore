@@ -66,11 +66,12 @@ class ProjectCatalog:
         head = self.repository.head()
         with Storage(self.database) as store:
             snapshot = store.snapshot(str(self.repository.root))
+            confirmed = store.sending_confirmed(str(self.repository.root))
         if snapshot is None:
             return {'commit': None, 'head': head, 'needs_index': True, 'coverage': None, 'nodes': [], 'edges': [], 'files': [],
-                    'overview': None}
+                    'overview': None, 'sending_confirmed': confirmed}
         overview = self.overview if self.overview and self.overview['commit'] == snapshot['commit'] else None
-        return {'commit': snapshot['commit'], 'head': head,
+        return {'commit': snapshot['commit'], 'head': head, 'sending_confirmed': confirmed,
                 'needs_index': (snapshot['commit'] != head or snapshot.get('parser_version') != PARSER_VERSION
                                 or overview is None or needs_reading_update(overview)),
                 'coverage': status_summary(snapshot),
@@ -95,6 +96,8 @@ class ProjectCatalog:
                     store.select_snapshot(str(self.repository.root), revision)
             upgrade = self.overview and self.overview['commit'] == revision and needs_reading_update(self.overview)
             if refresh_overview or not self.overview or self.overview['commit'] != revision or upgrade:
+                if not current['sending_confirmed']:
+                    return True
                 prompt = load_prompt('overview-web')
                 check = None
                 if upgrade:

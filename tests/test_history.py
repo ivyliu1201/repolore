@@ -8,6 +8,7 @@ import pytest
 from app.agent.validation import validate_answer
 from app.indexer import index_repository
 from app.source_tools import SourceTools
+from app.storage import Storage
 
 
 def indexed_tools(repository, log=None):
@@ -20,6 +21,32 @@ def indexed_tools(repository, log=None):
 def answer_for(revision):
     return {"commit": revision, "summary": "說明", "claims": [], "candidates": [], "impact": [],
             "recommendations": [], "risks": [], "verification": [], "features": []}
+
+
+def test_history_receipts_separate_snapshot_and_target(repository, tmp_path):
+    from app.agent.disclosure import read_receipts, sent_items
+
+    _, _, write, commit, _ = repository
+    write('service.py', 'x = 1\ny = 2\n')
+    write('other.py', 'z = 3\n')
+    first = commit()
+    write('service.py', 'x = 1\ny = 4\n')
+    second = commit()
+    log = tmp_path / 'receipts.jsonl'
+    tools = indexed_tools(repository, log)
+    tools.blame('service.py', 1, 2)
+    tools.commit_info(first)
+    tools.commit_info(second, 'other.py')
+    expected = [
+        dict(kind='history', tool='blame', target=first, path='service.py', start=1, end=1),
+        dict(kind='history', tool='blame', target=second, path='service.py', start=2, end=2),
+        dict(kind='history', tool='commit_info', target=first, path='other.py'),
+        dict(kind='history', tool='commit_info', target=first, path='service.py'),
+        dict(kind='history', tool='commit_info', target=second, path=None)]
+    receipts = read_receipts(log)
+    assert receipts == [dict(item, commit=second) for item in expected]
+    assert sent_items(receipts) == {'items': expected}
+    assert tools.session_evidence() == ([], {first, second})
 
 
 def test_pinned_blame_and_ancestor_details(repository):
@@ -236,6 +263,8 @@ def test_explanation_and_progress_count_only_reads(repository):
             assert question_progress(database, message) == {"stage": "model", "files_read": 1, "ranges_read": 1}
             return answer_for(target)
 
+    with Storage(database) as store:
+        store.confirm_sending(str(repo.resolve()))
     with closing(AgentSession(repo, database, Backend())) as session:
         session.ask("explain", "Explain", progress=QuestionProgress(database, "question", "attempt"))
         assert session.analysis_paths == {"service.py"}

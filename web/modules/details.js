@@ -4,7 +4,7 @@ import { markdown, readingClaims, renderRisks, uniqueEvidence, summaryHasFlow, s
 import { modelSelection, effortLabel } from './models.js';
 import { suggestedQuestions } from './chat.js';
 
-export function createDetails({ state, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode, allNodes, evidenceButton, renderClaim, hasDetailSelection, refreshFlow, loadNodeSource, chooseNode, askQuestion }) {
+export function createDetails({ state, api, runModelWork, notify, setBusy, titleOf, featureFiles, fileNode, allNodes, evidenceButton, renderClaim, hasDetailSelection, refreshFlow, loadNodeSource, chooseNode, askQuestion }) {
   const nextQuestions = textElement('details', '', 'detail-next-questions');
   nextQuestions.id = 'detailNextQuestions';
   $('#implementationSources').before(nextQuestions);
@@ -180,9 +180,9 @@ export function createDetails({ state, api, runBusy, notify, setBusy, titleOf, f
     if (state.busy) return;
     const commit = state.project.commit, key = commit + ':' + node.id, epoch = state.navigationEpoch;
     const refresh = state.explanations.has(key);
-    state.explanationStates.set(key, refresh ? 'refreshing' : 'processing');
-    renderExplanations();
-    await runBusy(refresh ? '更新節點說明中' : '正在產生說明', async () => {
+    await runModelWork(refresh ? '更新節點說明中' : '正在產生說明', async () => {
+      state.explanationStates.set(key, refresh ? 'refreshing' : 'processing');
+      renderExplanations();
       try {
         const result = await api('/api/explain', { node: node.id, commit, ...modelSelection(state), ...(refresh ? { refresh: true } : {}) });
         if (epoch !== state.navigationEpoch || commit !== state.project?.commit) return;

@@ -17,7 +17,7 @@ from app.settings import resolve_model
 
 
 CREATE_FLAGS = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-READ_ACTIONS = frozenset({'source', 'conversation', 'version'})
+READ_ACTIONS = frozenset({'source', 'conversation', 'disclosures', 'version'})
 
 
 def select_folder():
@@ -142,6 +142,9 @@ class WorkerProcess:
 
     def read_source(self, request):
         return self._read({**request, 'action': 'source'})
+
+    def read_disclosures(self, request):
+        return self._read({**request, 'action': 'disclosures'})
 
     def read_conversation(self, request):
         if self.is_alive():

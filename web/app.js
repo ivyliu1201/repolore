@@ -25,12 +25,12 @@ const { evidenceButton, renderAnswer, renderClaim } = createAnswerRenderer({ loa
   readExcerpt: (e, commit) => api('/api/source?' + new URLSearchParams({ commit, path: e.path, start: e.start, end: Math.min(e.end, e.start + 39) })) });
 const { applyProject, allNodes, features, fileNode, titleOf, featureFiles } = createProject({ state, viewport, resetModels, hasDetailSelection,
   renderConversation: () => renderConversation(), renderDetails: () => renderDetails(), showScreen, evidenceButton });
-const { renderDetails, explainNode, loadExplanations, updateExplanationStatus } = createDetails({ state, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode,
+const { renderDetails, explainNode, loadExplanations, updateExplanationStatus } = createDetails({ state, api, runModelWork, notify, setBusy, titleOf, featureFiles, fileNode,
   allNodes, evidenceButton, renderClaim, hasDetailSelection, refreshFlow: () => refreshFlow(), loadNodeSource: node => loadNodeSource(node), chooseNode: openDetails,
   askQuestion: question => openQuestion(question) });
 const { loadNodeSource, loadSource, appendSource, renderSource } = createSource({ state, api, runBusy: runSource, notify, showScreen });
 const { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, resumeConversation, newConversation } = createChat({ state, api,
-  runBusy, applyProject, notify, titleOf, renderAnswer, showImpact: entry => showImpact(entry), showAnswerNode });
+  runBusy, runModelWork, applyProject, notify, titleOf, renderAnswer, showImpact: entry => showImpact(entry), showAnswerNode });
 const { renderGraph, refreshFlow, focusNode, revealSelection, rememberMap, locateNode } = createGraph({ state, diagram, viewport,
   features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, renderClaim,
   askQuestion: id => { state.selected = id; openQuestion(); }, returnToAnswer, explainNode });
@@ -64,10 +64,10 @@ function setBusy(busy) {
   for (const button of $$('#indexButton,#newConversation')) button.disabled = busy;
   $('#retryExplanation').disabled = busy;
   for (const button of $$('.flow-refresh')) button.disabled = busy;
-  const unavailable = busy || !state.project?.overview;
+  const unavailable = busy || !state.project?.commit;
   for (const button of $$('.send-button,.retry-answer')) button.disabled = unavailable;
   for (const button of $$('#nextSource,#viewSource,.evidence-button,.source-row')) button.disabled = state.switching || state.sourceBusy;
-  $('#questionInput').disabled = !state.project?.overview || state.switching; $('#relationsButton').disabled = !state.selected;
+  $('#questionInput').disabled = !state.project?.commit || state.switching; $('#relationsButton').disabled = !state.selected;
   const selected = state.nodes.get(state.selected);
   if (busy && selected?.path === state.source?.path && state.project?.commit === state.source?.commit) $('#viewSource').disabled = false;
   renderQuestionStatus();
@@ -92,6 +92,26 @@ async function runBusy(message, work) {
   const workTimer = timer;
   try { await work(); } catch (error) { if (current === operation && error.name !== 'AbortError') notify(error.message, true); }
   finally { clearInterval(workTimer); if (current === operation) { tick(); setBusy(false); } }
+}
+function runModelWork(message, work) {
+  if (state.busy) return;
+  if (state.project?.sending_confirmed !== false) return runBusy(message, work);
+  const accepted = window.confirm([
+    '允許此專案透過你的 ChatGPT 帳號將資料送給 Codex 嗎？確認結果會保存在本機。',
+    '提問、產生或更新說明、分析概述時，模型會選取程式碼片段、搜尋命中、檔案與符號資訊及 Git 歷史。確認後，開啟專案時也可能自動更新概述。',
+    '建立本機索引、瀏覽地圖、閱讀來源、已存說明與對話都在本機進行。',
+    '可在本機 /api/disclosures 查看累計送出紀錄。自訂排除設定將於後續版本提供。',
+    '資料保留及訓練用途依 ChatGPT 方案與設定而定。https://openai.com/policies/'
+  ].join('\n\n'));
+  if (!accepted) {
+    notify('已取消送出，本機功能仍可使用');
+    return;
+  }
+  return runBusy(message, async () => {
+    const { project } = await api('/api/consent', { accepted: true });
+    applyProject(project);
+    await work();
+  });
 }
 async function changeProject(action) {
   if (state.switching) return;
@@ -220,6 +240,10 @@ async function ensureIndex() {
   notify(state.project.commit ? '正在更新專案介紹，目前顯示上次整理的版本' : '正在閱讀專案，整理主要功能');
   const result = await api('/api/index', modelSelection(state));
   applyProject(result.project);
+  if (result.project.sending_confirmed === false) {
+    notify('本機索引已完成。首次提問、產生說明或分析概述前會請你確認送出。');
+    return;
+  }
   notify(result.project.needs_index ? '部分內容尚未整理完成，可在「分析狀態」重試' : '專案介紹已就緒');
 }
 function openQuestion(question) {
@@ -255,19 +279,20 @@ $('#leaveButton').addEventListener('click', () => changeProject('leave'));
 $('#projectSwitchButton').addEventListener('click', () => { const menu=$('#projectSwitchMenu'); menu.hidden=!menu.hidden; $('#projectSwitchButton').setAttribute('aria-expanded',String(!menu.hidden)); });
 document.addEventListener('click', event => { if (!event.target.closest('#projectSwitch')) { $('#projectSwitchMenu').hidden=true; $('#projectSwitchButton').setAttribute('aria-expanded','false'); } });
 $('#projectSwitch').addEventListener('keydown', event => { if(event.key==='Escape') { $('#projectSwitchMenu').hidden=true; $('#projectSwitchButton').setAttribute('aria-expanded','false'); $('#projectSwitchButton').focus(); event.stopPropagation(); } });
-$('#indexButton').addEventListener('click', () => runBusy('更新專案概述中', async () => {
+$('#indexButton').addEventListener('click', () => {
   const retryParser = state.project.coverage?.state === 'partial';
-  const result = await api('/api/index', { refresh_overview: !state.project.needs_index && !retryParser, retry_parser: retryParser, ...modelSelection(state) });
-  applyProject(result.project);
-  await loadExplanations();
-  notify(result.project.needs_index ? '部分內容尚未整理完成，可在「分析狀態」重試' : '專案介紹已就緒');
-}));
+  const run = retryParser && !state.project.needs_index ? runBusy : runModelWork;
+  return run('更新專案概述中', async () => {
+    const result = await api('/api/index', { refresh_overview: !state.project.needs_index && !retryParser, retry_parser: retryParser, ...modelSelection(state) });
+    applyProject(result.project);
+    await loadExplanations();
+    notify(result.project.needs_index ? '部分內容尚未整理完成，可在「分析狀態」重試' : '專案介紹已就緒');
+  });
+});
 $$('[data-screen]').forEach(button => button.addEventListener('click', () => button.dataset.screen === 'question' && state.screen === 'map' ? openQuestion() : showScreen(button.dataset.screen)));
 $('#questionForm').addEventListener('submit', event => {
   event.preventDefault(); const question = $('#questionInput').value.trim(); if (!question || state.busy || composing) return;
-  const entry = { id: crypto.randomUUID(), question, node: state.context }; state.chats.push(entry);
-  $('#questionInput').value = ''; resizeInput(); requestAnswer(entry);
-  $('#conversation').scrollTop = $('#conversation').scrollHeight;
+  requestAnswer({ id: crypto.randomUUID(), question, node: state.context });
 });
 let composing = false;
 $('#questionInput').addEventListener('compositionstart', () => composing = true);

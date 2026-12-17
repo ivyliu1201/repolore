@@ -9,10 +9,16 @@ from app.storage import Storage
 from app.source_tools import SourceTools
 from app.settings import resolve_model
 from .codex_backend import CodexBackend
+from .disclosure import disclosure_rows, read_receipts, sent_items
 from .validation import CandidateValidationError, validate_answer, reading_context
 from .models import validate_effort
 from .prompt_loader import load_prompt
 from .telemetry import Timings
+
+
+class SendingNotConfirmed(ValueError):
+    def __init__(self):
+        super().__init__('此專案尚未確認送出告知；本機功能仍可使用，確認後才會把片段送給模型')
 
 
 def answer_result(answer, question, snapshot):
@@ -71,14 +77,17 @@ class AgentSession:
         return getattr(self.backend, 'reasoning_effort', None)
 
     def ask(self, mode, question, revision=None, model=None, reasoning_effort=None,
-            progress=None, knowledge=None, check_overview=None):
+            progress=None, knowledge=None, check_overview=None, *, reference=None):
         if mode not in {"overview", "explain", "analyze", "chat"}:
             raise ValueError("Unknown question mode")
+        root = str(self.repository.root)
         pinned = revision is not None
         revision = revision or self.repository.head()
         with Storage(self.database) as store:
-            existing = store.snapshot(str(self.repository.root))
-            requested = store.snapshot(str(self.repository.root), revision)
+            if not store.sending_confirmed(root):
+                raise SendingNotConfirmed()
+            existing = store.snapshot(root)
+            requested = store.snapshot(root, revision)
         if existing is None:
             raise ValueError("尚未建立索引，請先執行 index")
         if requested is None:
@@ -92,8 +101,8 @@ class AgentSession:
         if mode == 'chat' and knowledge and knowledge.get('commit') == revision:
             # Saved prose helps locate relevant evidence; it never creates read
             # ranges or bypasses the normal source/answer validation below.
-            reference = {key: knowledge[key] for key in ('commit', 'summary', 'claims', 'risks', 'features', 'source_hints', 'related_knowledge', 'partial') if key in knowledge}
-            question = load_prompt('chat-knowledge', knowledge=json.dumps(reference, ensure_ascii=False), question=question)
+            context = {key: knowledge[key] for key in ('commit', 'summary', 'claims', 'risks', 'features', 'source_hints', 'related_knowledge', 'partial') if key in knowledge}
+            question = load_prompt('chat-knowledge', knowledge=json.dumps(context, ensure_ascii=False), question=question)
         if progress:
             progress.begin(revision, log)
         backend = self.get_backend()
@@ -104,6 +113,8 @@ class AgentSession:
             if model:
                 validate_effort(reasoning_effort, model, self.list_models())
             options['reasoning_effort'] = reasoning_effort
+        offset = log.stat().st_size if log.exists() else 0
+        result = None
         try:
             with self.timings.measure('model', mode=mode, commit=revision, model=model,
                                       reasoning_effort=reasoning_effort, tokens=None) as timing:
@@ -139,7 +150,7 @@ class AgentSession:
                     add_features(snapshot, answer["features"])
                     snapshot["semantic_state"] = "complete"
                     store.save(snapshot, select=False)
-            return answer_result(answer, request, snapshot)
+            result = answer_result(answer, request, snapshot)
         except Exception:
             if mode != 'overview' or check_overview is not None:
                 raise
@@ -148,6 +159,18 @@ class AgentSession:
                 snapshot["semantic_state"] = "failed"
                 store.save(snapshot, select=False)
             raise
+        finally:
+            try:
+                receipts = read_receipts(log, offset)
+                if receipts:
+                    with Storage(self.database) as store:
+                        store.save_disclosures(disclosure_rows(receipts, root, mode, reference))
+            except Exception:
+                # Preserve the original model or validation failure during unwinding.
+                if result is not None:
+                    raise
+        result['sent'] = sent_items(receipts)
+        return result
 
     def close(self):
         if self.backend and hasattr(self.backend, "close"):
