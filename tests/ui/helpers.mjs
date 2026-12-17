@@ -20,26 +20,28 @@ export async function mockNodeExplanations(page, handler) {
   page.on('response', response => {
     if (/\/api\/(project|index|select-folder)$/.test(response.url()) && response.ok()) projectResponse = response;
   });
-  const saved = new Map();
-  await page.route('**/api/prepare', async route => {
-    const body = route.request().postDataJSON();
+  await page.route('**/api/explanations', async route => {
+    const { commit } = route.request().postDataJSON();
     const { project } = await projectResponse.json();
-    const pending = project.nodes.map(n => n.id).filter(id => !saved.has(id) && !body.exclude?.includes(id));
-    if (body.cached_only) return route.fulfill({ json: { answers: [...saved.values()], pending, next: pending } });
-    const answers = [], errors = [], attempted = pending.slice(0, 16);
-    for (const node of attempted) {
+    const answers = [];
+    for (const { id: node } of project.nodes) {
       await handler({
-        request: () => ({ postDataJSON: () => ({ ...body, node }) }),
-        fulfill: async result => {
-          if (result.status && result.status >= 400) errors.push({ node, error: result.json.error });
-          else answers.push({ node, answer: { commit: body.commit, ...result.json.answer } });
-        },
+        request: () => ({ postDataJSON: () => ({ commit, node }) }),
+        fulfill: ({ json }) => answers.push({ node, model: null, reasoning_effort: null, provenance: 'model',
+          ...json, answer: { commit, ...json.answer } }),
       });
     }
-    for (const item of answers) saved.set(item.node, item);
-    const next = pending.filter(id => !saved.has(id));
-    await route.fulfill({ json: { answers, errors, attempted, next, pending: pending.slice(attempted.length) } });
+    await route.fulfill({ json: { answers, total: project.nodes.length, pending: [] } });
   });
+}
+
+export async function generateIfMissing(page, container) {
+  const button = page.locator(container).getByRole('button', { name: '產生說明', exact: true });
+  if (await button.isVisible()) {
+    await button.click();
+    await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 300000 });
+    await expect(button).toBeHidden();
+  }
 }
 
 export async function selectModel(page, model, effort = '預設') {

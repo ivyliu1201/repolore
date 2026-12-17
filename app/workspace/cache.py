@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
 
-from app.agent.explanations import (PREPARATION_VERSION, PRODUCT_READING_VERSION, node_prompt,
+from app.agent.explanations import (EXPLANATION_VERSION, PRODUCT_READING_VERSION, node_prompt,
                                     reread_evidence, source_ranges, validate_explanations)
 from app.agent.prompt_loader import load_prompt
 from app.agent.schema import ANSWER_SCHEMA
@@ -76,8 +76,8 @@ class ExplanationCache:
             if paths == before:
                 break
         reading = {'product_reading_version': PRODUCT_READING_VERSION} if node['type'] == 'Feature' else {}
-        return {**reading, 'analysis': PREPARATION_VERSION, 'parser': PARSER_VERSION,
-                'prompt': hashlib.sha256((load_prompt('system') + '\n' + load_prompt('prepare')).encode()).hexdigest(),
+        return {**reading, 'analysis': EXPLANATION_VERSION, 'parser': PARSER_VERSION,
+                'prompt': hashlib.sha256((load_prompt('system') + '\n' + load_prompt('explain-node')).encode()).hexdigest(),
                 'node': {key: value for key, value in node.items() if key != 'commit'},
                 'sources': {path: source.snapshot['files'][path]['blob'] for path in sorted(paths)},
                 'relations': [{key: value for key, value in edge.items() if key != 'commit'} for edge in related]}

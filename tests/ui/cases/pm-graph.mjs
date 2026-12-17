@@ -64,7 +64,7 @@ test('PM-G06 method purpose is readable before opening from graph and search', a
   await expect(page.locator('#detailPanel')).toBeHidden();
   await expect(page.locator('.group-heading')).toContainText(['原始碼檔案', '函式']);
   const requests = [];
-  page.on('request', request => { if (/\/api\/(ask|explain|prepare|index)$/.test(request.url())) requests.push(request.url()); });
+  page.on('request', request => { if (/\/api\/(ask|explain|explanations|index)$/.test(request.url())) requests.push(request.url()); });
   await page.locator('#quickLocate').fill('畫面判斷');
   await expect(page.locator('#locateResults .locate-purpose')).toHaveText([purpose]);
   await expect(page.locator('#locateResults .locate-meta')).toContainText(method.path);
@@ -107,26 +107,30 @@ test('PM-G01 legacy feature offers a readable next step without promising a flow
   }
 });
 
-test('PM-G02 preparing feature gains flow guidance and truthful card labels when evidence arrives', async ({ page }) => {
+test('PM-G02 explicitly requested feature gains flow guidance and truthful card labels when evidence arrives', async ({ page }) => {
   const project = await indexedProject(page), feature = project.nodes.find(node => node.type === 'Feature');
   const claim = { text: '流程／讀取狀態後回傳 ready。', status: 'Verified', flow: true, kind: 'code', label: '程式來源已查證', evidence: [{ path: 'service.py', start: 1, end: 2 }] };
   const answer = { commit: project.commit, summary: '取得批次目前狀態。', reading: { version: 1, claims: [claim] }, evidence: claim.evidence, risks: [] };
   let release, waiting = false;
   const pending = new Promise(resolve => release = resolve);
   await page.route('**/api/project', route => route.fulfill({ json: { project } }));
-  await page.route('**/api/prepare', async route => {
-    if (route.request().postDataJSON().cached_only) {
-      return route.fulfill({ json: { answers: project.nodes.filter(node => node.id !== feature.id).map(node => ({ node: node.id, answer: { commit: project.commit, summary: '既有說明。' } })), next: [feature.id] } });
-    }
+  await page.route('**/api/explanations', route => route.fulfill({ json: {
+    answers: [], pending: project.nodes.map(node => node.id), total: project.nodes.length,
+  } }));
+  await page.route('**/api/explain', async route => {
+    expect(route.request().postDataJSON().node).toBe(feature.id);
     waiting = true;
     await pending;
-    await route.fulfill({ json: { answers: [{ node: feature.id, answer }], attempted: [feature.id], next: [] } });
+    await route.fulfill({ json: { answer } });
   });
   await page.goto('/');
   try {
-    await expect.poll(() => waiting).toBe(true);
     await page.getByRole('button', { name: feature.name, exact: true }).click();
-    await expect(page.locator('#featureFlow')).toContainText('正在準備或等待目前回合完成');
+    await expect(page.locator('#featureFlow')).toContainText('尚未產生說明');
+    expect(waiting).toBe(false);
+    await page.getByRole('button', { name: '產生說明', exact: true }).click();
+    await expect.poll(() => waiting).toBe(true);
+    await expect(page.locator('#featureFlow')).toContainText('正在產生說明');
     await expect(page.locator('#featureFlow ol')).toHaveCount(0);
     await expect(page.locator('#featureFlow .flow-ask')).toBeEnabled();
     await expect(page.locator('#featureFlow .feature-sources')).toBeVisible();
@@ -144,7 +148,7 @@ test('PM-G02 preparing feature gains flow guidance and truthful card labels when
   await expect(page.locator('#detailTitle')).toHaveText('batch_status');
 });
 
-test('PM-G03 prepared explanation without flow evidence states its limit without inventing steps', async ({ page }) => {
+test('PM-G03 cached explanation without flow evidence states its limit without inventing steps', async ({ page }) => {
   const project = await indexedProject(page), feature = project.nodes.find(node => node.type === 'Feature');
   let refreshes = 0;
   await mockNodeExplanations(page, route => {

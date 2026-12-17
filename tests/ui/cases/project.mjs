@@ -50,7 +50,7 @@ test('P17 product overview keeps purpose visible while detail and technology sta
   await expect(page.locator('.user-question')).toHaveCount(0);
 });
 
-for (const stage of ['index', 'prepare', 'ask']) {
+for (const stage of ['index', 'explanations', 'ask']) {
   for (const action of ['leave', 'select']) {
     test(`R13 ${action} remains available during ${stage} and discards delayed results`, async ({ page }) => {
       const project = await indexedProject(page), errors = [];
@@ -59,10 +59,10 @@ for (const stage of ['index', 'prepare', 'ask']) {
       const entered = new Promise(resolve => blocked = resolve);
       const gate = new Promise(resolve => release = resolve);
       if (stage === 'index') await page.route('**/api/project', route => route.fulfill({ json: { project: { ...project, needs_index: true } } }));
-      if (stage !== 'prepare') await mockNodeExplanations(page, route => route.fulfill({ json: { answer: { summary: '已保存說明', evidence: [], risks: [] } } }));
+      if (stage !== 'explanations') await mockNodeExplanations(page, route => route.fulfill({ json: { answer: { summary: '已保存說明', evidence: [], risks: [] } } }));
       await page.route(`**/api/${stage}`, async route => {
         calls++; blocked(); await gate;
-        await route.fulfill({ json: { project: { ...project, name: '不得顯示的舊結果' }, answers: [], errors: [], pending: [], answer: { summary: '過期回答', evidence: [], risks: [] } } }).catch(() => {});
+        await route.fulfill({ json: { project: { ...project, name: '不得顯示的舊結果' }, answers: [{ node: project.nodes[0].id, answer: { commit: project.commit, summary: '過期說明' } }], total: project.nodes.length, pending: [], answer: { summary: '過期回答', evidence: [], risks: [] } } }).catch(() => {});
       });
       await page.goto('/');
       if (stage === 'ask') {
@@ -72,8 +72,7 @@ for (const stage of ['index', 'prepare', 'ask']) {
         await page.locator('#questionInput').press('Enter');
       }
       await entered;
-      if (stage === 'prepare') await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
-      else await expect(page.locator('#statusLine')).toHaveClass(/busy/);
+      await expect(page.locator('#statusLine')).toHaveClass(/busy/);
       await expect(page.locator('#folderButton')).toBeEnabled();
       await expect(page.locator('#leaveButton')).toBeEnabled();
       // Keep the next project's load pending, so an old finally cannot unlock it.

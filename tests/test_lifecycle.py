@@ -17,88 +17,18 @@ from app.web_bridge import DockerProject
 from app.workspace.coordinator import Workspace
 from app.workspace.http import create_server
 from app.workspace.project import WebProject
-from tests.test_explanation_batches import PreparationBackend
+from tests.support.fake_backend import Backend
 from tests.test_models import ModelBackend
 from tests.test_web import prepare
 from tests.test_workspace_cancel import BlockingWorker
 
 
-def test_question_interrupts_preparation_and_resumes_only_missing_nodes(repository):
-    repo, database, write, commit, _ = repository
-    write('service.py', "def batch_status():\n    return 'ready'\n")
-    revision = commit()
-    started, interrupted = threading.Event(), threading.Event()
-    order = []
-
-    class Background(PreparationBackend):
-        def run(self, mode, question, tools, **options):
-            if mode != 'prepare':
-                return super().run(mode, question, tools, **options)
-            targets = [n['type'] for n in json.loads(question)['nodes']]
-            if 'Symbol' in targets and not started.is_set():
-                order.append('preparing')
-                started.set()
-                assert interrupted.wait(15)
-                order.append('interrupted')
-                raise RuntimeError('Model interrupted')
-            order.extend(targets)
-            return super().run(mode, question, tools, **options)
-
-        def close(self):
-            if started.is_set():
-                interrupted.set()
-
-    class Foreground(ModelBackend):
-        def run(self, mode, question, tools, **options):
-            if mode == 'chat':
-                order.append('chat')
-            return super().run(mode, question, tools, **options)
-
-    project = WebProject(repo, database, Foreground(), preparation_backend_factory=Background)
-    request = {'action': 'prepare', 'commit': revision}
-    cached = {**request, 'cached_only': True}
-    with closing(Workspace(factory=lambda _: project)) as workspace, ThreadPoolExecutor() as pool:
-        workspace.open_project(repo)
-        nodes = workspace.execute({'action': 'index'})['project']['nodes']
-        feature = next(n['id'] for n in nodes if n['type'] == 'Feature')
-        symbol = next(n['id'] for n in nodes if n['type'] == 'Symbol')
-        # One group can publish the feature while the selected method is blocked.
-        turn = pool.submit(workspace.execute, {**request, 'priority_node': symbol})
-        try:
-            assert started.wait(5)
-            deadline = time.monotonic() + 5
-            while True:
-                saved = {item['node']: item['answer'] for item in project.dispatch(cached)['answers']}
-                if feature in saved:
-                    break
-                assert time.monotonic() < deadline, 'Completed group was not published'
-                time.sleep(.05)
-            assert not turn.done()
-            question = pool.submit(workspace.execute, {'action': 'ask', 'question': 'What is ready?'})
-            result = turn.result(timeout=5)
-            assert result['interrupted'] and not result['errors']
-            assert symbol in result['pending'] and feature not in result['pending']
-            assert question.result(timeout=5)['status'] == 'complete'
-        finally:
-            interrupted.set()
-        resumed = workspace.execute(request)
-        assert not resumed['errors'] and not resumed['pending']
-        assert sorted(order[:2]) == ['Feature', 'preparing']
-        assert order[2:] == ['interrupted', 'chat', 'Symbol']
-
-    with closing(WebProject(repo, database, ModelBackend())) as reopened:
-        final = reopened.dispatch(cached)
-        answers = {item['node']: item['answer'] for item in final['answers']}
-        assert not final['pending'] and set(answers) == {n['id'] for n in nodes}
-        assert answers[feature] == saved[feature]
-
-
-@pytest.mark.parametrize('action', ['ask', 'prepare'])
+@pytest.mark.parametrize('action', ['ask', 'explain'])
 def test_live_reads_are_pinned_and_do_not_change_running_work(repository, action):
     entered, release = threading.Event(), threading.Event()
-    mode = 'chat' if action == 'ask' else 'prepare'
+    mode = 'chat' if action == 'ask' else 'explain'
 
-    class SlowBackend(PreparationBackend):
+    class SlowBackend(Backend):
         def run(self, current, question, tools, **options):
             if current == mode:
                 entered.set()
@@ -109,11 +39,13 @@ def test_live_reads_are_pinned_and_do_not_change_running_work(repository, action
     project, revision = prepare(repository, backend)
     with closing(Workspace(factory=lambda _: project)) as workspace, ThreadPoolExecutor() as pool:
         workspace.open_project(repository[0])
-        workspace.execute({'action': 'index'})
+        nodes = workspace.execute({'action': 'index'})['project']['nodes']
         repository[2]('service.py', "def batch_status():\n    return 'uncommitted'\n")
         request = {'action': action, 'commit': revision}
         if action == 'ask':
             request.update(question='Current status?', message_id='running')
+        else:
+            request['node'] = next(n['id'] for n in nodes if n['type'] == 'Symbol')
         running = pool.submit(workspace.execute, request)
         try:
             assert entered.wait(5)
@@ -144,11 +76,12 @@ def test_live_reads_are_pinned_and_do_not_change_running_work(repository, action
             messages = workspace.execute({'action': 'conversation'})['conversation']['messages']
             assert [(m['id'], m['status']) for m in messages] == [('running', 'complete')]
         else:
-            assert result['answers'] and not result['errors']
+            assert result['answer']['commit'] == revision and result['answer']['summary']
+            assert result['answer']['evidence'][0]['path'] == 'service.py'
         assert sum(call[0] == mode for call in backend.calls) == 1
 
 
-@pytest.mark.parametrize('action', ['prepare', 'ask'])
+@pytest.mark.parametrize('action', ['explain', 'ask'])
 @pytest.mark.parametrize('navigation', ['leave', 'select'])
 def test_navigation_rejects_late_work_and_stale_preparation(repository, tmp_path, action, navigation):
     repo, _, write, commit, _ = repository
@@ -191,7 +124,7 @@ def test_navigation_rejects_late_work_and_stale_preparation(repository, tmp_path
         with pytest.raises(RuntimeError, match='取消'):
             running.result(timeout=5)
         with pytest.raises(RuntimeError, match='取消|切換'):
-            workspace.execute({'action': 'prepare', 'commit': 'old', 'expected_session': session})
+            workspace.execute({'action': 'explain', 'commit': 'old', 'expected_session': session})
         # GET observes the selected project without refreshing it from the worker.
         with create_server(0, workspace) as server:
             server.timeout = 5

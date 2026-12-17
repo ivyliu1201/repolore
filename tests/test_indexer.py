@@ -47,7 +47,7 @@ def test_python_declaration_upgrade_preserves_graph_overview_and_explanation_cac
         }
         assert [reopened.dispatch(request) for request in requests] == explanations
         assert not any(item.get('needs_style_refresh') for item in
-                       reopened.dispatch({'action': 'prepare', 'commit': revision, 'cached_only': True})['answers'])
+                       reopened.dispatch({'action': 'explanations', 'commit': revision})['answers'])
         assert len(backend.calls) == calls
         reopened.dispatch({'action': 'index'})
         assert len(backend.calls) == calls

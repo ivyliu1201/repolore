@@ -1,5 +1,5 @@
 import { test, expect } from '../runtime.mjs';
-import { projectAction, mockNodeExplanations, selectModel } from '../helpers.mjs';
+import { projectAction, indexedProject, selectModel } from '../helpers.mjs';
 
 test('E01 cascading selection commits atomically, cancels, and supports keyboard and narrow layouts', async ({ page }, info) => {
   await page.goto('/');
@@ -45,21 +45,32 @@ test('E01 cascading selection commits atomically, cancels, and supports keyboard
   await expect(trigger).toHaveText('測試模型 B · 預設 ▾');
 });
 
-test('E02 automatic explanations keep their initial model and effort throughout the batch', async ({ page }) => {
+test('E02 each explicit explanation uses the model and effort selected when sent', async ({ page }) => {
   const requests = []; let release;
   const first = new Promise(resolve => release = resolve);
-  await mockNodeExplanations(page, async route => {
+  const project = await indexedProject(page);
+  await page.route('**/api/explanations', route => route.fulfill({ json: {
+    answers: [], pending: project.nodes.map(node => node.id), total: project.nodes.length,
+  } }));
+  await page.route('**/api/explain', async route => {
     const body = route.request().postDataJSON(); requests.push(body);
     if (requests.length === 1) await first;
-    await route.fulfill({ json: { answer: { commit: body.commit, summary: '批次固定設定', evidence: [], risks: [] } } });
+    await route.fulfill({ json: { answer: { commit: body.commit, summary: '單次模型設定', evidence: [], risks: [] } } });
   });
   await page.goto('/');
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
+  await page.getByRole('button', { name: 'Batch status', exact: true }).click();
+  await selectModel(page, '測試模型 A', '低');
+  expect(requests).toHaveLength(0);
+  await page.getByRole('button', { name: '產生說明', exact: true }).click();
   await expect.poll(() => requests.length).toBe(1);
   try { await selectModel(page, '測試模型 B', '高'); } finally { release(); }
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  expect(requests.length).toBeGreaterThan(1);
-  expect(requests.every(r => r.model === requests[0].model && r.reasoning_effort === requests[0].reasoning_effort)).toBe(true);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({ model: 'synthetic-a', reasoning_effort: 'low' });
+  await page.locator('#featureFlow .flow-refresh').click();
+  await expect.poll(() => requests.length).toBe(2);
+  expect(requests[1]).toMatchObject({ model: 'synthetic-b', reasoning_effort: 'high', refresh: true });
   await expect(page.locator('#modelSelect')).toHaveText('測試模型 B · 高 ▾');
 });
 

@@ -5,7 +5,7 @@ from pathlib import Path
 import threading
 from app.settings import resolve_model
 from .models import list_models, validate_effort
-from .schema import ANSWER_SCHEMA, PREPARATION_SCHEMA
+from .schema import ANSWER_SCHEMA
 from .prompt_loader import INSTRUCTIONS
 from .runtime_policy import runtime_config, toml_value, validate_thread
 
@@ -138,14 +138,13 @@ class CodexBackend:
         instruction = "Use only this commit. Verify every citation using read_source."
         if mode in {'chat', 'analyze'}:
             instruction += (" Read every cited range with read_source during this turn, even if the same commit "
-                            "or source appeared in earlier conversation or preparation turns. Prior conversation "
+                            "or source appeared in earlier conversation turns. Prior conversation "
                             "is context, not a current source-read record; reopening may discard those records.")
         prompt = json.dumps({"mode": mode, "question": question, "commit": tools.revision,
                              "instruction": instruction}, ensure_ascii=False)
         if self.on_model:
             self.on_model(model or self.model)
-        schema = PREPARATION_SCHEMA if mode == 'prepare' else ANSWER_SCHEMA
-        result = self.thread.run(prompt, output_schema=schema, model=model or self.model,
+        result = self.thread.run(prompt, output_schema=ANSWER_SCHEMA, model=model or self.model,
                                  effort=reasoning_effort if reasoning_effort is not None else self.default_effort)
         self.thread_id = self.thread.id
         for item in result.items:

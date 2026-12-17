@@ -78,7 +78,7 @@ test('Graph groups identify actual declarations and explain verified relation di
   expect(graph.edges).toEqual(edges.slice(0, -3));
   expect({ feature, nodes, edges }).toEqual(original);
 });
-import { projectAction, mockNodeExplanations, indexedProject, expandGroups } from '../helpers.mjs';
+import { generateIfMissing, projectAction, mockNodeExplanations, indexedProject, expandGroups } from '../helpers.mjs';
 
 test('A supported flow reveals secondary functions inside the same declaration group', async ({ page }) => {
   const project = await indexedProject(page);
@@ -157,7 +157,7 @@ test('A07 A08 feature focus and exact local lookup reveal methods without model 
   await page.getByRole('button', {name:'Batch status',exact:true}).click();
   await expect(page.locator('.graph-node.feature')).toHaveCount(1);
   const calls=[];
-  page.on('request', r => { if (/\/api\/(ask|explain|prepare|index)$/.test(r.url())) calls.push(r.url()); });
+  page.on('request', r => { if (/\/api\/(ask|explain|explanations|index)$/.test(r.url())) calls.push(r.url()); });
   await page.locator('#quickLocate').fill('batch_status');
   await expect(page.locator('#locateResults')).toContainText('service.py');
   await page.locator('#quickLocate').press('ArrowDown');
@@ -395,6 +395,7 @@ test('S01 S02 S03 S04 progressive graph and explanation dialog', async ({ page }
   await expect(page.locator('.graph-node.file')).toHaveCount(8);
   await expect(page.locator('.graph-node.method')).toHaveCount(9);
   await expect(page.locator('.graph-node.test')).toHaveCount(0);
+  await generateIfMissing(page, '#detailPanel');
   for (const heading of ['這個方法是什麼', '資料輸入', '資料輸出', '處理流程']) await expect(method.locator('#nodeExplanation')).toContainText(heading);
   await expect(method.locator('.method-contract > summary')).toBeVisible();
   await expect(method.getByText('無輸入參數。', { exact: true })).toBeHidden();

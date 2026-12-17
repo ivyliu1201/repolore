@@ -30,9 +30,6 @@ class BlockingWorker:
     def is_alive(self):
         return not self.closed
 
-    def yield_preparation(self):
-        pass
-
     def close(self):
         self.closed = True
         self.release.set()
@@ -187,7 +184,8 @@ def test_http_leave_cancels_parallel_index_and_never_returns_old_project(reposit
         workspace.close()
 
 
-def test_question_waits_for_current_preparation_and_precedes_next_turn(repository):
+@pytest.mark.parametrize('active', ['explain', 'index'])
+def test_question_waits_for_current_analysis(repository, active):
     import time
     workspace, workers = workspace_fixture(repository)
     worker = workers[0]
@@ -196,7 +194,7 @@ def test_question_waits_for_current_preparation_and_precedes_next_turn(repositor
     def dispatch(request):
         action = request['action']
         order.append(action)
-        if action == 'prepare' and not entered.is_set():
+        if action == active and not entered.is_set():
             entered.set()
             assert release.wait(5)
         elif action == 'ask':
@@ -209,7 +207,7 @@ def test_question_waits_for_current_preparation_and_precedes_next_turn(repositor
     outcomes = []
     def execute(action):
         outcomes.append(workspace.execute({'action': action, 'question': 'Explain current source'}))
-    first = threading.Thread(target=execute, args=('prepare',)); first.start()
+    first = threading.Thread(target=execute, args=(active,)); first.start()
     assert entered.wait(2)
     question = threading.Thread(target=execute, args=('ask',)); question.start()
     deadline = time.monotonic() + 2
@@ -224,14 +222,43 @@ def test_question_waits_for_current_preparation_and_precedes_next_turn(repositor
     assert workspace.execute({'action': 'source'})['text'] == 'fixed commit source'
     with pytest.raises(RuntimeError, match='已有問題'):
         workspace.execute({'action': 'ask', 'question': 'Another question'})
-    following = threading.Thread(target=execute, args=('prepare',)); following.start()
+    assert not question_entered.is_set()
+    assert queued['work']['action'] == active
+    with pytest.raises(RuntimeError, match='目前操作尚未完成'):
+        workspace.execute({'action': 'explanations', 'commit': 'current'})
     release.set()
     assert question_entered.wait(2)
-    assert order == ['prepare', 'ask']
+    assert order == [active, 'ask']
+    assert not workspace.execute({'action': 'conversation'})['work']['queued']
+    with pytest.raises(RuntimeError, match='目前操作尚未完成'):
+        workspace.execute({'action': active})
     question_release.set()
-    for thread in (first, question, following):
+    for thread in (first, question):
         thread.join(3)
         assert not thread.is_alive()
-    assert order == ['prepare', 'ask', 'prepare']
-    assert len(outcomes) == 3
+    assert order == [active, 'ask']
+    assert len(outcomes) == 2
     workspace.close()
+
+
+def test_question_timeout_releases_queue_for_retry(repository, monkeypatch):
+    from app.workspace import coordinator
+
+    workspace, workers = workspace_fixture(repository)
+    worker = workers[0]
+    thread, outcome = start_index(workspace, worker)
+    try:
+        with monkeypatch.context() as patch:
+            clock = iter([0, 241])
+            patch.setattr(coordinator, 'monotonic', lambda: next(clock))
+            with pytest.raises(RuntimeError, match='等待目前模型回合逾時'):
+                workspace.execute({'action': 'ask', 'question': 'Wait for index'})
+        assert not workspace.waiting_question and workspace.question is None
+        worker.release.set()
+        thread.join(3)
+        assert not thread.is_alive() and outcome
+        workspace.execute({'action': 'ask', 'question': 'Wait for index'})
+        assert worker.calls == ['project', 'index', 'ask']
+    finally:
+        workspace.close()
+        thread.join(3)

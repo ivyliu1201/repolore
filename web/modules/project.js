@@ -14,7 +14,6 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     return [...paths].map(fileNode).filter(Boolean);
   }
   function applyProject(project) {
-    const preparationStatus = $('#cacheState').textContent;
     const changedProject = project?.path !== state.project?.path;
     const oldCommit = state.project?.commit;
     if (state.screen === 'map') state.mapScroll = [viewport.scrollLeft, viewport.scrollTop];
@@ -33,8 +32,9 @@ export function createProject({ state, viewport, renderConversation, renderDetai
       state.mapViews.clear(); state.expandedGroups.clear();
     }
     if (changedProject || !project) resetModels();
-    if (changedProject || changedVersion || !project) { state.answerLocation = null; state.preparationResumeAt = 0; }
     if (changedProject || changedVersion || !project) {
+      state.answerLocation = null;
+      state.explanationStates.clear();
       $('#mapPage').classList.remove('show-overview-graph');
       $('#toggleCatalogGraph').textContent = '查看關係圖'; $('#toggleCatalogGraph').setAttribute('aria-pressed', 'false');
       $('#quickLocate').value = ''; $('#quickLocate').setAttribute('aria-expanded', 'false'); $('#locateResults').hidden = true;
@@ -88,11 +88,6 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     const coverage = project?.coverage;
     $('#languages').replaceChildren(...(coverage?.languages || []).map(language => textElement('span', '解析語言 · ' + language)));
     $('#cacheState').textContent = !project?.commit ? '尚未索引' : project.head !== project.commit ? '顯示保存版本 · 待更新至 ' + project.head.slice(0, 12) : project.needs_index ? '目前版本 · 部分分析待完成' : '目前版本 · 可重用快取';
-    if (project?.commit && !project.needs_index && !changedProject && oldCommit === project.commit) {
-      const complete = project.nodes.filter(node => state.explanations.has(project.commit + ':' + node.id)).length;
-      if (complete === project.nodes.length) $('#cacheState').textContent = '說明快取 ' + complete + ' / ' + complete + ' · 快取齊全';
-      else if (state.preparing) $('#cacheState').textContent = preparationStatus;
-    }
     $('#coverageNotice').textContent = !project?.commit ? '' : coverage?.errors.length || coverage?.excluded.some(item => /\.(vue|py|java|[cm]?[jt]sx?)$/i.test(item.path)) ? '功能辨識不完整：部分程式未納入分析。' : project?.needs_index || coverage?.state === 'partial' || coverage?.semantic_state === 'failed' ? '分析尚未完整或版本待更新，請查看分析狀態。' : '';
     const hasLimitations = Boolean($('#coverageNotice').textContent || productRisks.length);
     $('#overviewLimitations').hidden = !hasLimitations;

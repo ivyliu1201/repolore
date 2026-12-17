@@ -17,13 +17,18 @@ def test_only_product_modules_are_served():
     thread.start()
     base = f'http://127.0.0.1:{server.server_port}'
     try:
+        request = Request(base + '/api/prepare', data=b'{}', headers={
+            'Content-Type': 'application/json', 'X-PUA-Request': '1'})
+        with pytest.raises(HTTPError) as error:
+            urlopen(request)
+        assert error.value.code == 404
         for module in ('api', 'dom', 'formatting', 'project', 'graph', 'details', 'source', 'chat',
-                       'models', 'preparation', 'graph-data'):
+                       'models', 'graph-data'):
             with urlopen(base + '/modules/' + module + '.js') as response:
                 assert response.headers['Content-Type'].startswith('text/javascript')
                 assert 'export ' in response.read().decode('utf-8')
         for path in ('/modules/', '/modules/../app.js', '/modules/%2e%2e/spec.md', '/modules/unknown.js',
-                     '/spec.md', '/app/workspace/http.py'):
+                     '/modules/preparation.js', '/spec.md', '/app/workspace/http.py'):
             with pytest.raises(HTTPError) as error:
                 urlopen(base + path)
             assert error.value.code == 404
@@ -37,7 +42,7 @@ def prepare(repository, backend=None, *, backend_factory=None):
     repo, database, write, commit, git = repository
     write('service.py', "def batch_status():\n    return 'ready'\n")
     sha = commit()
-    return WebProject(repo, database, backend or Backend(), preparation_backend_factory=backend_factory), sha
+    return WebProject(repo, database, backend or Backend(), backend_factory=backend_factory), sha
 
 
 def test_web_index_is_real_and_source_is_pinned(repository):
@@ -298,7 +303,7 @@ def test_old_overview_reading_upgrade_preserves_feature_identity_and_warm_cache(
         assert [n['id'] for n in upgraded['nodes']] == [n['id'] for n in original['nodes']]
         assert upgraded['edges'] == original['edges']
         assert [reopened.dispatch(request) for request in explanation_requests] == explanations
-        cached = reopened.dispatch({'action': 'prepare', 'commit': sha, 'cached_only': True})
+        cached = reopened.dispatch({'action': 'explanations', 'commit': sha})
         assert all(not item.get('needs_style_refresh') for item in cached['answers'])
         assert reopened.dispatch({'action': 'index'})['project']['overview'] == upgraded['overview']
         assert len(backend.calls) == 1
@@ -481,6 +486,11 @@ def test_http_picker_cancel_invalid_folder_index_and_committed_source(repository
         assert rejected.value.code == 403
         indexed = request('/api/index', {})['project']
         assert indexed['commit'] == sha and indexed['nodes']
+        with pytest.raises(HTTPError) as stale:
+            request('/api/explanations', {'commit': sha}, **{'X-PUA-Session': selected['session_id']})
+        assert stale.value.code == 409
+        cached = request('/api/explanations', {'commit': sha}, **{'X-PUA-Session': indexed['session_id']})
+        assert cached['total'] == len(indexed['nodes']) and cached['pending']
         write('service.py', "def batch_status():\n    return 'uncommitted'\n")
         source = request(f'/api/source?commit={sha}&path=service.py&start=1&end=2')
         assert "'ready'" in source['text']
@@ -491,6 +501,9 @@ def test_http_picker_cancel_invalid_folder_index_and_committed_source(repository
         symbol = next(n for n in indexed['nodes'] if n['type'] == 'Symbol')
         explanation = request('/api/explain', {'node': symbol['id'], 'commit': sha})
         assert explanation['answer']['commit'] == sha
+        loaded = request('/api/explanations', {'commit': sha})
+        assert symbol['id'] in cached['pending'] and symbol['id'] not in loaded['pending']
+        assert next(item['answer'] for item in loaded['answers'] if item['node'] == symbol['id']) == explanation['answer']
         with pytest.raises(HTTPError) as rejected:
             request('/api/leave', {}, Origin='http://another.example')
         assert rejected.value.code == 403

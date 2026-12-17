@@ -1,4 +1,4 @@
-﻿"""Real preparation, warm cache and incremental evidence on existing language fixtures."""
+﻿"""Explicit node explanations, warm cache and incremental evidence on existing language fixtures."""
 from contextlib import contextmanager
 import json
 from pathlib import Path
@@ -45,27 +45,29 @@ def run():
                     revision = current['commit']
                     with Storage(database) as store:
                         source_bytes = sum(item['size'] for item in store.snapshot(str(repo.resolve()), revision)['files'].values())
-                    cached = project.dispatch({'action': 'prepare', 'commit': revision, 'cached_only': True})
-                    complete = {item['node']: item for item in cached['answers']}
-                    errors = []
-                    while len(complete) < len(current['nodes']) and monotonic() - started < 600:
-                        result = project.dispatch({'action': 'prepare', 'commit': revision})
-                        errors.extend(result['errors'])
-                        complete.update((item['node'], item) for item in result['answers'])
-                        if errors or not result['attempted']:
-                            break
+                    request = {'action': 'explanations', 'commit': revision}
+                    cached = project.dispatch(request)
+                    if phase != 'warm':
+                        for node in current['nodes']:
+                            if node['type'] != 'File' and node['id'] in cached['pending']:
+                                project.dispatch({'action': 'explain', 'node': node['id'], 'commit': revision})
+                        # Load derived files before requesting files without member explanations.
+                        for node_id in project.dispatch(request)['pending']:
+                            project.dispatch({'action': 'explain', 'node': node_id, 'commit': revision})
+                    loaded = project.dispatch(request)
+                    complete = {item['node']: item for item in loaded['answers']}
                     seconds = monotonic() - started
                     timing = [json.loads(line) for line in project.session.timings.path.read_text().splitlines()]
                     calls = sum(item['stage'] == 'model' for item in timing) - before
                     record = {'language': language, 'phase': phase, 'commit': revision, 'seconds': seconds,
                               'nodes': len(current['nodes']), 'files': len(current['files']), 'bytes': source_bytes, 'completed': len(complete),
-                              'model_calls': calls, 'reused': len(cached['answers']), 'errors': errors,
+                              'model_calls': calls, 'reused': len(cached['answers']), 'pending': loaded['pending'],
                               'source_clean': git('status', '--porcelain') == '',
                               'answers': list(complete.values())}
                     results.append(record)
                     (output / (language + '.json')).write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding='utf-8')
                     print(json.dumps({k: v for k, v in record.items() if k != 'answers'}), flush=True)
-                    assert not errors and len(complete) == len(current['nodes'])
+                    assert not loaded['pending'] and set(complete) == {n['id'] for n in current['nodes']}
                     assert all(item['answer']['commit'] == revision and item['answer']['summary'] for item in complete.values())
                     assert record['source_clean']
                     if phase == 'warm':

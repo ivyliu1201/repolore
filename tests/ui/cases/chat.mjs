@@ -107,7 +107,6 @@ test('P22 three-step follow-up keeps three actions and risk visible with support
 
 test('U04 numbered recommendations render one continuous sequence and retain subitems', async ({ page }, info) => {
   await indexedProject(page);
-  await mockNodeExplanations(page, route => route.fulfill({ json: { answer: { summary: '已準備。', evidence: [], risks: [] } } }));
   await page.route('**/api/ask', async route => {
     const response = await route.fetch(), result = await response.json();
     result.answer.recommendations = ['1. 調整 **service.py**。\n\n- 保留錯誤處理。', '2. 更新 `test_service.py`。', '更新 README.md。', '1. 確認第一個入口。\n2. 確認第二個入口。'];
@@ -334,4 +333,34 @@ test('T07 R14 R15 R19 composition, duplicate prevention, retry and reading posit
   expect((await input.boundingBox()).y + (await input.boundingBox()).height).toBeLessThan(page.viewportSize().height);
   await page.screenshot({ path: info.outputPath('chat.png'), fullPage: true });
   await input.fill('短'); expect((await input.boundingBox()).height).toBeLessThanOrEqual(48);
+});
+
+test('B04 B05 queued question follows remote status and a follow-up can start immediately', async ({ page }) => {
+  const project = await indexedProject(page);
+  await page.goto('/');
+  await expect(page.locator('.send-button')).toBeEnabled();
+  await page.locator('[data-screen="question"]').click();
+  let queued = true, release;
+  const gate = new Promise(resolve => release = resolve);
+  await page.route('**/api/conversation', route => route.fulfill({ json: {
+    conversation: { messages: [] }, work: { alive: true, queued, action: queued ? 'explain' : 'ask' },
+  } }));
+  await page.route('**/api/ask', async route => {
+    await gate;
+    await route.fulfill({ json: { answer: { commit: project.commit, summary: '問題已回答。', claims: [], risks: [], recommendations: [] },
+      project, message_id: route.request().postDataJSON().message_id, model: 'synthetic-a', status: 'complete' } });
+  });
+  const input = page.locator('#questionInput');
+  await input.fill('如何查詢狀態？');
+  await input.press('Enter');
+  try {
+    await expect(page.locator('.pending-answer')).toContainText('等待目前分析完成');
+    queued = false;
+    await expect(page.locator('.pending-answer')).toContainText('等待查證進度回報');
+  } finally { release(); }
+  await expect(page.locator('.answer-summary').last()).toContainText('問題已回答');
+  await input.fill('立即追問');
+  await input.press('Enter');
+  await expect(page.locator('.answer-summary')).toHaveCount(2);
+  await expect(page.locator('.pending-answer')).toHaveCount(0);
 });

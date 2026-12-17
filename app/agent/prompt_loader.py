@@ -8,7 +8,6 @@ PROMPTS = {
     'overview-cli': 'tasks/overview-cli.md',
     'overview-web': 'tasks/overview-web.md',
     'explain-node': 'tasks/explain-node.md',
-    'prepare': 'tasks/prepare.md',
     'chat-context': 'tasks/chat-context.md',
     'chat-knowledge': 'tasks/chat-knowledge.md',
     'repair-candidates': 'tasks/repair-candidates.md',

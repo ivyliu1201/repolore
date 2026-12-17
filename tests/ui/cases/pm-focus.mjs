@@ -13,26 +13,29 @@ test('a feature awaiting plain-language copy leads with its catalog purpose and 
   let release, started = false;
   const waiting = new Promise(resolve => { release = resolve; });
   await page.route('**/api/project', route => route.fulfill({ json: { project } }));
-  await page.route('**/api/prepare', async route => {
-    if (route.request().postDataJSON().cached_only) return route.fulfill({ json: {
+  await page.route('**/api/explanations', route => route.fulfill({ json: {
       answers: project.nodes.map(node => node.id === feature.id
         ? { node: node.id, answer: old, needs_style_refresh: true }
         : { node: node.id, answer: { commit: project.commit, summary: node.name } }),
-      next: [feature.id], pending: [feature.id],
-    } });
+      total: project.nodes.length, pending: [feature.id],
+    } }));
+  await page.route('**/api/explain', async route => {
+    expect(route.request().postDataJSON().refresh).toBe(true);
     started = true; await waiting;
     const summary = '把同一天的幾筆收支一起記下來。';
-    return route.fulfill({ json: { answers: [{ node: feature.id, answer: {
+    return route.fulfill({ json: { answer: {
       commit: project.commit, summary, risks: [risk], evidence, claims: [{ text: summary, kind: 'code', status: 'Verified', evidence }],
-    } }], attempted: [feature.id], pending: [], next: [] } });
+    } } });
   });
   await page.goto('/');
   try {
-    await expect.poll(() => started).toBe(true);
     await page.locator('#featureCatalog').getByRole('button', { name: feature.name, exact: true }).click();
     await expect(page.locator('#featureDescription')).toHaveText(feature.description);
     await expect(page.locator('.feature-risks')).toContainText(risk);
-    await expect(page.locator('#featureFlow .feature-reading-status')).toHaveText('正在整理白話說明。');
+    expect(started).toBe(false);
+    await page.locator('#featureFlow .flow-refresh').click();
+    await expect.poll(() => started).toBe(true);
+    await expect(page.locator('#featureFlow .feature-reading-status')).toContainText('更新中');
     const prior = page.locator('#featureFlow .feature-supporting');
     await expect(prior.getByText(oldSummary, { exact: true })).toBeHidden();
     await prior.locator(':scope > summary').press('Enter');
@@ -177,7 +180,7 @@ test('PM16 narrow feature reading expands implementation graph only when request
   await expect(page.locator('.graph-node.selected')).toContainText('batch_status');
 });
 
-test('PM11 initial preparation does not present an empty graph or failure warning', async ({page}) => {
+test('PM11 initial indexing does not present an empty graph or failure warning', async ({page}) => {
   const project=await indexedProject(page);
   await page.route('**/api/project',route=>route.fulfill({json:{project:{...project,commit:null,nodes:[],edges:[],overview:null,coverage:null,needs_index:true}}}));
   let release; const gate=new Promise(resolve=>release=resolve);

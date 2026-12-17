@@ -1,14 +1,13 @@
-"""Bound related explanation work and retain individually validated answers."""
+"""Build and validate node explanations against the indexed snapshot."""
 import json
 
 from .prompt_loader import load_prompt
 from .validation import validate_answer
 
 
-PREPARATION_VERSION = 'source-groups-6-reading'
+EXPLANATION_VERSION = 'single-node-7-reading'
 # Bump only when previously generated introductions need a new presentation.
 PRODUCT_READING_VERSION = 2
-MAX_PREPARATION_NODES = 16
 
 
 def is_method(node):
@@ -34,71 +33,6 @@ def source_ranges(node, snapshot):
     else:
         return node.get('evidence') or [{'path': node['path'], 'start': node['line'], 'end': node['end_line']}]
     return [{'path': path, 'start': 1, 'end': snapshot['files'][path]['line_count']} for path in paths]
-
-
-def within_budget(nodes, snapshot, max_lines, max_bytes):
-    ranges = {}
-    for node in nodes:
-        for item in source_ranges(node, snapshot):
-            ranges.setdefault(item['path'], []).append((item['start'], item['end']))
-    lines, size = 0, 0
-    for path, spans in ranges.items():
-        covered, count = 0, 0
-        for start, end in sorted(spans):
-            count += max(0, end - max(covered, start - 1))
-            covered = max(covered, end)
-        lines += count
-        file = snapshot['files'][path]
-        size += file['size'] * count / max(1, file['line_count'])
-    return lines <= max_lines and size <= max_bytes
-
-
-def preparation_batch(nodes, snapshot, priority_node=None):
-    # Related symbols share a source read; small unrelated support files can
-    # share a bounded turn without forcing one call per file.
-    selected = next((n for n in snapshot['nodes'] if n['id'] == priority_node), None)
-    prerequisites = {n['id'] for n in derived_file_members(selected, snapshot)} if selected else set()
-    def priority(node):
-        support = any(part in node['path'].lower() for part in ('test', 'lock.', 'docs/', '.md'))
-        return (node['id'] != priority_node and node['id'] not in prerequisites,
-                node['type'] != 'Feature', node['type'] == 'Module', support, node['path'], node['line'])
-    batch = []
-    for node in sorted(nodes, key=priority):
-        if derived_file_members(node, snapshot):
-            continue
-        if batch and (len(batch) >= MAX_PREPARATION_NODES or not within_budget([*batch, node], snapshot, 1200, 64000)):
-            continue
-        batch.append(node)
-    return batch
-
-
-def preparation_groups(nodes, snapshot, priority_node=None):
-    groups, selected = [], set()
-    target = next((n for n in nodes if n['id'] == priority_node), None)
-    if target and target['type'] != 'Feature':
-        required = {n['id'] for n in derived_file_members(target, snapshot)} or {target['id']}
-        group = preparation_batch([n for n in nodes if n['id'] in required], snapshot, priority_node)
-        if group:
-            groups.append(group)
-            selected.update(n['id'] for n in group)
-    features = [n for n in nodes if n['type'] == 'Feature']
-    if features:
-        # Publish core reading before starting long low-priority method output.
-        # A foreground question can take the worker after this bounded request.
-        for _ in range(2 - len(groups)):
-            group = preparation_batch([n for n in features if n['id'] not in selected], snapshot, priority_node)[:4]
-            if not group:
-                break
-            groups.append(group)
-            selected.update(n['id'] for n in group)
-        return groups
-    for _ in range(2 - len(groups)):
-        group = preparation_batch([node for node in nodes if node['id'] not in selected], snapshot, priority_node)
-        if not group:
-            break
-        groups.append(group)
-        selected.update(node['id'] for node in group)
-    return groups
 
 
 def derived_file_members(node, snapshot):
@@ -138,85 +72,6 @@ def file_explanation(node, tools, saved):
               'claims': [{'text': summary, 'status': 'Inferred', 'evidence': unique}],
               'risks': list(dict.fromkeys(risks)), 'candidates': [], 'impact': [], 'recommendations': [], 'verification': [], 'features': []}
     return validate_explanations({'answers': [{'node': node['id'], 'answer': answer}]}, [node], tools)
-
-
-def preparation_prompt(nodes, tools):
-    ranges = {}
-    for node in nodes:
-        for span in source_ranges(node, tools.snapshot):
-            ranges.setdefault(span['path'], []).append((span['start'], span['end']))
-    paths = sorted(tools.snapshot['files'])
-    sources, budget = [], 64000
-    for path, spans in ranges.items():
-        covered = 0
-        for start, end in sorted(spans):
-            start = max(start, covered + 1)
-            while start <= end and budget > 0:
-                part = tools.read_source(path, start, min(end, start + 199))
-                size = len(part['text'].encode('utf-8'))
-                if size > budget:
-                    break
-                sources.append({**part, 'source': paths.index(path)})
-                budget -= size
-                covered = part['end']
-                start = covered + 1
-    return json.dumps({'instructions': load_prompt('prepare'),
-                       'nodes': [{'node': index, 'method': is_method(n), **{key: n[key] for key in ('type', 'name', 'path', 'line', 'end_line', 'declaration') if key in n}}
-                                 for index, n in enumerate(nodes)], 'source_paths': paths, 'sources': sources}, ensure_ascii=False)
-
-
-def expand_preparation(response, revision, nodes, paths):
-    if not isinstance(response, dict) or set(response) != {'answers'} or not isinstance(response['answers'], list):
-        raise ValueError('批次說明回覆格式錯誤')
-    answers = []
-    for item in response['answers']:
-        if not isinstance(item, dict) or set(item) not in ({'node', 'summary', 'details', 'status', 'evidence', 'risks'}, {'node', 'summary', 'details', 'status', 'evidence', 'risks', 'claims'}):
-            continue
-        index = item['node']
-        if (type(index) is not int or not 0 <= index < len(nodes) or not isinstance(item['evidence'], list)
-                or not isinstance(item['summary'], str) or not item['summary'].strip()
-                or not isinstance(item['risks'], list) or not all(isinstance(risk, str) for risk in item['risks'])):
-            continue
-        details = item['details']
-        if not isinstance(details, list) or not all(isinstance(text, str) and text.strip() for text in details):
-            continue
-        if is_method(nodes[index]):
-            if len(details) != 3:
-                continue
-            summary = '\n\n'.join('**' + title + '**\n' + text for title, text in zip(
-                ('這個方法是什麼', '資料輸入', '資料輸出', '處理流程'), [item['summary'], *details]))
-        else:
-            if details:
-                continue
-            summary = item['summary']
-        evidence = []
-        for span in item['evidence']:
-            if (not isinstance(span, dict) or set(span) != {'source', 'start', 'end'}
-                    or type(span['source']) is not int or not 0 <= span['source'] < len(paths)):
-                break
-            evidence.append({'path': paths[span['source']], 'start': span['start'], 'end': span['end']})
-        else:
-            claims = []
-            try:
-                for claim in item.get('claims', []):
-                    paired = []
-                    for span in claim['evidence']:
-                        if type(span['source']) is not int or not 0 <= span['source'] < len(paths):
-                            raise ValueError('無效來源索引')
-                        paired.append({'path': paths[span['source']], 'start': span['start'], 'end': span['end']})
-                    claims.append({'text': claim['text'], 'status': claim['status'], 'evidence': paired})
-            except (KeyError, TypeError, ValueError):
-                continue
-            # Both compact fields carry evidence. Explicit step claims must
-            # not discard the summary's own source or skip its validation.
-            summary_claim = {'text': summary, 'status': item['status'], 'evidence': evidence}
-            if summary_claim not in claims:
-                claims.append(summary_claim)
-            answers.append({'node': nodes[index]['id'], 'answer': {
-            'commit': revision, 'summary': summary,
-            'claims': claims,
-            'risks': item['risks'], 'candidates': [], 'impact': [], 'recommendations': [], 'verification': [], 'features': []}})
-    return {'answers': answers}
 
 
 def structural_explanation(node, tools):
@@ -260,7 +115,7 @@ def structural_explanation(node, tools):
 
 def validate_explanations(response, nodes, tools):
     if not isinstance(response, dict) or set(response) != {'answers'} or not isinstance(response['answers'], list):
-        raise ValueError('批次說明回覆格式錯誤')
+        raise ValueError('節點說明回覆格式錯誤')
     answers, errors = [], []
     for node in nodes:
         matches = [item for item in response['answers'] if isinstance(item, dict) and item.get('node') == node['id']]
