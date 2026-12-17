@@ -168,6 +168,7 @@ def test_navigation_reaps_native_worker_and_model(repository, tmp_path, monkeypa
     pid = cli.with_suffix('.pid')
     with ThreadPoolExecutor() as pool, closing(Workspace(lambda: str(other), NativeProject)) as workspace:
         workspace.open_project(repo)
+        workspace.execute({'action': 'consent', 'accepted': True})
         process = workspace.worker.process
         indexing = pool.submit(workspace.execute, {'action': 'index'})
         children = []

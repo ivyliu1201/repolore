@@ -129,6 +129,8 @@ def test_questions_update_and_can_return_to_an_older_commit(repository):
             if tools.revision == new:
                 assert not any(n["type"] == "Feature" for n in tools.snapshot["nodes"])
             return source_answer(tools)
+    with Storage(database) as store:
+        store.confirm_sending(str(repo.resolve()))
     session = AgentSession(repo, database, Backend())
     try:
         first = session.ask("explain", "What does status return?")
@@ -153,6 +155,8 @@ def test_inflight_answer_does_not_replace_a_newer_index(repository):
                 revisions.append(commit())
                 index_repository(repo, database)
             return source_answer(tools)
+    with Storage(database) as store:
+        store.confirm_sending(str(repo.resolve()))
     session = AgentSession(repo, database, Backend())
     try:
         answer = session.ask("explain", "Explain")

@@ -6,6 +6,7 @@ import tempfile
 import time
 import threading
 
+from app.storage import Storage
 from app.workspace.coordinator import Workspace
 from app.workspace.http import create_server
 from app.workspace.project import WebProject
@@ -81,6 +82,8 @@ def main():
                'GIT_COMMITTER_NAME': 'Fixture', 'GIT_COMMITTER_EMAIL': 'fixture@example.invalid'}
         for args in [('init', '-q'), ('add', '--all'), ('commit', '-qm', 'Synthetic UI fixture')]:
             subprocess.run(['git', '-c', 'core.hooksPath=' + os.devnull, '-C', str(repo), *args], env=env, check=True)
+        with Storage(root / 'index.sqlite3') as store:
+            store.confirm_sending(str(repo.resolve()))
         workspace = Workspace(lambda: str(repo), lambda path: WebProject(path, root / 'index.sqlite3', UIBackend()))
         server = create_server(8767, workspace)
         original_handler = server.RequestHandlerClass

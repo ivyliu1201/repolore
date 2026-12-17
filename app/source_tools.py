@@ -5,6 +5,7 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 
+from app.agent.disclosure import read_receipts
 from app.graph import related
 from app.indexer import status_summary
 from app.repository import Repository, validate_database
@@ -38,18 +39,24 @@ class SourceTools:
             raise ValueError("指定 commit 尚未建立索引")
 
     def status(self):
-        return status_summary(self.snapshot)
+        result = status_summary(self.snapshot)
+        self._log_evidence("metadata", "index_status", [{"results": 1}])
+        return result
 
     def files(self, offset=0, limit=100):
         paths = sorted(self.snapshot["files"])
         offset, limit = max(offset, 0), min(max(limit, 1), 100)
-        return {"commit": self.revision, "files": paths[offset:offset + limit], "total": len(paths),
-                "next_offset": offset + limit if offset + limit < len(paths) else None}
+        result = {"commit": self.revision, "files": paths[offset:offset + limit], "total": len(paths),
+                  "next_offset": offset + limit if offset + limit < len(paths) else None}
+        self._log_evidence("metadata", "list_files", [{"results": len(result["files"])}])
+        return result
 
     def search(self, query, limit=20):
         with Storage(self.database) as store:
-            result = store.search(str(self.repository.root), self.revision, query, limit)
-        return {"commit": self.revision, "results": result, "scope": "indexed names, paths and descriptions"}
+            nodes = store.search(str(self.repository.root), self.revision, query, limit)
+        result = {"commit": self.revision, "results": nodes, "scope": "indexed names, paths and descriptions"}
+        self._log_evidence("metadata", "search_symbols", [{"results": len(nodes)}])
+        return result
 
     def _source_entry(self, path):
         if (path not in self.snapshot["files"] or PurePosixPath(path).is_absolute()
@@ -77,33 +84,25 @@ class SourceTools:
         result = {"commit": self.revision, "path": path, "start": start, "end": start + len(selected) - 1,
                   "text": "\n".join(selected), "status": "Verified"}
         receipt = {k: result[k] for k in ("commit", "path", "start", "end")}
-        self._log_evidence([receipt])
+        self._log_evidence("read", "read_source", [receipt])
         self.read_ranges.append(receipt)
         return result
 
-    def _log_evidence(self, receipts):
-        if self.evidence_log:
+    def _log_evidence(self, kind, tool, receipts):
+        if self.evidence_log and receipts:
             with self.evidence_log.open("a", encoding="utf-8") as log:
-                log.writelines(json.dumps(item) + "\n" for item in receipts)
-
-    def _record_history(self, commits):
-        commits = dict.fromkeys(commits)
-        self._log_evidence({"kind": "history", "commit": commit} for commit in commits)
-        self.history_commits.update(commits)
+                for item in receipts:
+                    log.write(json.dumps({"kind": kind, "tool": tool, "commit": self.revision, **item}) + "\n")
 
     def session_evidence(self):
         """Include receipts from the separate stdio MCP process."""
         reads, commits = list(self.read_ranges), self.history_commits.copy()
-        if self.evidence_log and self.evidence_log.exists():
-            with self.evidence_log.open(encoding="utf-8") as log:
-                for line in log:
-                    if not line.strip():
-                        continue
-                    item = json.loads(line)
-                    if item.get("kind") == "history":
-                        commits.add(item["commit"])
-                    else:
-                        reads.append(item)
+        if self.evidence_log:
+            for item in read_receipts(self.evidence_log):
+                if item.get("kind") == "history":
+                    commits.add(item.get("target", item["commit"]))
+                elif item.get("kind", "read") == "read":
+                    reads.append(item)
         return reads, commits
 
     def blame(self, path, start=1, end=100):
@@ -118,8 +117,11 @@ class SourceTools:
             else:
                 segments.append({"start": line["line"], "end": line["line"], "commit": line["commit"],
                                  "date": line["date"], "summary": _redact_line(line["summary"])[:200]})
-        self._record_history(segment["commit"] for segment in segments)
-        return {"commit": self.revision, "path": path, "start": start, "end": end, "segments": segments}
+        result = {"commit": self.revision, "path": path, "start": start, "end": end, "segments": segments}
+        self._log_evidence("history", "blame", [
+            {"path": path, "target": s["commit"], "start": s["start"], "end": s["end"]} for s in segments])
+        self.history_commits.update(s["commit"] for s in segments)
+        return result
 
     @cached_property
     def _tree_paths(self):
@@ -159,12 +161,17 @@ class SourceTools:
         lines = diff.splitlines(keepends=True)
         diff = "".join(_redact_line(line, diff=True) for line in lines[:300])
         truncated = len(message) > 4000 or len(allowed) > 200 or len(lines) > 300 or len(diff) > 16000
-        self._record_history([target])
-        return {"commit": self.revision, "target": target, "date": details["date"], "message": message[:4000],
-                "paths": allowed[:200], "excluded_paths": len(excluded), "diff": diff[:16000], "truncated": truncated}
+        result = {"commit": self.revision, "target": target, "date": details["date"], "message": message[:4000],
+                  "paths": allowed[:200], "excluded_paths": len(excluded), "diff": diff[:16000], "truncated": truncated}
+        self._log_evidence("history", "commit_info", [
+            {"target": target, "path": name} for name in sorted(diff_paths) or [None]])
+        self.history_commits.add(target)
+        return result
 
     def dependencies(self, symbol_id, direction="both", depth=1):
-        return {"commit": self.revision, **related(self.snapshot, symbol_id, direction, depth)}
+        result = {"commit": self.revision, **related(self.snapshot, symbol_id, direction, depth)}
+        self._log_evidence("metadata", "dependencies", [{"results": len(result["nodes"])}])
+        return result
 
     def search_source(self, query, limit=20):
         """Use ripgrep on filtered Git blob input, never the working tree."""
@@ -182,5 +189,11 @@ class SourceTools:
                 number, line = hit.split(":", 1)
                 matches.append({"path": path, "line": int(number), "text": line[:500], "commit": self.revision})
                 if len(matches) >= min(max(limit, 1), 50):
-                    return {"commit": self.revision, "matches": matches, "truncated": True}
-        return {"commit": self.revision, "matches": matches, "truncated": False}
+                    return self._search_result(matches, True)
+        return self._search_result(matches, False)
+
+    def _search_result(self, matches, truncated):
+        result = {"commit": self.revision, "matches": matches, "truncated": truncated}
+        self._log_evidence("search", "search_source", [
+            {"path": hit["path"], "start": hit["line"], "end": hit["line"]} for hit in matches])
+        return result

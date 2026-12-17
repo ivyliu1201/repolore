@@ -1,9 +1,10 @@
 """Command-line orchestration; parsing and inference stay in their modules."""
 import argparse
 import json
+import sqlite3
 import sys
 
-from app.agent.session import AgentSession
+from app.agent.session import AgentSession, SendingNotConfirmed
 from app.agent.prompt_loader import load_prompt
 from app.indexer import index_repository, status_summary
 from app.repository import Repository, database_path, validate_database
@@ -16,6 +17,8 @@ def main(argv=None):
     parser.add_argument("repository")
     parser.add_argument("question", nargs="?")
     parser.add_argument("--database", help="SQLite file outside the target repository")
+    parser.add_argument("--accept-sending", action="store_true",
+                        help="確認此專案可透過你的 ChatGPT 帳號向 Codex 送出程式碼片段、搜尋命中與 Git 歷史")
     args = parser.parse_args(argv)
     if args.command in {"explain", "analyze"} and not (args.question or "").strip():
         parser.error("explain 與 analyze 需要提供問題")
@@ -26,12 +29,19 @@ def main(argv=None):
         repo = Repository(args.repository)
         database = args.database or database_path(repo.root)
         validate_database(repo.root, database)
+        with Storage(database) as store:
+            if args.accept_sending:
+                store.confirm_sending(str(repo.root))
+            confirmed = store.sending_confirmed(str(repo.root))
         if args.command == "index":
             indexed = index_repository(repo.root, database)
-            session = AgentSession(repo.root, database)
-            understanding = session.ask("overview", load_prompt('index-cli'),
-                                        revision=indexed["commit"])
-            output = {**understanding["coverage"], "parsed_files": indexed["parsed_files"], "understanding": understanding}
+            if confirmed:
+                session = AgentSession(repo.root, database)
+                understanding = session.ask("overview", load_prompt('index-cli'), revision=indexed["commit"])
+                output = {**understanding["coverage"], "parsed_files": indexed["parsed_files"], "understanding": understanding}
+            else:
+                output = indexed
+                print("已完成本機索引。請加上 --accept-sending 確認送出告知後才會產生概述。", file=sys.stderr)
         elif args.command == "status":
             with Storage(database) as store:
                 snapshot = store.snapshot(str(repo.root))
@@ -39,6 +49,8 @@ def main(argv=None):
                 raise ValueError("尚未建立索引，請先執行 index")
             output = status_summary(snapshot) | {"needs_update": snapshot["commit"] != repo.head()}
         else:
+            if not confirmed:
+                raise SendingNotConfirmed()
             session = AgentSession(repo.root, database)
             if args.command == "chat":
                 with Storage(database) as store:
@@ -58,7 +70,7 @@ def main(argv=None):
             output = session.ask(args.command, args.question or load_prompt('overview-cli'))
         print(json.dumps(output, ensure_ascii=False, indent=2))
         return 0
-    except (ValueError, OSError, RuntimeError) as error:
+    except (ValueError, OSError, RuntimeError, sqlite3.Error) as error:
         print(str(error), file=sys.stderr)
         return 1
     except KeyboardInterrupt:

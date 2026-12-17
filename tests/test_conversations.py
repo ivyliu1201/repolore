@@ -440,6 +440,7 @@ def test_legacy_database_and_project_isolation(repository):
         connection.execute('DROP TABLE conversations')
     connection.close()
     first = WebProject(repo, database, ModelBackend())
+    first.dispatch({'action': 'consent', 'accepted': True})
     first.dispatch({'action': 'ask', 'question': 'Project A', 'model': 'synthetic-b'})
     first_id = first.conversation()['id']
     first.close()
@@ -448,6 +449,7 @@ def test_legacy_database_and_project_isolation(repository):
         other_commit()
         index_repository(other, database)
         second = WebProject(other, database, ModelBackend())
+        second.dispatch({'action': 'consent', 'accepted': True})
         try:
             assert not second.conversation()['messages']
             assert second.conversation()['id'] != first_id

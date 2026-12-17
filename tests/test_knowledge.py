@@ -13,6 +13,7 @@ def prepare(repository, backend=None):
     write('service.py', "def batch_status():\n    return 'ready'\n")
     commit()
     project = WebProject(repo, database, backend or Backend())
+    project.dispatch({'action': 'consent', 'accepted': True})
     current = project.dispatch({'action': 'index'})['project']
     node = next(node for node in current['nodes'] if node['type'] == 'Symbol')
     project.dispatch({'action': 'explain', 'node': node['id'], 'commit': current['commit']})

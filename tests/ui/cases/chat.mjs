@@ -1,6 +1,39 @@
 import { test, expect } from '../runtime.mjs';
 import { projectAction, mockNodeExplanations, selectModel, indexedProject, expandGroups } from '../helpers.mjs';
 
+test('T8 local indexing stays silent and first question requires consent before sending', async ({ page }) => {
+  const indexed = await indexedProject(page);
+  const project = { ...indexed, sending_confirmed: false, needs_index: true, overview: null };
+  await page.route('**/api/project', route => route.fulfill({ json: { project } }));
+  await page.route('**/api/index', route => route.fulfill({ json: { project } }));
+  const requests = [], notices = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (['/api/index', '/api/consent', '/api/ask'].includes(path)) requests.push(path);
+  });
+  page.on('dialog', async dialog => {
+    notices.push([dialog.type(), dialog.message()]);
+    if (notices.length === 1) await dialog.dismiss();
+    else await dialog.accept();
+  });
+  await page.goto('/');
+  await expect(page.locator('#statusMessage')).toContainText('本機索引已完成');
+  expect(notices).toHaveLength(0);
+  await page.getByRole('button', { name: '問答', exact: true }).click();
+  const input = page.locator('#questionInput');
+  await input.fill('這個函式回傳什麼？');
+  await input.press('Enter');
+  await expect(page.locator('#statusMessage')).toContainText('已取消送出');
+  expect(notices).toEqual([['confirm', expect.stringContaining('https://openai.com/policies/')]]);
+  expect(requests).toEqual(['/api/index']);
+  await expect(input).toHaveValue('這個函式回傳什麼？');
+  await expect(page.locator('.user-question')).toHaveCount(0);
+  await input.press('Enter');
+  await expect(page.locator('.agent-answer')).toContainText('Batch status returns ready.');
+  expect(notices).toHaveLength(2);
+  expect(requests).toEqual(['/api/index', '/api/consent', '/api/ask']);
+});
+
 test('A01 A03 busy reload reconnects history once and preserves editable draft', async ({ page }) => {
   const project = await indexedProject(page), feature = project.nodes.find(node => node.type === 'Feature');
   const cachedSummary = '功能既有摘要，不是新問題的答案。';

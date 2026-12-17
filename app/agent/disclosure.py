@@ -1,0 +1,50 @@
+"""Decode tool receipts without copying source content into answers or storage."""
+import json
+
+
+def read_receipts(log, offset=0):
+    receipts = []
+    if not log.exists():
+        return receipts
+    with log.open('rb') as stream:
+        stream.seek(offset)
+        for line in stream:
+            if not line.strip():
+                continue
+            try:
+                receipts.append(json.loads(line))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                if stream.peek(1):
+                    raise
+                # The MCP process may still be appending the last record.
+    return receipts
+
+
+def sent_items(receipts):
+    items, metadata = [], {}
+    for receipt in receipts:
+        kind, tool = receipt['kind'], receipt['tool']
+        if kind == 'metadata':
+            if tool not in metadata:
+                metadata[tool] = dict(kind=kind, tool=tool, calls=0, results=0)
+                items.append(metadata[tool])
+            metadata[tool]['calls'] += 1
+            metadata[tool]['results'] += receipt['results']
+            continue
+        item = {'kind': kind, 'path': receipt['path']}
+        if kind == 'history':
+            item.update(tool=tool, target=receipt['target'])
+        if kind == 'search':
+            item['line'] = receipt['start']
+        elif 'start' in receipt:
+            item.update(start=receipt['start'], end=receipt['end'])
+        items.append(item)
+    return {'items': items}
+
+
+def disclosure_rows(receipts, root, mode, reference):
+    action = {'chat': 'ask', 'analyze': 'ask', 'overview': 'map', 'explain': 'explain'}[mode]
+    return [dict(root=root, revision=r['commit'], action=action, reference=reference,
+                 kind=r['kind'], tool=r['tool'], path=r.get('path'), start=r.get('start'),
+                 end=r.get('end'), target=r.get('target'), results=r.get('results'))
+            for r in receipts]

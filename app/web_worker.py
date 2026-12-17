@@ -8,7 +8,7 @@ import threading
 from app.build_info import ROOT, source_fingerprint
 from app.web_bridge import READ_ACTIONS
 from app.workspace.project import WebProject
-from app.workspace.readers import read_conversation, read_source
+from app.workspace.readers import read_conversation, read_disclosures, read_source
 
 
 def read_request(args, request):
@@ -17,6 +17,8 @@ def read_request(args, request):
         return {'version': source_fingerprint(ROOT)}
     if action == 'conversation':
         return read_conversation(args.repository, args.database)
+    if action == 'disclosures':
+        return read_disclosures(args.repository, args.database)
     if action == 'source':
         return read_source(args.repository, args.database, request)
     raise ValueError('不支援的操作')

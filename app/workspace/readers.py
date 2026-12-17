@@ -1,4 +1,5 @@
 """Independent queries: no Agent construction or conversation state changes."""
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 
@@ -11,6 +12,28 @@ def read_source(repository, database, request):
     source = SourceTools(repository, database, request['commit'])
     result = source.read_source(request['path'], int(request.get('start', 1)), int(request.get('end', 100)))
     return {**result, 'total_lines': source.snapshot['files'][request['path']]['line_count']}
+
+
+def read_disclosures(repository, database):
+    root = str(Path(repository).resolve())
+    with closing(sqlite3.connect(Path(database).resolve().as_uri() + '?mode=ro', uri=True)) as connection:
+        connection.row_factory = sqlite3.Row
+        connection.execute('BEGIN')
+        total = connection.execute('SELECT COUNT(*) FROM disclosures WHERE root=?', (root,)).fetchone()[0]
+        metadata = [dict(row) for row in connection.execute("""
+            SELECT tool, COUNT(*) AS calls FROM disclosures
+            WHERE root=? AND kind='metadata' GROUP BY tool ORDER BY tool
+        """, (root,))]
+        files = []
+        for row in connection.execute("""
+            SELECT path, COUNT(*) AS count, MAX(created_at) AS last_sent_at,
+                   GROUP_CONCAT(DISTINCT kind) AS kinds, GROUP_CONCAT(DISTINCT revision) AS commits
+            FROM disclosures WHERE root=? AND path IS NOT NULL AND kind!='metadata'
+            GROUP BY path ORDER BY count DESC, path
+        """, (root,)):
+            files.append({**row, 'kinds': sorted(row['kinds'].split(',')),
+                          'commits': sorted(row['commits'].split(','))})
+    return {'disclosures': {'files': files, 'metadata': metadata, 'total': total}}
 
 
 def read_conversation(repository, database):

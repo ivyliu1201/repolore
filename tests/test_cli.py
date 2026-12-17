@@ -24,10 +24,36 @@ class Backend:
                 "features": [{"name": "Greeting", "description": "Produce a greeting", "evidence": evidence}]}
 
 
+def test_cli_local_index_and_explicit_confirmation(repository, monkeypatch, capsys):
+    repo, database, write, commit, _ = repository
+    write('hello.py', "def hello():\n    return 'hello'\n")
+    sha = commit()
+    backend = Backend()
+    monkeypatch.setattr(agent, 'CodexBackend', lambda _: backend)
+    options = ['--database', str(database)]
+    assert main(['index', str(repo), *options]) == 0
+    output = capsys.readouterr()
+    assert '--accept-sending' in output.err
+    summary = json.loads(output.out)
+    assert summary['commit'] == sha and summary['semantic_state'] == 'pending'
+    assert 'understanding' not in summary
+    for mode in ('analyze', 'explain', 'overview', 'chat'):
+        question = ['Question'] if mode in ('analyze', 'explain') else []
+        assert main([mode, str(repo), *question, *options]) == 1
+        assert '此專案尚未確認送出告知' in capsys.readouterr().err
+    assert not backend.calls
+    assert main(['analyze', str(repo), 'Question', *options, '--accept-sending']) == 0
+    assert json.loads(capsys.readouterr().out)['sent']['items'][0]['path'] == 'hello.py'
+    assert main(['overview', str(repo), *options]) == 0
+    assert [mode for mode, _ in backend.calls] == ['analyze', 'overview']
+
+
 def test_index_and_status_cli(repository, monkeypatch, capsys):
     repo, database, write, commit, _ = repository
     write("hello.py", "def hello():\n    return 'hello'\n")
     sha = commit()
+    with Storage(database) as store:
+        store.confirm_sending(str(repo.resolve()))
     monkeypatch.setattr(agent, "CodexBackend", Backend)
     assert main(["index", str(repo), "--database", str(database)]) == 0
     indexed = json.loads(capsys.readouterr().out)
@@ -48,6 +74,8 @@ def test_question_cli_uses_evidence(repository, monkeypatch, capsys, mode):
     write("hello.py", "def hello():\n    return 'hello'\n")
     sha = commit()
     index_repository(repo, database)
+    with Storage(database) as store:
+        store.confirm_sending(str(repo.resolve()))
     backend = Backend()
     monkeypatch.setattr(agent, "CodexBackend", lambda _: backend)
     arguments = [mode, str(repo), "--database", str(database)]
@@ -66,6 +94,8 @@ def test_chat_reuses_backend_for_followup(repository, monkeypatch, capsys):
     write("hello.py", "def hello():\n    return 'hello'\n")
     commit()
     index_repository(repo, database)
+    with Storage(database) as store:
+        store.confirm_sending(str(repo.resolve()))
     backend = Backend()
     created = []
     def create(_):
@@ -84,6 +114,8 @@ def test_cli_model_failure_reports_preserved_index(repository, monkeypatch, caps
     repo, database, write, commit, _ = repository
     write("hello.py", "def hello():\n    return 'hello'\n")
     sha = commit()
+    with Storage(database) as store:
+        store.confirm_sending(str(repo.resolve()))
     class FailedBackend(Backend):
         def run(self, *args):
             raise RuntimeError("Synthetic failure")

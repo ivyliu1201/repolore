@@ -1,13 +1,80 @@
+from contextlib import closing
 from copy import deepcopy
 
 import pytest
 
-from app.agent.session import AgentSession
+from app.agent.session import AgentSession, SendingNotConfirmed
 from app.indexer import index_repository
 from app.storage import Storage
 
 
 from tests.support.fake_backend import Backend
+
+
+def test_session_requires_confirmation_before_backend(repository):
+    repo, database, write, commit, _ = repository
+    write('service.py', 'value = 1\n')
+    commit()
+    index_repository(repo, database)
+    backend = Backend()
+    with closing(AgentSession(repo, database, backend)) as session:
+        for mode in ('chat', 'analyze', 'overview', 'explain'):
+            with pytest.raises(SendingNotConfirmed):
+                session.ask(mode, 'Explain')
+    assert backend.calls == []
+
+
+def test_sent_includes_repair_but_not_previous_question(repository):
+    from app.agent.progress import QuestionProgress, question_progress
+    repo, database, sha = setup_project(repository)
+
+    class Repair(Backend):
+        def run(self, mode, question, tools):
+            answer = super().run(mode, question, tools)
+            if len(self.calls) == 1:
+                tools.search_source('ready')
+                tools.status()
+                message = dict(id='first', updated_at='attempt', commit=sha, status='pending')
+                assert question_progress(database, message)['ranges_read'] == 1
+                answer['candidates'] = [dict(classification='可能修改', path='missing.py', symbol='')]
+            return answer
+
+    read = dict(kind='read', path='service.py', start=1, end=2)
+    with closing(AgentSession(repo, database, Repair())) as session:
+        first = session.ask('chat', 'First', reference='first', progress=QuestionProgress(database, 'first', 'attempt'))
+        second = session.ask('chat', 'Second', reference='second')
+    assert first['sent']['items'] == [read, dict(kind='search', path='service.py', line=2),
+                                      dict(kind='metadata', tool='index_status', calls=1, results=1), read]
+    assert second['sent'] == {'items': [read]}
+    with Storage(database) as store:
+        rows = store.connection.execute('SELECT reference, kind FROM disclosures ORDER BY id')
+        assert [tuple(row) for row in rows] == [
+            ('first', 'read'), ('first', 'search'), ('first', 'metadata'), ('first', 'read'), ('second', 'read')]
+
+
+def test_disclosure_failure_does_not_mask_backend_error(repository, monkeypatch):
+    repo, database, _ = setup_project(repository)
+
+    class FailingBackend(Backend):
+        def run(self, mode, question, tools):
+            tools.files()
+            raise RuntimeError('backend failed')
+
+    def fail_write(self, rows):
+        raise OSError('receipt write failed')
+
+    with closing(AgentSession(repo, database, FailingBackend())) as session:
+        with pytest.raises(RuntimeError, match='backend failed'):
+            session.ask('analyze', 'Question')
+        with Storage(database) as store:
+            row = store.connection.execute('SELECT action, tool FROM disclosures').fetchone()
+            assert tuple(row) == ('ask', 'list_files')
+        monkeypatch.setattr(Storage, 'save_disclosures', fail_write)
+        with pytest.raises(RuntimeError, match='backend failed'):
+            session.ask('chat', 'Question')
+    with closing(AgentSession(repo, database, Backend())) as session:
+        with pytest.raises(OSError, match='receipt write failed'):
+            session.ask('chat', 'Question')
 
 
 def test_reading_separates_document_support_from_static_code_and_project_gaps(repository):
@@ -43,6 +110,8 @@ def setup_project(repository):
     write("service.py", "def batch_status():\n    return 'ready'\n")
     sha = commit()
     index_repository(repo, database)
+    with Storage(database) as store:
+        store.confirm_sending(str(repo.resolve()))
     return repo, database, sha
 
 
@@ -171,6 +240,8 @@ def test_citations_require_complete_read_coverage(repository, second_start, seco
     write('service.py', '# Source line\n' * 249 + 'value = 1\n')
     commit()
     index_repository(repo, database)
+    with Storage(database) as store:
+        store.confirm_sending(str(repo.resolve()))
 
     class SplitReads(Backend):
         def run(self, mode, question, tools):
@@ -240,6 +311,8 @@ def test_candidate_must_cite_its_actual_symbol(repository):
     write("service.py", "def batch_status():\n    return 'ready'\n\ndef other():\n    return 0\n")
     commit()
     index_repository(repo, database)
+    with Storage(database) as store:
+        store.confirm_sending(str(repo.resolve()))
     class WrongEvidence(Backend):
         def run(self, mode, question, tools):
             answer = super().run(mode, question, tools)

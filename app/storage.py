@@ -41,6 +41,13 @@ class Storage:
                 context TEXT, status TEXT NOT NULL, answer TEXT, revision TEXT NOT NULL,
                 model TEXT, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
                 reasoning_effort TEXT, PRIMARY KEY(conversation_id, id));
+            CREATE TABLE IF NOT EXISTS project_settings (
+                root TEXT PRIMARY KEY, sending_confirmed_at TEXT);
+            CREATE TABLE IF NOT EXISTS disclosures (
+                id INTEGER PRIMARY KEY, root TEXT NOT NULL, revision TEXT NOT NULL, action TEXT NOT NULL,
+                reference TEXT, kind TEXT NOT NULL, tool TEXT NOT NULL, path TEXT, start INTEGER,
+                end INTEGER, target TEXT, results INTEGER, created_at TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS disclosures_by_file ON disclosures(root, path);
         """)
         with self.connection:
             for table in ('conversations', 'messages'):
@@ -53,6 +60,32 @@ class Storage:
 
     def __exit__(self, *args):
         self.connection.close()
+
+    def sending_confirmed(self, root):
+        return self.connection.execute(
+            'SELECT 1 FROM project_settings WHERE root=? AND sending_confirmed_at IS NOT NULL',
+            (root,)).fetchone() is not None
+
+    def confirm_sending(self, root):
+        with self.connection:
+            self.connection.execute(
+                'INSERT INTO project_settings(root, sending_confirmed_at) VALUES(?, ?) '
+                'ON CONFLICT(root) DO UPDATE SET sending_confirmed_at=excluded.sending_confirmed_at',
+                (root, datetime.now(timezone.utc).isoformat()))
+
+    def save_disclosures(self, rows):
+        now = datetime.now(timezone.utc).isoformat()
+        with self.connection:
+            self.connection.executemany("""
+                INSERT INTO disclosures(root, revision, action, reference, kind, tool, path,
+                                        start, end, target, results, created_at)
+                VALUES(:root, :revision, :action, :reference, :kind, :tool, :path,
+                       :start, :end, :target, :results, :created_at)
+            """, ({**row, 'created_at': now} for row in rows))
+
+    def clear_disclosures(self, root):
+        with self.connection:
+            self.connection.execute('DELETE FROM disclosures WHERE root=?', (root,))
 
     def snapshot(self, root, revision=None):
         if revision is None:

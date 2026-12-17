@@ -12,6 +12,7 @@ def test_python_declaration_upgrade_preserves_graph_overview_and_explanation_cac
     revision = commit()
     backend = Backend()
     project = WebProject(repo, database, backend)
+    project.dispatch({'action': 'consent', 'accepted': True})
     try:
         original = project.dispatch({'action': 'index'})['project']
         requests = [{'action': 'explain', 'node': item['id'], 'commit': revision} for item in original['nodes']

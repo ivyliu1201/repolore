@@ -41,7 +41,7 @@ def question_progress(database, message):
                 for line in stream:
                     try:
                         item = json.loads(line)
-                        if item.get('kind') != 'history' and item['commit'] == message['commit']:
+                        if item.get('kind', 'read') == 'read' and item['commit'] == message['commit']:
                             receipts.append(item)
                     except (ValueError, KeyError):
                         continue  # A concurrent append may not yet be complete.

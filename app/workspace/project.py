@@ -3,7 +3,7 @@ from contextlib import closing
 import json
 from pathlib import Path
 
-from app.agent.session import AgentSession, answer_result
+from app.agent.session import AgentSession, SendingNotConfirmed, answer_result
 from app.agent.progress import QuestionProgress
 from app.agent.prompt_loader import load_prompt
 from app.agent.explanations import file_explanation, node_prompt, structural_explanation
@@ -14,7 +14,7 @@ from app.source_tools import SourceTools
 from app.settings import resolve_model
 from app.workspace.cache import ExplanationCache
 from app.workspace.knowledge import question_knowledge
-from app.workspace.readers import read_source, read_conversation
+from app.workspace.readers import read_source, read_conversation, read_disclosures
 from app.workspace.catalog import ProjectCatalog
 
 
@@ -61,9 +61,14 @@ class WebProject:
     def read_conversation(self, request):
         return {'conversation': self.conversation()}
 
+    def read_disclosures(self, request):
+        return read_disclosures(self.repository.root, self.database)
+
     def ask(self, request):
         question, message_id = validate_question(request)
         current = self.project()
+        if not current['sending_confirmed']:
+            raise SendingNotConfirmed()
         selected = next((n for n in current['nodes'] if n['id'] == request.get('node')), None)
         context = {key: selected[key] for key in ('id', 'type', 'name', 'path', 'line', 'end_line') if key in selected} if selected else None
         if context:
@@ -83,7 +88,8 @@ class WebProject:
         self.active_message = message_id
         try:
             answer = self.session.ask('chat', prefix + question, model=request.get('model'), reasoning_effort=request.get('reasoning_effort'),
-                                      progress=QuestionProgress(self.database, message_id, message['updated_at']), knowledge=knowledge)
+                                      progress=QuestionProgress(self.database, message_id, message['updated_at']),
+                                      knowledge=knowledge, reference=message_id)
             with Storage(self.database) as store:
                 store.finish_message(self.saved_conversation['id'], message_id, answer=answer, model=self.session.model)
             return {'answer': answer, 'model': self.session.model, 'reasoning_effort': self.session.reasoning_effort, 'message_id': message_id,
@@ -167,6 +173,18 @@ class WebProject:
             raise ValueError('推理程度必須是支援的文字選項')
         if action == 'project':
             return {'project': self.project()}
+        if action == 'consent':
+            if request.get('accepted') is not True:
+                raise ValueError('請明確確認送出告知')
+            with Storage(self.database) as store:
+                store.confirm_sending(str(self.repository.root))
+            return {'project': self.project()}
+        if action == 'disclosures_clear':
+            with Storage(self.database) as store:
+                store.clear_disclosures(str(self.repository.root))
+            return self.read_disclosures(request)
+        if action == 'disclosures':
+            return self.read_disclosures(request)
         if action == 'explanations':
             return self.load_explanations(request.get('commit'))
         if action == 'conversation':
@@ -204,7 +222,7 @@ class WebProject:
                 question = node_prompt(selected)
                 with self._general_session() as general:
                     answer = general.ask('explain', question, revision=revision, model=request.get('model'),
-                                         reasoning_effort=effort)
+                                         reasoning_effort=effort, reference=selected['id'])
                     self.save_explanations(revision, [{'node': selected['id'], 'answer': answer}], source, session=general)
             record = self.cache.records[key]
             result = {field: record[field] for field in ('answer', 'model', 'reasoning_effort')}

@@ -111,7 +111,7 @@ class Workspace:
             if not self.worker:
                 raise ValueError('請先選擇本機資料夾')
             worker, session, operation_lock = self.worker, self.session_id, self.lock
-            readonly = request['action'] in ('source', 'conversation')
+            readonly = request['action'] in ('source', 'conversation', 'disclosures')
             queued_at = monotonic()
             if not readonly:
                 if request['action'] == 'ask':
@@ -145,6 +145,8 @@ class Workspace:
                     response = worker.read_source(request)
                 elif request['action'] == 'conversation':
                     response = worker.read_conversation(request)
+                elif request['action'] == 'disclosures':
+                    response = worker.read_disclosures(request)
                 else:
                     response = worker.dispatch(request)
                 if request['action'] == 'ask':

@@ -1,7 +1,72 @@
+import json
+
 import pytest
 
+from app.agent.disclosure import read_receipts, sent_items
+from app.agent.validation import validate_answer
 from app.indexer import index_repository
 from app.source_tools import SourceTools
+from tests.support.fake_backend import Backend
+
+
+def test_search_locations_are_not_read_evidence(repository, tmp_path):
+    repo, database, write, commit, _ = repository
+    write('service.py', 'def unique_query():\n    return "unique_query text"\n')
+    write('other.py', 'value = "unique_query"\n')
+    sha = commit()
+    index_repository(repo, database)
+    log = tmp_path / 'receipts.jsonl'
+    tools = SourceTools(repo, database, sha, log)
+    hits = tools.search_source('unique_query', limit=3)['matches']
+    assert sorted((h['path'], h['line']) for h in hits) == [
+        ('other.py', 1), ('service.py', 1), ('service.py', 2)]
+    tools.search_source('no such word')
+    receipts = read_receipts(log)
+    assert receipts == [dict(kind='search', tool='search_source', commit=sha,
+                             path=h['path'], start=h['line'], end=h['line']) for h in hits]
+    assert sent_items(receipts)['items'] == [dict(kind='search', path=h['path'], line=h['line']) for h in hits]
+    assert tools.session_evidence() == ([], set())
+    with pytest.raises(ValueError, match='尚未讀取'):
+        validate_answer(Backend(read=False).run('chat', 'question', tools), tools)
+
+
+def test_metadata_counts_and_turn_order(repository, tmp_path):
+    repo, database, write, commit, _ = repository
+    write('service.py', 'def service():\n    return 42\n')
+    write('other.py', 'value = 1\n')
+    sha = commit()
+    index_repository(repo, database)
+    log = tmp_path / 'receipts.jsonl'
+    tools = SourceTools(repo, database, sha, log)
+    tools.status()
+    tools.files(limit=1)
+    tools.read_source('service.py', 2, 100)
+    symbols = tools.search('service')['results']
+    nodes = tools.dependencies(symbols[0]['id'])['nodes']
+    tools.files()
+    with pytest.raises(ValueError):
+        tools.dependencies('missing', 'invalid')
+    receipts = read_receipts(log)
+    assert [r for r in receipts if r['kind'] == 'metadata'] == [
+        dict(kind='metadata', tool=tool, commit=sha, results=count) for tool, count in [
+            ('index_status', 1), ('list_files', 1), ('search_symbols', len(symbols)),
+            ('dependencies', len(nodes)), ('list_files', 2)]]
+    assert sent_items(receipts)['items'] == [
+        dict(kind='metadata', tool='index_status', calls=1, results=1),
+        dict(kind='metadata', tool='list_files', calls=2, results=3),
+        dict(kind='read', path='service.py', start=2, end=2),
+        dict(kind='metadata', tool='search_symbols', calls=1, results=len(symbols)),
+        dict(kind='metadata', tool='dependencies', calls=1, results=len(nodes))]
+
+
+def test_receipts_use_byte_offset_and_ignore_only_incomplete_tail(tmp_path):
+    log = tmp_path / 'receipts.jsonl'
+    previous = '{"path":"路徑"}\r\n'.encode()
+    log.write_bytes(previous + b'{"kind":"read"}\r\n{"kind":')
+    assert read_receipts(log, len(previous)) == [{'kind': 'read'}]
+    log.write_bytes(b'{\n{}\n')
+    with pytest.raises(json.JSONDecodeError):
+        read_receipts(log)
 
 
 def test_tools_only_read_indexed_commit_and_known_relations(repository):
