@@ -7,7 +7,7 @@ from app.settings import resolve_model
 from .models import list_models, validate_effort
 from .schema import ANSWER_SCHEMA
 from .prompt_loader import INSTRUCTIONS
-from .runtime_policy import runtime_config, toml_value, validate_thread
+from .runtime_policy import ENABLED_TOOLS, runtime_config, toml_value, validate_thread
 
 
 class CodexBackend:
@@ -100,8 +100,7 @@ class CodexBackend:
                     if catalog.next_cursor or {server.name for server in enabled} != {"pua"}:
                         raise RuntimeError("Codex 工具範圍不符合本專案限制；已停止分析")
                     break
-                expected = {"index_status", "list_files", "search_symbols", "read_source", "search_source", "dependencies"}
-                if set(enabled[0].tools) != expected:
+                if set(enabled[0].tools) != set(ENABLED_TOOLS):
                     raise RuntimeError("受控來源工具未完整就緒")
                 self.revision = tools.revision
                 self.model = started.model

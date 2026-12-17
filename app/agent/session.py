@@ -127,10 +127,8 @@ class AgentSession:
                     progress.update('validation')
                 answer = validate_answer(response, tools)
             if mode == 'explain':
-                self.analysis_paths = {item['path'] for item in tools.read_ranges}
-                if log.exists():
-                    with log.open('rb') as stream:
-                        self.analysis_paths.update(json.loads(line)['path'] for line in stream if line.strip())
+                reads, _ = tools.session_evidence()
+                self.analysis_paths = {item['path'] for item in reads}
             if self.on_model and self.model:
                 self.on_model(self.model)
             with Storage(self.database) as store:

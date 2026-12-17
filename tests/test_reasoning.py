@@ -121,7 +121,7 @@ def test_sdk_default_reloads_thread_configuration_after_explicit_effort(tmp_path
                           instruction_sources=[], thread=NS(id='same-thread'), model='a',
                           reasoning_effort='high' if method == 'thread/resume' else 'low')
             return NS(data=[NS(name='pua', tools=dict.fromkeys(['index_status', 'list_files',
-                'search_symbols', 'read_source', 'search_source', 'dependencies']))], next_cursor=None)
+                'search_symbols', 'read_source', 'search_source', 'dependencies', 'blame', 'commit_info']))], next_cursor=None)
 
     class Thread:
         def __init__(self, client, id): self.id = id
@@ -168,7 +168,7 @@ def test_resumed_thread_default_uses_fresh_environment_not_persisted_effort(tmp_
                           thread=NS(id='baseline' if probe else 'saved-thread'), model='a',
                           reasoning_effort=environment if probe else 'high')
             return NS(data=[NS(name='pua', tools=dict.fromkeys(['index_status', 'list_files',
-                'search_symbols', 'read_source', 'search_source', 'dependencies']))], next_cursor=None)
+                'search_symbols', 'read_source', 'search_source', 'dependencies', 'blame', 'commit_info']))], next_cursor=None)
 
     class Thread:
         def __init__(self, client, id): self.id = id

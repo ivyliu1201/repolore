@@ -290,7 +290,8 @@ def test_sdk_disables_inherited_mcp_servers_before_model_turn(repository, monkey
     repo, database, sha = setup_project(repository)
     configurations = []
     turns = []
-    names = {"index_status", "list_files", "search_symbols", "read_source", "search_source", "dependencies"}
+    names = {"index_status", "list_files", "search_symbols", "read_source", "search_source",
+             "dependencies", "blame", "commit_info"}
     class Client:
         def __init__(self, config):
             self.config = tomllib.loads("\n".join(config.config_overrides))
@@ -323,6 +324,7 @@ def test_sdk_disables_inherited_mcp_servers_before_model_turn(repository, monkey
         backend.run("overview", "Introduce", source)
         assert len(configurations) == 2
         assert configurations[-1]["mcp_servers"]["foreign"]["enabled"] is False
+        assert set(configurations[-1]["mcp_servers"]["pua"]["enabled_tools"]) == names
         assert configurations[-1]["features"]["shell_tool"] is False
         assert turns == [1]
     finally:

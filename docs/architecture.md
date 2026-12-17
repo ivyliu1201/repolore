@@ -37,7 +37,7 @@ HTTP 層驗證 loopback 來源並轉換請求。協調器依專案工作階段�
 | Worker 協定與專案操作 | `app/web_worker.py` 解析 JSON 與 CLI 旗標、分派工作。`app/workspace/project.py` 組裝專案操作與工作階段，由 `load_explanations` 組合本機說明與快取。 | `tests/test_lifecycle.py`、`tests/test_performance.py`、`tests/test_web.py` |
 | 索引與概述的發布、恢復 | `app/workspace/catalog.py` 對齊快照與概述，發布時原子替換概述；失敗恢復前一有效版本。概述閱讀版本獨立於節點說明，同 commit 更新介紹保留功能身分與來源，不使既有節點說明失效。`app/indexer.py` 負責增量解析、快照與覆蓋摘要。 | `tests/test_index_reuse.py`、`tests/test_updates.py`、`tests/test_web.py` |
 | 已提交來源、語言與圖譜 | `app/repository.py` 讀提交樹與 blob；`source_policy.py` 過濾路徑及敏感內容；`app/parsers/` 解析語言；`app/graph.py` 建立節點及可查證關係。 | `tests/test_indexer.py`、`tests/test_languages.py` |
-| 讀檔、符號搜尋與引用 | `app/source_tools.py` 共用固定版本、行號範圍及證據紀錄；`app/tools.py` 將六項查詢包成 stdio MCP。`app/workspace/readers.py` 獨立讀取來源與 SQLite 對話。 | `tests/test_tools.py`、`tests/test_runtime_policy.py` |
+| 讀檔、符號搜尋、歷史與引用 | `app/source_tools.py` 管理固定版本、行號範圍及證據紀錄，透過 `app/repository.py` 讀取 `blame` 與 `commit_info` 所需的 Git 歷史。`app/tools.py` 將八項查詢包成 stdio MCP。`app/workspace/readers.py` 獨立讀取來源與 SQLite 對話。 | `tests/test_tools.py`、`tests/test_history.py`、`tests/test_runtime_policy.py` |
 | 問答、模型與登入 | `app/agent/session.py` 管索引版本、模型回合、修正與保存順序；`codex_backend.py` 管 SDK start／resume／close；`models.py` 讀模型目錄；`cli_runtime.py` 定位本機 CLI 與可用登入環境。 | `tests/test_agent.py`、`tests/test_models.py`、`tests/test_reasoning.py` |
 | 模型限制與輸出品質 | `app/agent/runtime_policy.py` 強制唯讀與工具範圍；`schema.py` 定義格式；`validation.py` 驗證 commit、來源與候選。 `prompts/system.md` 管共用指令，`prompts/tasks/` 管各任務；`prompt_loader.py` 只載入產品允許的名稱。 | `tests/test_runtime_policy.py`、`tests/test_agent.py` |
 | 節點說明與知識重用 | `app/agent/explanations.py` 產生節點提示、規則與衍生說明，並驗證來源。`app/workspace/cache.py` 驗證依賴指紋與原子保存，`knowledge.py` 依本題選取同版摘要。 | `tests/test_explanations.py`、`tests/test_knowledge.py` |
@@ -46,7 +46,7 @@ HTTP 層驗證 loopback 來源並轉換請求。協調器依專案工作階段�
 
 ## 邊界與資料擁有者
 
-- **程序與權限。** Windows 以內附 Python 執行 worker，產品外部的資料目錄保存快取與對話。Docker 以非 root 使用者執行、唯讀掛載來源，資料與登入分別置於 volume。兩者共用 SDK 限制與六個 MCP 工具。程式驗證每次 start／resume 的唯讀、拒絕升權、指令來源及工具；未符合即停止。技術條件見規格 §15.1、§18。
+- **程序與權限。** Windows 以內附 Python 執行 worker，產品外部的資料目錄保存快取與對話。Docker 以非 root 使用者執行、唯讀掛載來源，資料與登入分別置於 volume。兩者共用 SDK 限制與八個 MCP 工具。程式驗證每次 start／resume 的唯讀、拒絕升權、指令來源及工具；未符合即停止。技術條件見規格 §5、§9。
 - **登入與設定。** 個人 Codex 有全域指令時，由使用者在產品專用環境完成官方登入。SDK 自行管理憑證與 thread；產品設定由 `app/settings.py` 載入 `config/agent.toml`。產品外資料不能替代系統 Prompt、提供任意工具或切換來源版本。
 - **請求與回應。** 原生與 Docker 主機各以單一管道連接專案 worker，雙方以鎖保護逐行 JSON 寫入。主機為每個請求產生字串 `id`，讀取執行緒依同名欄位將回應交給等待者，忽略未知或已逾時的 ID。管道中斷立即通知所有等待者。
 - **排程。** Worker 以最多兩條執行緒處理 `source`、`conversation` 與 `version`，其餘操作依序執行。同一專案同時只執行一個模型工作。`index` 或 `explain` 執行中可排一題 `ask`，對話查詢以 `queued` 回報等待狀態。等待超過 240 秒可重試，其他操作忙碌時直接回報錯誤。
