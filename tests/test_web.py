@@ -33,11 +33,11 @@ def test_only_product_modules_are_served():
         thread.join()
 
 
-def prepare(repository, backend=None):
+def prepare(repository, backend=None, *, backend_factory=None):
     repo, database, write, commit, git = repository
     write('service.py', "def batch_status():\n    return 'ready'\n")
     sha = commit()
-    return WebProject(repo, database, backend or Backend()), sha
+    return WebProject(repo, database, backend or Backend(), preparation_backend_factory=backend_factory), sha
 
 
 def test_web_index_is_real_and_source_is_pinned(repository):
