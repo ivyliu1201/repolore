@@ -32,6 +32,13 @@ def content_category(reason):
             "Suspected sensitive content excluded": "sensitive"}.get(reason, "default")
 
 
+def _fingerprint(lines):
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()
+
+
+NO_CUSTOM_RULES = _fingerprint([])
+
+
 class ExclusionPolicy:
     def __init__(self, patterns):
         if not isinstance(patterns, list) or len(patterns) > 500:
@@ -44,7 +51,7 @@ class ExclusionPolicy:
             self._spec = GitIgnoreSpec.from_lines(lines)
         except (ValueError, re.PatternError) as error:
             raise ValueError("無法解析排除規則") from error
-        self.fingerprint = hashlib.sha256("\n".join(lines).encode()).hexdigest()
+        self.fingerprint = _fingerprint(lines)
 
     def path_category(self, path):
         if excluded_path(path):
@@ -52,7 +59,8 @@ class ExclusionPolicy:
         return "custom" if self._spec.match_file(path) else None
 
     def matches_snapshot(self, snapshot):
-        return snapshot is not None and snapshot.get("exclusion_fingerprint") == self.fingerprint
+        # Snapshots built before custom rules existed applied only the defaults.
+        return snapshot is not None and snapshot.get("exclusion_fingerprint", NO_CUSTOM_RULES) == self.fingerprint
 
     def evidence_excluded(self, answer):
         if answer.get("evidence_excluded") or any(self.path_category(span["path"]) for span in answer.get("evidence", [])):

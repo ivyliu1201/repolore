@@ -292,3 +292,17 @@ def test_legacy_consent_survives_migration_and_project_settings_are_isolated(rep
     with Storage(database) as store:
         assert store.exclusions(root) == ['billing/']
         assert store.sending_confirmed(root)
+
+
+def test_snapshot_without_fingerprint_matches_only_default_rules(repository):
+    repo, database, write, commit, _ = repository
+    write('service.py', 'value = 1\n')
+    sha = commit()
+    index_repository(repo, database)
+    with Storage(database) as store:
+        legacy = store.snapshot(str(repo.resolve()), sha)
+        del legacy['exclusion_fingerprint']
+        store.save(legacy)
+    assert ExclusionPolicy([]).matches_snapshot(legacy)
+    assert not ExclusionPolicy(['billing/']).matches_snapshot(legacy)
+    assert SourceTools(repo, database, sha).read_source('service.py', 1, 1)['text'] == 'value = 1'
