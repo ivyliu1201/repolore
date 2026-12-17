@@ -9,6 +9,7 @@ from app.agent.prompt_loader import load_prompt
 from app.agent.explanations import file_explanation, node_prompt, structural_explanation
 from app.questions import validate_question
 from app.repository import Repository, validate_database
+from app.source_policy import ExclusionPolicy
 from app.storage import Storage
 from app.source_tools import SourceTools
 from app.settings import resolve_model
@@ -77,12 +78,13 @@ class WebProject:
             message = store.begin_message(self.saved_conversation['id'], message_id, question, context,
                                           self.repository.head(), request.get('model'), request.get('reasoning_effort'))
         if message['status'] == 'complete':
-            return {'answer': message['answer'], 'model': message['model'], 'reasoning_effort': message['reasoning_effort'], 'message_id': message_id,
+            answer = ExclusionPolicy(current['exclusions']).mark_evidence(message['answer'])
+            return {'answer': answer, 'model': message['model'], 'reasoning_effort': message['reasoning_effort'], 'message_id': message_id,
                     'status': 'complete', 'project': current}
         context = message['context']
         prefix = load_prompt('chat-context', type=context['type'], name=context['name'], commit=context['commit']) if context else ''
         with self.session.timings.measure('knowledge', commit=current['commit']) as timing:
-            knowledge = question_knowledge(question, current, self.cache.explanations, self.catalog.overview, context)
+            knowledge = question_knowledge(question, current, self.cache.explanations, current['overview'], context)
             timing.update(related_nodes=len((knowledge or {}).get('related_knowledge', [])),
                           characters=len(json.dumps(knowledge, ensure_ascii=False)) if knowledge else 0)
         self.active_message = message_id
@@ -137,6 +139,7 @@ class WebProject:
             pending = [node['id'] for node in self.cache.pending_nodes(revision, catalog)]
             pending_ids = set(pending)
             for item in answers:
+                item['answer'] = source.policy.mark_evidence(item['answer'])
                 if item['node'] in pending_ids:
                     item['needs_style_refresh'] = True
             timing.update(reused=len(reused), hits=len(answers), total=len(catalog),
@@ -173,6 +176,8 @@ class WebProject:
             raise ValueError('推理程度必須是支援的文字選項')
         if action == 'project':
             return {'project': self.project()}
+        if action == 'exclusions':
+            return {'project': self.catalog.update_exclusions(request.get('patterns'))}
         if action == 'consent':
             if request.get('accepted') is not True:
                 raise ValueError('請明確確認送出告知')
@@ -226,6 +231,7 @@ class WebProject:
                     self.save_explanations(revision, [{'node': selected['id'], 'answer': answer}], source, session=general)
             record = self.cache.records[key]
             result = {field: record[field] for field in ('answer', 'model', 'reasoning_effort')}
+            result['answer'] = source.policy.mark_evidence(result['answer'])
             if self.cache.needs_style_refresh(revision, selected):
                 result['needs_style_refresh'] = True
             return result

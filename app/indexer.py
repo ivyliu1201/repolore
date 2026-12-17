@@ -3,28 +3,37 @@ from datetime import datetime, timezone
 from app.graph import build_graph
 from app.storage import Storage
 from app.repository import Repository, validate_database
-from app.source_policy import excluded_path
+from app.source_policy import ExclusionPolicy, content_category
 from app.parsers import parse_file
 
 PARSER_VERSION = 'python-declarations-3'
 
-def index_repository(repo, database, revision=None, retry=False):
+
+def snapshot_current(snapshot, policy):
+    return policy.matches_snapshot(snapshot) and snapshot.get('parser_version') == PARSER_VERSION
+
+
+def index_repository(repo, database, revision=None, retry=False, *, select=True):
     repository = Repository(repo)
     validate_database(repository.root, database)
     revision = revision or repository.head()
     with Storage(database) as store:
-        cached = store.snapshot(str(repository.root), revision)
-        if cached and cached.get('parser_version') == PARSER_VERSION and not retry:
-            store.select_snapshot(str(repository.root), revision)
+        root = str(repository.root)
+        policy = ExclusionPolicy(store.exclusions(root))
+        cached = store.snapshot(root, revision)
+        if snapshot_current(cached, policy) and not retry:
+            if select:
+                store.select_snapshot(root, revision)
             return status_summary({**cached, "parsed_files": 0})
-        previous = store.snapshot(str(repository.root))
+        previous = cached or store.snapshot(root)
     tree = repository.tree(revision)
     files, errors, excluded = {}, [], []
     parsed = 0
     old_files = previous["files"] if previous else {}
     for path, entry in tree.items():
-        if excluded_path(path):
-            excluded.append({"path": path, "reason": "Excluded path"})
+        category = policy.path_category(path)
+        if category:
+            excluded.append({"path": path, "reason": "Excluded path", "category": category})
             continue
         old = old_files.get(path)
         if (old and old["blob"] == entry["blob"] and previous.get('parser_version') == PARSER_VERSION
@@ -35,7 +44,7 @@ def index_repository(repo, database, revision=None, retry=False):
         try:
             text = repository.read_entry(path, entry)
         except ValueError as error:
-            excluded.append({"path": path, "reason": str(error)})
+            excluded.append({"path": path, "reason": str(error), "category": content_category(str(error))})
             continue
         try:
             parsed += 1
@@ -54,9 +63,10 @@ def index_repository(repo, database, revision=None, retry=False):
     snapshot = {"root": str(repository.root), "commit": revision, "state": "partial" if errors else "complete",
                 "files": files, "nodes": nodes, "edges": edges, "errors": errors, "excluded": excluded,
                 "indexed_at": datetime.now(timezone.utc).isoformat(), "parsed_files": parsed,
-                "semantic_state": "pending", "parser_version": PARSER_VERSION}
+                "semantic_state": "pending", "parser_version": PARSER_VERSION,
+                "exclusion_fingerprint": policy.fingerprint}
     with Storage(database) as store:
-        store.save(snapshot)
+        store.save(snapshot, select=select)
     return status_summary(snapshot)
 
 

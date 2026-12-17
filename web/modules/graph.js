@@ -1,6 +1,6 @@
 import { $, $$, icon, types, nodeTypeLabel, iconButton, edgeNames, textElement, actionButton } from './dom.js';
 import { featureGraph as projectFeatureGraph, featurePreview, impactItems, groupRelations, nodePreview, nodeRelations } from './graph-data.js';
-import { claimLabel, flowText, markdown, readingClaims, renderRisks, renderSendLimit, summaryHasFlow, summaryStatements, uniqueEvidence } from './formatting.js';
+import { claimLabel, flowText, markdown, readingClaims, renderRisks, renderWarnings, summaryHasFlow, summaryStatements, uniqueEvidence } from './formatting.js';
 import { effortLabel } from './models.js';
 
 function readingDisclosure(title, section) {
@@ -102,7 +102,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     if (!feature) return;
     const olderStyle = answer?.generation?.needs_style_refresh === true;
     renderFeatureIntroduction($('#featureDescription'), olderStyle ? '' : summary, feature.description);
-    renderSendLimit($('#featureDescription'), answer);
+    renderWarnings($('#featureDescription'), answer, feature);
     const documentScope = '文件支持，實作未確認';
     if (feature.description?.includes(documentScope) && !$('#featureDescription').innerText.includes(documentScope)) {
       $('#featureDescription').append(textElement('p', documentScope, 'coverage-warning'));
@@ -422,11 +422,14 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     const scroll = savedScroll || [viewport.scrollLeft, 0], project = state.project;
     const focused = Boolean(state.feature || state.located || state.impact || state.answerLocation);
     $('#mapPage').classList.toggle('catalog-mode', !focused);
-    $('#mapPage').classList.toggle('has-catalog', features().length > 0);
-    $('#catalogHeading').hidden = focused || !features().length;
-    $('#catalogMeta').textContent = features().length + ' 項';
+    const catalog = features();
+    const excluded = (project?.overview?.features || []).filter(feature => feature.evidence_excluded);
+    const count = catalog.length + excluded.length;
+    $('#mapPage').classList.toggle('has-catalog', count > 0);
+    $('#catalogHeading').hidden = focused || !count;
+    $('#catalogMeta').textContent = count + ' 項';
     const list = $('#featureCatalog'); list.replaceChildren();
-    if (!focused) for (const feature of features()) {
+    if (!focused) for (const feature of catalog) {
       const item = textElement('article', '', 'catalog-item');
       item.dataset.node = feature.id;
       const select = actionButton('', () => chooseNode(feature.id), 'catalog-select');
@@ -434,6 +437,13 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       const mark = textElement('span', '', 'catalog-icon'); mark.innerHTML = icon('map');
       select.append(mark, textElement('strong', titleOf(feature)), textElement('span', featurePreview(feature.description)), featureAction(feature));
       item.append(select); list.append(item);
+    }
+    // Excluded features remain readable without linking back into the live graph.
+    if (!focused) for (const feature of excluded) {
+      const item = textElement('article', '', 'catalog-item');
+      item.append(textElement('strong', feature.name), textElement('p', feature.description));
+      renderWarnings(item, feature);
+      list.append(item);
     }
     const overviewPanel = $('.project-overview');
     if (focused !== overviewPanel.classList.contains('focused')) {
@@ -446,7 +456,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     diagram.replaceChildren();
     renderImpact();
     $('#quickLocate').disabled = Boolean(state.impact);
-    const catalog = features(), feature = state.impact ? null : state.nodes.get(state.feature);
+    const feature = state.impact ? null : state.nodes.get(state.feature);
     const graphPanel = $('#implementationGraph'), featureKey = [project?.commit, feature?.id || ''].join(':');
     graphPanel.querySelector(':scope > summary').hidden = !feature;
     if (graphPanel.dataset.feature !== featureKey) {

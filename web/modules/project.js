@@ -1,7 +1,7 @@
 import { $, icon, statuses, textElement } from './dom.js';
-import { markdown, renderSendLimit } from './formatting.js';
+import { markdown, renderWarnings } from './formatting.js';
 
-export function createProject({ state, viewport, renderConversation, renderDetails, showScreen, evidenceButton, resetModels, hasDetailSelection }) {
+export function createProject({ state, viewport, renderConversation, renderDetails, showScreen, evidenceButton, resetModels, hasDetailSelection, cancelPending }) {
   function allNodes() { return [...state.nodes.values()]; }
   function features() { return allNodes().filter(node => node.type === 'Feature'); }
   function fileNode(path) { return allNodes().find(node => node.type === 'File' && node.path === path); }
@@ -16,6 +16,11 @@ export function createProject({ state, viewport, renderConversation, renderDetai
   function applyProject(project) {
     const changedProject = project?.path !== state.project?.path;
     const oldCommit = state.project?.commit;
+    const changedRules = !changedProject && JSON.stringify(project?.exclusions || []) !== JSON.stringify(state.project?.exclusions || []);
+    if (changedRules) {
+      cancelPending(); // Drop cached and in-flight source ranges for all commits.
+      state.explanations.clear();
+    }
     if (state.screen === 'map') state.mapScroll = [viewport.scrollLeft, viewport.scrollTop];
     if (project?.path !== state.project?.path) {
       Object.assign(state, { selected: null, feature: null, located: null, impact: null, chats: [], context: null, zoom: 1, autoFit: true, source: null, screen: 'map', mapScroll: [0, 0], mapPageScroll: 0, detailScroll: 0 });
@@ -24,7 +29,7 @@ export function createProject({ state, viewport, renderConversation, renderDetai
       state.mapKey = null; state.mapViews.clear(); state.expandedGroups.clear();
     }
     state.project = project; state.nodes = new Map((project?.nodes || []).map(node => [node.id, node]));
-    const changedVersion = !changedProject && oldCommit && oldCommit !== project?.commit;
+    const changedVersion = !changedProject && oldCommit && (oldCommit !== project?.commit || changedRules);
     if (changedVersion) {
       Object.assign(state, { selected:null, feature:null, located:null, impact:null, source:null,
         screen:state.screen === 'question' ? 'question' : 'map', mapScroll:[0,0], mapPageScroll:0,
@@ -56,10 +61,10 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     const description = project?.overview?.summary || (project?.commit ? '專案介紹尚未完成。' : '首次整理完成後會自動顯示專案介紹與功能清單。');
     const introduction = description.split(/(?<=[。！？])\s*/u)[0];
     markdown($('.project-description'), introduction);
-    renderSendLimit($('.project-description'), project?.overview);
+    renderWarnings($('.project-description'), project?.overview);
     const fullIntroduction = project?.overview?.summary?.trim() || '';
     markdown($('#overviewFull'), fullIntroduction);
-    renderSendLimit($('#overviewFull'), project?.overview);
+    renderWarnings($('#overviewFull'), project?.overview);
     $('#overviewIntroduction').hidden = !fullIntroduction;
     const analysisRisk = risk => /索引|解析器|解析不完整|靜態關係/.test(risk);
     const productRisks = [...new Set((project?.overview?.risks || []).map(risk => risk.trim()).filter(risk => risk && !analysisRisk(risk)))];
@@ -111,7 +116,11 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     if (coverage.errors.length || coverage.excluded.some(item => /\.(vue|py|java|[cm]?[jt]sx?)$/i.test(item.path))) container.append(textElement('strong', '功能辨識不完整：部分程式未納入分析。', 'coverage-warning'));
     const details = document.createElement('details'); details.append(textElement('summary', coverage.files + ' 份檔案 · ' + coverage.excluded.length + ' 份排除'));
     const list = document.createElement('ul');
-    for (const item of [...coverage.errors, ...coverage.excluded]) list.append(textElement('li', item.path + ' — ' + item.reason));
+    const categories = { default: '預設', custom: '自訂', too_large: '過大', sensitive: '機密內容' };
+    for (const item of [...coverage.errors, ...coverage.excluded]) {
+      const category = categories[item.category];
+      list.append(textElement('li', item.path + ' — ' + item.reason + (category ? '（' + category + '）' : '')));
+    }
     for (const limitation of coverage.limitations) list.append(textElement('li', limitation));
     details.append(list); container.append(details);
     const archived = (state.project.overview?.risks || []).filter(risk => /索引|解析器|解析不完整|靜態關係/.test(risk));

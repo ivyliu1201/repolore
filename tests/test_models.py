@@ -1,3 +1,5 @@
+from contextlib import closing
+
 import pytest
 
 from app.workspace.project import WebProject
@@ -121,5 +123,13 @@ def test_sdk_switch_resumes_thread_and_saves_id_before_turn(repository, tmp_path
         assert events == [('thread/start', None, 'a'), ('save', 'same-thread'), ('turn', 'same-thread', 'a'),
                           ('thread/resume', 'same-thread', 'b'), ('thread/start', None, 'b'),
                           ('save', 'same-thread'), ('turn', 'same-thread', 'b')]
+        # Changing policy must replace the MCP process even at the same commit and model.
+        with closing(WebProject(repo, database)) as project:
+            project.dispatch({'action': 'exclusions', 'patterns': ['service.py']})
+        filtered = SourceTools(repo, database, revision, tmp_path / 'filtered.jsonl')
+        events.clear()
+        backend.run('chat', 'Filtered', filtered, model='b')
+        assert events == [('thread/resume', 'same-thread', 'b'), ('save', 'same-thread'),
+                          ('turn', 'same-thread', 'b')]
     finally:
         backend.close()

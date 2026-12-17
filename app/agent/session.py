@@ -6,6 +6,7 @@ import tempfile
 from app.graph import add_features
 from app.indexer import index_repository, status_summary
 from app.repository import Repository
+from app.source_policy import ExclusionPolicy
 from app.storage import Storage
 from app.source_tools import SourceTools
 from app.settings import resolve_model, resolve_send_limit
@@ -89,14 +90,15 @@ class AgentSession:
                 raise SendingNotConfirmed()
             existing = store.snapshot(root)
             requested = store.snapshot(root, revision)
+            policy = ExclusionPolicy(store.exclusions(root))
         if existing is None:
             raise ValueError("尚未建立索引，請先執行 index")
-        if requested is None:
+        if not policy.matches_snapshot(requested):
             index_repository(self.repository.root, self.database, revision)
         elif not pinned and existing['commit'] != revision:
             with Storage(self.database) as store:
                 store.save(requested)
-        log = Path(self._temporary.name) / (revision + ".jsonl")
+        log = Path(self._temporary.name) / f"{revision}-{policy.fingerprint}.jsonl"
         tools = SourceTools(self.repository.root, self.database, revision, log, send_limit=resolve_send_limit())
         request = question
         if mode == 'chat' and knowledge and knowledge.get('commit') == revision:

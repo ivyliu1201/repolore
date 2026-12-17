@@ -57,6 +57,8 @@ def file_explanation(node, tools, saved):
     summaries, evidence, risks = [], [], []
     for item in members:
         answer = saved[(tools.revision, item['id'])]
+        if tools.policy.evidence_excluded(answer):
+            return None
         if component is None or item == component:
             purpose = answer['summary'].split('**資料輸入**')[0].replace('**這個方法是什麼**', '').strip()
             flow = answer['summary'].split('**處理流程**', 1)[-1].strip() if '**處理流程**' in answer['summary'] else ''

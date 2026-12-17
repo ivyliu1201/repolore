@@ -17,6 +17,7 @@ class CodexBackend:
         self.thread = None
         self.thread_id = None
         self.revision = None
+        self.exclusion_fingerprint = None
         self.disabled_servers = set()
         self.model = None
         self.reasoning_effort = None
@@ -63,7 +64,10 @@ class CodexBackend:
             validate_effort(reasoning_effort, model, self.list_models())
         # Resume also preserves turn overrides. Keep an independent environment
         # baseline and explicitly send it when returning to default.
-        if (self.client is None or self.revision != tools.revision or model and model != self.model
+        # The stdio MCP process holds a snapshot in memory across turns.
+        fingerprint = getattr(tools, 'snapshot', {}).get('exclusion_fingerprint')
+        if (self.client is None or self.revision != tools.revision or self.exclusion_fingerprint != fingerprint
+                or model and model != self.model
                 or reasoning_effort is None and self.reasoning_effort is not None):
             thread_id = self.thread_id
             self.close()
@@ -103,6 +107,7 @@ class CodexBackend:
                 if set(enabled[0].tools) != set(ENABLED_TOOLS):
                     raise RuntimeError("受控來源工具未完整就緒")
                 self.revision = tools.revision
+                self.exclusion_fingerprint = fingerprint
                 self.model = started.model
                 if not thread_id:
                     self.environment_efforts[self.model] = getattr(started, 'reasoning_effort', None)
@@ -165,6 +170,7 @@ class CodexBackend:
         self.thread = None
         self.thread_id = None
         self.revision = None
+        self.exclusion_fingerprint = None
         self.model = None
         self.reasoning_effort = None
         self.default_effort = None

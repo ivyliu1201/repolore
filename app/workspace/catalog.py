@@ -4,7 +4,8 @@ import json
 
 from app.agent.prompt_loader import load_prompt
 from app.graph import add_features
-from app.indexer import PARSER_VERSION, index_repository, status_summary
+from app.indexer import index_repository, snapshot_current, status_summary
+from app.source_policy import ExclusionPolicy
 from app.storage import Storage
 
 
@@ -52,43 +53,72 @@ class ProjectCatalog:
         if not self.overview:
             return
         with Storage(self.database) as store:
-            saved = store.snapshot(str(self.repository.root), self.overview['commit'])
-            if not saved:
+            root = str(self.repository.root)
+            saved = store.snapshot(root, self.overview['commit'])
+            policy = ExclusionPolicy(store.exclusions(root))
+            if not policy.matches_snapshot(saved):
                 return
             previous_catalog = (saved['nodes'], saved['edges'])
-            add_features(saved, self.overview['features'])
+            add_features(saved, [feature for feature in self.overview['features']
+                                 if not policy.evidence_excluded(feature)])
             if previous_catalog != (saved['nodes'], saved['edges']) or saved['semantic_state'] != 'complete':
                 # Older versions let a failed question overwrite a successful overview.
                 saved['semantic_state'] = 'complete'
                 store.save(saved, select=False)
 
+    def update_exclusions(self, patterns):
+        ExclusionPolicy(patterns)  # Validate before committing any change.
+        root = str(self.repository.root)
+        with Storage(self.database) as store:
+            store.save_exclusions(root, patterns)
+            latest = store.latest_revision(root)
+            revisions = store.snapshot_revisions(root)
+        failure = None
+        for revision in revisions:
+            try:
+                index_repository(self.repository.root, self.database, revision, select=revision == latest)
+            except Exception as error:
+                # The old fingerprint blocks reads. Still filter the other commits.
+                if failure is None:
+                    failure = error
+        self.reconcile()
+        if failure is not None:
+            raise failure
+        return self.state()
+
     def state(self):
         head = self.repository.head()
+        root = str(self.repository.root)
         with Storage(self.database) as store:
-            snapshot = store.snapshot(str(self.repository.root))
-            confirmed = store.sending_confirmed(str(self.repository.root))
-        if snapshot is None:
-            return {'commit': None, 'head': head, 'needs_index': True, 'coverage': None, 'nodes': [], 'edges': [], 'files': [],
-                    'overview': None, 'sending_confirmed': confirmed}
-        overview = self.overview if self.overview and self.overview['commit'] == snapshot['commit'] else None
-        return {'commit': snapshot['commit'], 'head': head, 'sending_confirmed': confirmed,
-                'needs_index': (snapshot['commit'] != head or snapshot.get('parser_version') != PARSER_VERSION
-                                or overview is None or needs_reading_update(overview)),
-                'coverage': status_summary(snapshot),
+            snapshot = store.snapshot(root)
+            confirmed = store.sending_confirmed(root)
+            patterns = store.exclusions(root)
+        policy = ExclusionPolicy(patterns)
+        revision = snapshot['commit'] if snapshot else None
+        overview = None
+        if self.overview and self.overview['commit'] == revision:
+            overview = policy.mark_evidence(self.overview)
+        state = {'commit': revision, 'head': head, 'sending_confirmed': confirmed, 'exclusions': patterns,
+                 'overview': overview, 'needs_index': (revision != head or not snapshot_current(snapshot, policy)
+                                                       or overview is None or needs_reading_update(overview))}
+        if not policy.matches_snapshot(snapshot):
+            return {**state, 'coverage': None, 'nodes': [], 'edges': [], 'files': []}
+        return {**state, 'coverage': status_summary(snapshot),
                 'nodes': snapshot['nodes'], 'edges': snapshot['edges'],
-                'files': [{'path': path, 'language': data['language'], 'line_count': data['line_count']} for path, data in snapshot['files'].items()],
-                'overview': overview}
+                'files': [{'path': path, 'language': data['language'], 'line_count': data['line_count']}
+                          for path, data in snapshot['files'].items()]}
 
     def refresh(self, current, session, *, refresh_overview=False, retry_parser=False, model=None, reasoning_effort=None):
         """Return whether the caller should reread the project after indexing."""
         if not current['needs_index'] and not refresh_overview and not retry_parser:
             return False
         revision = current['head']
+        policy = ExclusionPolicy(current['exclusions'])
         with Storage(self.database) as store:
             previous = store.snapshot(str(self.repository.root))
             cached = store.snapshot(str(self.repository.root), revision)
         try:
-            if not cached or cached.get('parser_version') != PARSER_VERSION or retry_parser:
+            if not snapshot_current(cached, policy) or retry_parser:
                 with session.timings.measure('index', commit=revision):
                     index_repository(self.repository.root, self.database, revision, retry=retry_parser is True)
             elif previous is None or previous['commit'] != revision:
@@ -100,7 +130,7 @@ class ProjectCatalog:
                     return True
                 prompt = load_prompt('overview-web')
                 check = None
-                if upgrade:
+                if upgrade and not policy.evidence_excluded(self.overview):
                     original = self.overview['features']
                     reference = {key: self.overview[key] for key in ('commit', 'summary', 'claims', 'risks') if key in self.overview}
                     prompt += '\n' + json.dumps({'existing_features': original, 'existing_overview': reference}, ensure_ascii=False)
@@ -114,11 +144,7 @@ class ProjectCatalog:
                 pending.replace(self.overview_path)
                 self.overview = answer
             else:
-                with Storage(self.database) as store:
-                    snapshot = store.snapshot(str(self.repository.root), revision)
-                    add_features(snapshot, self.overview['features'])
-                    snapshot['semantic_state'] = 'complete'
-                    store.save(snapshot, select=False)
+                self.reconcile()
         except Exception:
             if previous and (previous['commit'] != revision or current['overview']):
                 with Storage(self.database) as store:

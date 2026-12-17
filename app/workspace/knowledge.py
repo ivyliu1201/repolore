@@ -4,6 +4,8 @@ import json
 import math
 import re
 
+from app.source_policy import ExclusionPolicy
+
 
 MAX_KNOWLEDGE_CHARS = 14000
 MAX_RELATED_NODES = 3
@@ -64,10 +66,13 @@ def question_knowledge(question, current, explanations, overview, context=None):
     revision = current['commit']
     if not revision or current.get('head', revision) != revision:
         return None
+    policy = ExclusionPolicy(current.get('exclusions', []))
     catalog = {node['id']: node for node in current['nodes']}
     selected = catalog.get(context['id']) if context and context.get('commit') == revision else None
     base = explanations.get((revision, selected['id'])) if selected else overview
-    if not base or base.get('commit') != revision:
+    if base and policy.evidence_excluded(base):
+        base = {'commit': revision}
+    elif not base or base.get('commit') != revision:
         base = {'commit': revision}
         if selected:
             base.update(summary=selected.get('description', ''), source_hints=[_source_hint(selected)])
@@ -79,7 +84,7 @@ def question_knowledge(question, current, explanations, overview, context=None):
     frequency = Counter()
     for node in current['nodes']:
         answer = explanations.get((revision, node['id']))
-        if not answer or answer.get('commit') != revision or node == selected:
+        if not answer or answer.get('commit') != revision or node == selected or policy.evidence_excluded(answer):
             continue
         title = _terms(' '.join(str(node.get(key, '')) for key in ('name', 'qualified', 'path')))
         prose = '\n'.join([node.get('description', ''), answer.get('summary', ''),

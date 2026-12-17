@@ -9,6 +9,11 @@ import uuid
 from app.questions import matches_message
 
 
+def read_exclusions(connection, root):
+    row = connection.execute('SELECT exclusions FROM project_settings WHERE root=?', (root,)).fetchone()
+    return json.loads(row[0]) if row and row[0] is not None else []
+
+
 def message_from_row(row):
     """Decode a saved message identically for writable and read-only connections."""
     message = dict(row)
@@ -42,7 +47,7 @@ class Storage:
                 model TEXT, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
                 reasoning_effort TEXT, PRIMARY KEY(conversation_id, id));
             CREATE TABLE IF NOT EXISTS project_settings (
-                root TEXT PRIMARY KEY, sending_confirmed_at TEXT);
+                root TEXT PRIMARY KEY, sending_confirmed_at TEXT, exclusions TEXT);
             CREATE TABLE IF NOT EXISTS disclosures (
                 id INTEGER PRIMARY KEY, root TEXT NOT NULL, revision TEXT NOT NULL, action TEXT NOT NULL,
                 reference TEXT, kind TEXT NOT NULL, tool TEXT NOT NULL, path TEXT, start INTEGER,
@@ -50,10 +55,11 @@ class Storage:
             CREATE INDEX IF NOT EXISTS disclosures_by_file ON disclosures(root, path);
         """)
         with self.connection:
-            for table in ('conversations', 'messages'):
+            for table, column in (('conversations', 'reasoning_effort'), ('messages', 'reasoning_effort'),
+                                  ('project_settings', 'exclusions')):
                 columns = {row['name'] for row in self.connection.execute(f'PRAGMA table_info({table})')}
-                if 'reasoning_effort' not in columns:
-                    self.connection.execute(f'ALTER TABLE {table} ADD COLUMN reasoning_effort TEXT')
+                if column not in columns:
+                    self.connection.execute(f'ALTER TABLE {table} ADD COLUMN {column} TEXT')
 
     def __enter__(self):
         return self
@@ -73,6 +79,20 @@ class Storage:
                 'ON CONFLICT(root) DO UPDATE SET sending_confirmed_at=excluded.sending_confirmed_at',
                 (root, datetime.now(timezone.utc).isoformat()))
 
+    def exclusions(self, root):
+        return read_exclusions(self.connection, root)
+
+    def save_exclusions(self, root, patterns):
+        with self.connection:
+            self.connection.execute(
+                'INSERT INTO project_settings(root, exclusions) VALUES(?, ?) '
+                'ON CONFLICT(root) DO UPDATE SET exclusions=excluded.exclusions',
+                (root, json.dumps(patterns, ensure_ascii=False)))
+
+    def snapshot_revisions(self, root):
+        return [row[0] for row in self.connection.execute(
+            'SELECT revision FROM snapshots WHERE root=? ORDER BY revision', (root,))]
+
     def save_disclosures(self, rows):
         now = datetime.now(timezone.utc).isoformat()
         with self.connection:
@@ -87,12 +107,15 @@ class Storage:
         with self.connection:
             self.connection.execute('DELETE FROM disclosures WHERE root=?', (root,))
 
+    def latest_revision(self, root):
+        row = self.connection.execute("SELECT revision FROM latest WHERE root=?", (root,)).fetchone()
+        return row[0] if row else None
+
     def snapshot(self, root, revision=None):
         if revision is None:
-            row = self.connection.execute("SELECT revision FROM latest WHERE root=?", (root,)).fetchone()
-            if row is None:
+            revision = self.latest_revision(root)
+            if revision is None:
                 return None
-            revision = row[0]
         row = self.connection.execute("SELECT payload FROM snapshots WHERE root=? AND revision=?",
                                       (root, revision)).fetchone()
         return json.loads(row[0]) if row else None

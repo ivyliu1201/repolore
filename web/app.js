@@ -23,7 +23,7 @@ const { loadModels, resetModels } = createModels({ state, api });
 const { evidenceButton, renderAnswer, renderClaim } = createAnswerRenderer({ loadSource: (...args) => loadSource(...args),
   getAnswerMethods: answer => answerMethods(answer, state.project, state.nodes),
   readExcerpt: (e, commit) => api('/api/source?' + new URLSearchParams({ commit, path: e.path, start: e.start, end: Math.min(e.end, e.start + 39) })) });
-const { applyProject, allNodes, features, fileNode, titleOf, featureFiles } = createProject({ state, viewport, resetModels, hasDetailSelection,
+const { applyProject, allNodes, features, fileNode, titleOf, featureFiles } = createProject({ state, viewport, resetModels, hasDetailSelection, cancelPending,
   renderConversation: () => renderConversation(), renderDetails: () => renderDetails(), showScreen, evidenceButton });
 const { renderDetails, explainNode, loadExplanations, updateExplanationStatus } = createDetails({ state, api, runModelWork, notify, setBusy, titleOf, featureFiles, fileNode,
   allNodes, evidenceButton, renderClaim, hasDetailSelection, refreshFlow: () => refreshFlow(), loadNodeSource: node => loadNodeSource(node), chooseNode: openDetails,

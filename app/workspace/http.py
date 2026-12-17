@@ -69,13 +69,16 @@ def create_server(port=8766, workspace=None):
                 return self.send_json(403, {'error': '不允許的來源'})
             action = {'/api/select-folder': 'select', '/api/index': 'index', '/api/ask': 'ask',
                       '/api/consent': 'consent', '/api/disclosures/clear': 'disclosures_clear',
+                      '/api/exclusions': 'exclusions',
                       '/api/explain': 'explain', '/api/explanations': 'explanations',
                       '/api/leave': 'leave', '/api/conversation/new': 'conversation_new'}.get(self.path)
             if not action:
                 return self.send_json(404, {'error': '找不到此操作'})
             try:
                 length = int(self.headers.get('Content-Length', '0'))
-                if not 0 <= length <= 32000:
+                # 500 × 300 characters, including JSON surrogate-pair escapes.
+                max_length = 2_000_000 if action == 'exclusions' else 32000
+                if not 0 <= length <= max_length:
                     raise ValueError('請求內容過長')
                 request = json.loads(self.rfile.read(length) or b'{}')
                 if not isinstance(request, dict):
