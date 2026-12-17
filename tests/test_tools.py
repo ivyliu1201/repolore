@@ -23,7 +23,7 @@ def test_search_locations_are_not_read_evidence(repository, tmp_path):
     tools.search_source('no such word')
     receipts = read_receipts(log)
     assert receipts == [dict(kind='search', tool='search_source', commit=sha,
-                             path=h['path'], start=h['line'], end=h['line']) for h in hits]
+                             path=h['path'], start=h['line'], end=h['line'], chars=len(h['text'])) for h in hits]
     assert sent_items(receipts)['items'] == [dict(kind='search', path=h['path'], line=h['line']) for h in hits]
     assert tools.session_evidence() == ([], set())
     with pytest.raises(ValueError, match='尚未讀取'):

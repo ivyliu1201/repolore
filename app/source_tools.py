@@ -39,7 +39,6 @@ class SourceTools:
         self.revision = revision
         self.evidence_log = Path(evidence_log) if evidence_log else None
         self.send_limit = DEFAULT_SEND_LIMIT if send_limit is None else send_limit
-        self._record_usage = send_limit is not None
         self._evidence_lock = Lock()
         self.read_ranges = []
         self.history_commits = set()
@@ -115,9 +114,6 @@ class SourceTools:
                 if limit is not None and sent_chars(previous) + sum(r["chars"] for r in receipts) > limit:
                     self._append_receipts("limit", tool, [{}])
                     raise SendLimitReached(limit)
-                if limit is None and not self._record_usage:
-                    # Standalone callers without a budget still produce the original receipt format.
-                    receipts = [{k: v for k, v in item.items() if k != "chars"} for item in receipts]
             self._append_receipts(kind, tool, receipts)
 
     def _append_receipts(self, kind, tool, receipts):

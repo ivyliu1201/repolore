@@ -36,8 +36,8 @@ def sent_usage(receipts):
     return {'chars': sent_chars(receipts), 'limit_reached': any(r['kind'] == 'limit' for r in receipts)}
 
 
-def sent_items(receipts, *, include_usage=None):
-    limit, receipts = current_turn(receipts)
+def sent_items(receipts):
+    _, receipts = current_turn(receipts)
     items, metadata = [], {}
     for receipt in receipts:
         if receipt['kind'] == 'limit':
@@ -58,13 +58,7 @@ def sent_items(receipts, *, include_usage=None):
         elif 'start' in receipt:
             item.update(start=receipt['start'], end=receipt['end'])
         items.append(item)
-    if include_usage is None:
-        # A pre-budget log cannot tell us how many characters were sent.
-        include_usage = limit is not None or any('chars' in r or r['kind'] == 'limit' for r in receipts)
-    result = {'items': items}
-    if include_usage:
-        result.update(sent_usage(receipts))
-    return result
+    return {'items': items, **sent_usage(receipts)}
 
 
 def disclosure_rows(receipts, root, mode, reference):

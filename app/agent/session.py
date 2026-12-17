@@ -32,12 +32,10 @@ def answer_result(answer, question, snapshot):
 
 
 class AgentSession:
-    def __init__(self, repository, database, backend=None, *, include_send_usage=False):
+    def __init__(self, repository, database, backend=None):
         self.repository = Repository(repository)
         self.database = database
         self.backend = backend
-        # Keep the original Python result shape for existing callers. Enforcement is unconditional.
-        self.include_send_usage = include_send_usage
         self.timings = Timings(database)
         self.thread_id = None
         self.on_thread = None
@@ -180,7 +178,7 @@ class AgentSession:
                 # Preserve the original model or validation failure during unwinding.
                 if result is not None:
                     raise
-        result['sent'] = sent_items(receipts, include_usage=self.include_send_usage)
+        result['sent'] = sent_items(receipts)
         return result
 
     def close(self):

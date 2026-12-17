@@ -36,7 +36,7 @@ def main(argv=None):
         if args.command == "index":
             indexed = index_repository(repo.root, database)
             if confirmed:
-                session = AgentSession(repo.root, database, include_send_usage=True)
+                session = AgentSession(repo.root, database)
                 understanding = session.ask("overview", load_prompt('index-cli'), revision=indexed["commit"])
                 output = {**understanding["coverage"], "parsed_files": indexed["parsed_files"], "understanding": understanding}
             else:
@@ -51,7 +51,7 @@ def main(argv=None):
         else:
             if not confirmed:
                 raise SendingNotConfirmed()
-            session = AgentSession(repo.root, database, include_send_usage=True)
+            session = AgentSession(repo.root, database)
             if args.command == "chat":
                 with Storage(database) as store:
                     if store.snapshot(str(repo.root)) is None:

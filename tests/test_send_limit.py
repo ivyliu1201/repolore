@@ -53,7 +53,7 @@ def test_repair_shares_limit_and_the_next_question_starts_fresh(source, monkeypa
             return answer
 
     backend = Repair(read=False)
-    with closing(AgentSession(source.repository.root, source.database, backend, include_send_usage=True)) as session:
+    with closing(AgentSession(source.repository.root, source.database, backend)) as session:
         first = session.ask('chat', 'First', reference='first')
         assert first['sent']['chars'] == 800 and first['sent']['limit_reached'] is True
         assert len(first['sent']['items']) == 2
