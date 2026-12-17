@@ -20,9 +20,28 @@ def read_receipts(log, offset=0):
     return receipts
 
 
-def sent_items(receipts):
+def current_turn(receipts):
+    """Only a host-written turn starts a budget, even for a long-lived MCP server."""
+    for index in range(len(receipts) - 1, -1, -1):
+        if receipts[index].get('kind') == 'turn':
+            return receipts[index]['limit'], receipts[index + 1:]
+    return None, receipts
+
+
+def sent_chars(receipts):
+    return sum(r.get('chars', 0) for r in receipts if r.get('kind') in ('read', 'search', 'history'))
+
+
+def sent_usage(receipts):
+    return {'chars': sent_chars(receipts), 'limit_reached': any(r['kind'] == 'limit' for r in receipts)}
+
+
+def sent_items(receipts, *, include_usage=None):
+    limit, receipts = current_turn(receipts)
     items, metadata = [], {}
     for receipt in receipts:
+        if receipt['kind'] == 'limit':
+            continue
         kind, tool = receipt['kind'], receipt['tool']
         if kind == 'metadata':
             if tool not in metadata:
@@ -39,7 +58,13 @@ def sent_items(receipts):
         elif 'start' in receipt:
             item.update(start=receipt['start'], end=receipt['end'])
         items.append(item)
-    return {'items': items}
+    if include_usage is None:
+        # A pre-budget log cannot tell us how many characters were sent.
+        include_usage = limit is not None or any('chars' in r or r['kind'] == 'limit' for r in receipts)
+    result = {'items': items}
+    if include_usage:
+        result.update(sent_usage(receipts))
+    return result
 
 
 def disclosure_rows(receipts, root, mode, reference):
@@ -47,4 +72,4 @@ def disclosure_rows(receipts, root, mode, reference):
     return [dict(root=root, revision=r['commit'], action=action, reference=reference,
                  kind=r['kind'], tool=r['tool'], path=r.get('path'), start=r.get('start'),
                  end=r.get('end'), target=r.get('target'), results=r.get('results'))
-            for r in receipts]
+            for r in receipts if r['kind'] not in ('turn', 'limit')]

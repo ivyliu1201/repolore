@@ -1,6 +1,6 @@
 import { $, nodeTypeLabel, textElement, actionButton } from './dom.js';
 import { nodeRelations } from './graph-data.js';
-import { markdown, readingClaims, renderRisks, uniqueEvidence, summaryHasFlow, summaryStatements } from './formatting.js';
+import { markdown, readingClaims, renderRisks, renderSendLimit, uniqueEvidence, summaryHasFlow, summaryStatements } from './formatting.js';
 import { modelSelection, effortLabel } from './models.js';
 import { suggestedQuestions } from './chat.js';
 
@@ -111,6 +111,7 @@ export function createDetails({ state, api, runModelWork, notify, setBusy, title
         }
       }
       const cited = new Set([...$('#nodeExplanation').querySelectorAll('[data-evidence]')].map(item => item.dataset.evidence));
+      renderSendLimit(explanation, answer);
       $('#flowList').replaceChildren(...uniqueEvidence([...(answer.evidence || []), ...evidence])
         .filter(item => !cited.has([answer.commit, item.path, item.start, item.end].join(':'))).map(item => evidenceButton(item, answer.commit)));
     }

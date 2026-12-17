@@ -1,4 +1,5 @@
 """Coordinate commit-scoped analysis and validated results."""
+from contextlib import suppress
 from pathlib import Path
 import json
 import tempfile
@@ -7,9 +8,9 @@ from app.indexer import index_repository, status_summary
 from app.repository import Repository
 from app.storage import Storage
 from app.source_tools import SourceTools
-from app.settings import resolve_model
+from app.settings import resolve_model, resolve_send_limit
 from .codex_backend import CodexBackend
-from .disclosure import disclosure_rows, read_receipts, sent_items
+from .disclosure import disclosure_rows, read_receipts, sent_items, sent_usage
 from .validation import CandidateValidationError, validate_answer, reading_context
 from .models import validate_effort
 from .prompt_loader import load_prompt
@@ -31,10 +32,12 @@ def answer_result(answer, question, snapshot):
 
 
 class AgentSession:
-    def __init__(self, repository, database, backend=None):
+    def __init__(self, repository, database, backend=None, *, include_send_usage=False):
         self.repository = Repository(repository)
         self.database = database
         self.backend = backend
+        # Keep the original Python result shape for existing callers. Enforcement is unconditional.
+        self.include_send_usage = include_send_usage
         self.timings = Timings(database)
         self.thread_id = None
         self.on_thread = None
@@ -96,7 +99,7 @@ class AgentSession:
             with Storage(self.database) as store:
                 store.save(requested)
         log = Path(self._temporary.name) / (revision + ".jsonl")
-        tools = SourceTools(self.repository.root, self.database, revision, log)
+        tools = SourceTools(self.repository.root, self.database, revision, log, send_limit=resolve_send_limit())
         request = question
         if mode == 'chat' and knowledge and knowledge.get('commit') == revision:
             # Saved prose helps locate relevant evidence; it never creates read
@@ -113,13 +116,23 @@ class AgentSession:
             if model:
                 validate_effort(reasoning_effort, model, self.list_models())
             options['reasoning_effort'] = reasoning_effort
-        offset = log.stat().st_size if log.exists() else 0
+        offset = tools.begin_turn()
+
+        def run_model(prompt, run_options, **fields):
+            with self.timings.measure('model', mode=mode, commit=revision, model=model,
+                                      reasoning_effort=reasoning_effort, tokens=None, **fields) as timing:
+                try:
+                    response = backend.run(mode, prompt, tools, **run_options)
+                    timing['model'] = self.model
+                    return response
+                finally:
+                    # Both runs use the same offset. Log errors are handled when saving disclosures.
+                    with suppress(OSError, ValueError):
+                        timing.update(sent_usage(read_receipts(log, offset)))
+
         result = None
         try:
-            with self.timings.measure('model', mode=mode, commit=revision, model=model,
-                                      reasoning_effort=reasoning_effort, tokens=None) as timing:
-                response = backend.run(mode, question, tools, **options)
-                timing['model'] = self.model
+            response = run_model(question, options)
             if progress:
                 progress.update('validation')
             try:
@@ -131,9 +144,7 @@ class AgentSession:
                 if progress:
                     progress.update('repair')
                 repair_options = {**options, **({'timeout_seconds': 90} if isinstance(backend, CodexBackend) else {})}
-                with self.timings.measure('model', mode=mode, commit=revision, repair=True,
-                                          model=model, reasoning_effort=reasoning_effort, tokens=None):
-                    response = backend.run(mode, correction, tools, **repair_options)
+                response = run_model(correction, repair_options, repair=True)
                 if progress:
                     progress.update('validation')
                 answer = validate_answer(response, tools)
@@ -169,7 +180,7 @@ class AgentSession:
                 # Preserve the original model or validation failure during unwinding.
                 if result is not None:
                     raise
-        result['sent'] = sent_items(receipts)
+        result['sent'] = sent_items(receipts, include_usage=self.include_send_usage)
         return result
 
     def close(self):

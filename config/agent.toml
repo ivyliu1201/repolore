@@ -1,3 +1,5 @@
 [agent]
 # 留空時沿用 Codex 預設；前端單次選擇及 PUA_MODEL 優先。
 model = ""
+# 暫定值，正式值依真實問答實測後調整。
+request_source_chars = 120000

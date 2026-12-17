@@ -23,7 +23,7 @@ class WebProject:
         self.repository = Repository(repository)
         self.database = Path(database)
         validate_database(self.repository.root, self.database)
-        self.session = AgentSession(self.repository.root, self.database, backend)
+        self.session = AgentSession(self.repository.root, self.database, backend, include_send_usage=True)
         self._backend_factory = backend_factory or (lambda: backend)
         self.active_message = None
         with Storage(self.database) as store:
@@ -164,7 +164,8 @@ class WebProject:
 
     def _general_session(self):
         # A separate session keeps general descriptions from inheriting or rewriting chat history.
-        return closing(AgentSession(self.repository.root, self.database, self._backend_factory()))
+        return closing(AgentSession(self.repository.root, self.database, self._backend_factory(),
+                                    include_send_usage=True))
 
     def dispatch(self, request):
         action = request.get('action')

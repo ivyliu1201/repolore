@@ -1,6 +1,29 @@
 import { test, expect } from '../runtime.mjs';
 import { projectAction, mockNodeExplanations, selectModel, indexedProject, expandGroups } from '../helpers.mjs';
 
+test('T9 send limit notice precedes answers and node explanations', async ({ page }) => {
+  const project = await indexedProject(page);
+  const feature = project.nodes.find(node => node.type === 'Feature');
+  const notice = '已達本次送出上限，回答只依已取得的證據。';
+  const answer = { commit: project.commit, summary: '依現有證據說明。', sent: { items: [], chars: 0, limit_reached: true } };
+  await mockNodeExplanations(page, route => route.fulfill({ json: { answer } }));
+  await page.route('**/api/ask', route => route.fulfill({ json: {
+    project, answer, message_id: route.request().postDataJSON().message_id, status: 'complete',
+  } }));
+  await page.goto('/');
+  await page.getByRole('button', { name: feature.name, exact: true }).click();
+  await expect(page.locator('#featureDescription > :first-child')).toBeVisible();
+  await expect(page.locator('#featureDescription > :first-child')).toHaveText(notice);
+  await page.locator('[data-screen="question"]').click();
+  await page.locator('#questionInput').fill('這個功能如何運作？');
+  await expect(page.locator('.send-button')).toBeEnabled();
+  await page.locator('#questionInput').press('Enter');
+  const warning = page.locator('.agent-answer > :first-child');
+  await expect(warning).toBeVisible();
+  await expect(warning).toHaveText(notice);
+  await expect(page.locator('.agent-answer .answer-summary')).toHaveText(answer.summary);
+});
+
 test('T8 local indexing stays silent and first question requires consent before sending', async ({ page }) => {
   const indexed = await indexedProject(page);
   const project = { ...indexed, sending_confirmed: false, needs_index: true, overview: null };
