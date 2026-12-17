@@ -4,12 +4,11 @@ import { createAnswerRenderer, formatElapsed } from './modules/formatting.js';
 import { createProject } from './modules/project.js';
 import { createGraph } from './modules/graph.js';
 import { answerMethods } from './modules/graph-data.js';
-import { createPreparation } from './modules/preparation.js';
 import { createDetails } from './modules/details.js';
 import { createSource } from './modules/source.js';
 import { createChat } from './modules/chat.js';
 import { createModels, modelSelection } from './modules/models.js';
-const state = { mapViews: new Map(), project: null, nodes: new Map(), selected: null, feature: null, screen: 'map', zoom: 1, autoFit: true, busy: false, chats: [], context: null, explanations: new Map(), expandedGroups: new Set(), source: null, mapScroll: [0, 0], mapPageScroll: 0, detailScroll: 0 };
+const state = { mapViews: new Map(), project: null, nodes: new Map(), selected: null, feature: null, screen: 'map', zoom: 1, autoFit: true, busy: false, chats: [], context: null, explanations: new Map(), explanationStates: new Map(), expandedGroups: new Set(), source: null, mapScroll: [0, 0], mapPageScroll: 0, detailScroll: 0 };
 const diagram = $('#diagram'), viewport = $('#graphViewport'), panel = $('#detailPanel');
 document.body.append(panel);
 viewport.before($('.map-footer'));
@@ -26,28 +25,15 @@ const { evidenceButton, renderAnswer, renderClaim } = createAnswerRenderer({ loa
   readExcerpt: (e, commit) => api('/api/source?' + new URLSearchParams({ commit, path: e.path, start: e.start, end: Math.min(e.end, e.start + 39) })) });
 const { applyProject, allNodes, features, fileNode, titleOf, featureFiles } = createProject({ state, viewport, resetModels, hasDetailSelection,
   renderConversation: () => renderConversation(), renderDetails: () => renderDetails(), showScreen, evidenceButton });
-const preparation = createPreparation({
-  getContext: () => ({ project: state.project, nodes: state.nodes, selected: state.selected,
-    epoch: state.navigationEpoch, panelOpen: hasDetailSelection(), busy: state.busy,
-    foregroundWork: state.foregroundWork, resumeAt: state.preparationResumeAt, selection: modelSelection(state) }),
-  api, explanations: state.explanations, notify,
-  setProgress: text => { $('#cacheState').textContent = text; },
-  onDetailsChanged: () => renderDetails(), updateExplanationStatus: () => updateExplanationStatus(),
-  refreshFlow: () => refreshFlow(),
-  onTurnComplete: () => {
-    const pending = state.chats.find(entry => entry.status === 'pending');
-    if (pending?.element) pending.element.querySelector('.pending-answer').lastChild.textContent = '正在分析…';
-  },
-});
-const { renderDetails, explainNode, refreshExplanation, prepareExplanations, hasMissingExplanations, updateExplanationStatus } = createDetails({ state, preparation, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode,
+const { renderDetails, explainNode, loadExplanations, updateExplanationStatus } = createDetails({ state, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode,
   allNodes, evidenceButton, renderClaim, hasDetailSelection, refreshFlow: () => refreshFlow(), loadNodeSource: node => loadNodeSource(node), chooseNode: openDetails,
   askQuestion: question => openQuestion(question) });
 const { loadNodeSource, loadSource, appendSource, renderSource } = createSource({ state, api, runBusy: runSource, notify, showScreen });
-const { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, resumeConversation, newConversation } = createChat({ state, getPreparationTurn: () => preparation.currentTurn, api,
+const { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, resumeConversation, newConversation } = createChat({ state, api,
   runBusy, applyProject, notify, titleOf, renderAnswer, showImpact: entry => showImpact(entry), showAnswerNode });
 const { renderGraph, refreshFlow, focusNode, revealSelection, rememberMap, locateNode } = createGraph({ state, diagram, viewport,
   features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, renderClaim,
-  askQuestion: id => { state.selected = id; openQuestion(); }, returnToAnswer, preparation, refreshExplanation });
+  askQuestion: id => { state.selected = id; openQuestion(); }, returnToAnswer, explainNode });
 
 function showImpact(entry) {
   if (state.screen === 'map') rememberMap();
@@ -75,7 +61,7 @@ function notify(text, error = false) { $('#statusMessage').textContent = text; $
 function setBusy(busy) {
   state.busy = busy; $('#statusLine').classList.toggle('busy', busy);
   for (const button of $$('#folderButton,#leaveButton,#projectSwitchButton')) button.disabled = state.switching;
-  for (const button of $$('#indexButton,#newConversation')) button.disabled = busy || state.preparing;
+  for (const button of $$('#indexButton,#newConversation')) button.disabled = busy;
   $('#retryExplanation').disabled = busy;
   for (const button of $$('.flow-refresh')) button.disabled = busy;
   const unavailable = busy || !state.project?.overview;
@@ -111,7 +97,7 @@ async function changeProject(action) {
   if (state.switching) return;
   const epoch = ++state.navigationEpoch;
   operation++; clearInterval(timer); cancelPending();
-  state.busy = false; state.preparing = false; state.sourceBusy = false; state.foregroundWork = null; state.switching = true;
+  state.busy = false; state.sourceBusy = false; state.explanationStates.clear(); state.switching = true;
   try {
     await runBusy(action === 'leave' ? '停止分析並返回專案選擇中' : state.project ? '停止分析並選擇資料夾中' : '開啟專案中', async () => {
       let result;
@@ -129,7 +115,7 @@ async function changeProject(action) {
       if (result.cancelled) {
         if (state.project) {
           await loadConversation();
-          notify(state.project.needs_index || hasMissingExplanations()
+          notify(state.project.needs_index
             ? '已保留原專案，可在「分析狀態」重試未完成的內容'
             : '已取消選擇，可以繼續閱讀原專案');
           $('#projectSwitchButton').focus();
@@ -206,7 +192,6 @@ function openDetails(id, callGroup) {
     const group = $$('#relatedCalls details').find(item => item.dataset.callGroup === callGroup);
     if (group) { group.open = true; group.querySelector('summary').focus(); }
   }
-  if (node) explainNode(node);
 }
 function closePanel() {
   panel.close(); panel.hidden = true;
@@ -247,13 +232,8 @@ async function restoreProject() {
   if (state.remoteWork?.alive === false) { notify('後端已停止；請重新選取專案後重試', true); return; }
   await loadModels(conversation.model, conversation.reasoning_effort);
   await ensureIndex();
-  await prepareProject();
-}
-async function prepareProject() {
-  const epoch = state.navigationEpoch;
-  state.preparing = true; setBusy(false);
-  try { await prepareExplanations(); }
-  finally { if (epoch === state.navigationEpoch) { state.preparing = false; setBusy(state.busy); refreshFlow(); } }
+  await loadExplanations();
+  if (!state.project.needs_index) notify('專案介紹已就緒，可以開始問答');
 }
 $('#newConversation').addEventListener('click', newConversation);
 $('#askNode').addEventListener('click', openQuestion);
@@ -275,13 +255,12 @@ $('#leaveButton').addEventListener('click', () => changeProject('leave'));
 $('#projectSwitchButton').addEventListener('click', () => { const menu=$('#projectSwitchMenu'); menu.hidden=!menu.hidden; $('#projectSwitchButton').setAttribute('aria-expanded',String(!menu.hidden)); });
 document.addEventListener('click', event => { if (!event.target.closest('#projectSwitch')) { $('#projectSwitchMenu').hidden=true; $('#projectSwitchButton').setAttribute('aria-expanded','false'); } });
 $('#projectSwitch').addEventListener('keydown', event => { if(event.key==='Escape') { $('#projectSwitchMenu').hidden=true; $('#projectSwitchButton').setAttribute('aria-expanded','false'); $('#projectSwitchButton').focus(); event.stopPropagation(); } });
-$('#indexButton').addEventListener('click', () => runBusy('準備專案說明中', async () => {
-  if (state.project.needs_index || !hasMissingExplanations()) {
-    const retryParser = state.project.coverage?.state === 'partial';
-    const result = await api('/api/index', { refresh_overview: !state.project.needs_index && !retryParser, retry_parser: retryParser, ...modelSelection(state) });
-    applyProject(result.project);
-  }
-  await prepareProject();
+$('#indexButton').addEventListener('click', () => runBusy('更新專案概述中', async () => {
+  const retryParser = state.project.coverage?.state === 'partial';
+  const result = await api('/api/index', { refresh_overview: !state.project.needs_index && !retryParser, retry_parser: retryParser, ...modelSelection(state) });
+  applyProject(result.project);
+  await loadExplanations();
+  notify(result.project.needs_index ? '部分內容尚未整理完成，可在「分析狀態」重試' : '專案介紹已就緒');
 }));
 $$('[data-screen]').forEach(button => button.addEventListener('click', () => button.dataset.screen === 'question' && state.screen === 'map' ? openQuestion() : showScreen(button.dataset.screen)));
 $('#questionForm').addEventListener('submit', event => {
@@ -310,7 +289,7 @@ setNavigation(compactNavigation.matches);
 compactNavigation.addEventListener('change', event => { if (event.matches) setNavigation(true); });
 $('#questionContext').addEventListener('click', () => { state.context = null; renderContext(); if (!state.chats.length) renderConversation(); $('#questionInput').focus(); });
 $('#viewSource').addEventListener('click', () => { const node = state.nodes.get(state.selected); if (node) loadNodeSource(node); });
-$('#retryExplanation').addEventListener('click', () => { const node = state.nodes.get(state.selected); if (node) state.explanations.has(state.project.commit + ':' + node.id) ? refreshExplanation(node) : explainNode(node); });
+$('#retryExplanation').addEventListener('click', () => { const node = state.nodes.get(state.selected); if (node) explainNode(node); });
 $('#nextSource').addEventListener('click', () => runSource('讀取後續內容中', async () => { const scroll = $('.reader-scroll').scrollTop; await appendSource(); renderSource(); $('.reader-scroll').scrollTop = scroll; notify('來源已載入'); }));
 $('#closeReader').addEventListener('click', () => showScreen(state.source?.returnScreen || 'map'));
 $('#readerMode').addEventListener('click', () => { state.source.raw = !state.source.raw; renderSource(); });

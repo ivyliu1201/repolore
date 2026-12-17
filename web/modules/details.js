@@ -4,8 +4,7 @@ import { markdown, readingClaims, renderRisks, uniqueEvidence, summaryHasFlow, s
 import { modelSelection, effortLabel } from './models.js';
 import { suggestedQuestions } from './chat.js';
 
-export function createDetails({ state, preparation, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode, allNodes, evidenceButton, renderClaim, hasDetailSelection, refreshFlow, loadNodeSource, chooseNode, askQuestion }) {
-  const { prepareExplanations, hasMissingExplanations } = preparation;
+export function createDetails({ state, api, runBusy, notify, setBusy, titleOf, featureFiles, fileNode, allNodes, evidenceButton, renderClaim, hasDetailSelection, refreshFlow, loadNodeSource, chooseNode, askQuestion }) {
   const nextQuestions = textElement('details', '', 'detail-next-questions');
   nextQuestions.id = 'detailNextQuestions';
   $('#implementationSources').before(nextQuestions);
@@ -15,9 +14,9 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     const feature = node?.type === 'Feature' ? node : state.nodes.get(state.feature);
     $('#detailContext').textContent = [project.name, feature && feature.id !== node?.id ? titleOf(feature) : null].filter(Boolean).join(' / ');
     $('#detailSummary').textContent = node?.description || '';
-    const nodePreparation = node && preparation.states?.get(project.commit + ':' + node.id);
+    const status = node && state.explanationStates.get(project.commit + ':' + node.id);
     const cached = node && state.explanations.get(project.commit + ':' + node.id);
-    $('#nodeStatus').textContent = nodePreparation?.status === 'refreshing' ? '更新中 · 舊說明仍可閱讀' : nodePreparation?.status === 'refresh_failed' ? '更新失敗 · 已保留舊說明，可重試' : cached ? cached.reading?.version !== 1 ? '既有說明可讀 · 查證細節待更新' : '說明已就緒' + (node?.type === 'Feature' && !cached.reading.claims?.some(c => c.flow) ? ' · 目前資料不足以列出逐步流程' : '') : nodePreparation?.status === 'failed' ? '說明失敗 · 可重試' : nodePreparation?.status === 'processing' ? '正在準備說明' : nodePreparation?.status === 'queued' ? '已排隊 · 目前分析完成後優先準備' : node ? '說明尚未準備' : '專案';
+    $('#nodeStatus').textContent = status === 'refreshing' ? '更新中 · 舊說明仍可閱讀' : status === 'refresh_failed' ? '更新失敗 · 已保留舊說明，可重試' : cached ? cached.reading?.version !== 1 ? '既有說明可讀 · 查證細節待更新' : '說明已就緒' + (node?.type === 'Feature' && !cached.reading.claims?.some(c => c.flow) ? ' · 目前資料不足以列出逐步流程' : '') : status === 'failed' ? '說明失敗 · 可重試' : status === 'processing' ? '正在產生說明' : node ? '尚未產生說明' : '專案';
     $('#nodeStatus').title = cached ? cached.reading?.version === 1 ? '目前閱讀格式已驗證；來源支持範圍見各項結論，不代表已執行程式。' : '舊格式說明仍保留，來源類型及逐步配對尚待更新。' : '';
     $('#detailDescription').textContent = node?.path || '';
     $('#detailCommit').textContent = project.commit?.slice(0, 12) || ''; $('#detailCommit').title = project.commit || '';
@@ -26,13 +25,16 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     const files = node?.type === 'Feature' ? featureFiles(node) : node ? [fileNode(node.path)].filter(Boolean) : allNodes().filter(item => item.type === 'File');
     $('#sourceCount').textContent = files.length + ' 份檔案'; $('#sourceList').replaceChildren();
     for (const file of files) { const button = actionButton(file.path, () => loadNodeSource(file), 'source-row'); button.setAttribute('aria-label', '查看 ' + file.path); $('#sourceList').append(button); }
-    $('#viewSource').hidden = !node || node.type === 'Feature'; $('#retryExplanation').hidden = true; $('#nodeExplanation').replaceChildren();
+    $('#viewSource').hidden = !node || node.type === 'Feature'; $('#retryExplanation').hidden = !node; $('#nodeExplanation').replaceChildren();
     const answer = node ? state.explanations.get(project.commit + ':' + node.id) : project.overview;
-    $('#nodeGeneration').textContent = answer?.generation
-      ? '模型：' + (answer.generation.model || '預設') + ' · 推理：' + effortLabel(answer.generation.reasoning_effort) : '';
+    const generation = answer?.generation;
+    $('#nodeGeneration').textContent = !generation ? ''
+      : generation.provenance === 'rules' ? '依本機規則產生'
+      : generation.provenance === 'derived' ? '由成員說明彙整'
+      : generation.provenance === 'revalidated' && !generation.model ? '已重新驗證來源'
+      : '模型：' + (generation.model || '預設') + ' · 推理：' + effortLabel(generation.reasoning_effort);
     $('#nodeStatus').hidden = $('#nodeStatus').textContent === '說明已就緒';
-    if (answer && node) { $('#retryExplanation').hidden = false; $('#retryExplanation').textContent = '更新此節點說明'; }
-    else $('#retryExplanation').textContent = '重試說明';
+    $('#retryExplanation').textContent = answer ? '更新此節點說明' : '產生說明';
     if (answer) {
       const summary = answer.summary || '';
       markdown($('#nodeExplanation'), summary);
@@ -112,8 +114,7 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
       $('#flowList').replaceChildren(...uniqueEvidence([...(answer.evidence || []), ...evidence])
         .filter(item => !cited.has([answer.commit, item.path, item.start, item.end].join(':'))).map(item => evidenceButton(item, answer.commit)));
     }
-    else if (node?.type === 'Feature') { if (!node.description) markdown($('#nodeExplanation'), '尚未取得此版本的功能說明。'); $('#retryExplanation').hidden = false; }
-    else if (node && node.type !== 'Feature') { $('#nodeExplanation').append(textElement('p', nodePreparation?.error || (state.busy ? '等待目前分析完成後，可載入此節點說明。' : '尚未取得此版本的用途與流程說明。'))); $('#retryExplanation').hidden = false; }
+    else if (status === 'failed') $('#nodeExplanation').textContent = '說明尚未完成，可重試或查看來源。';
     // Suppress only an exact introduction already present in the rendered prose.
     const introduction = (node?.description || '').trim();
     $('#detailSummary').hidden = Boolean(answer?.summary || introduction && $('#nodeExplanation').textContent.includes(introduction));
@@ -151,45 +152,52 @@ export function createDetails({ state, preparation, api, runBusy, notify, setBus
     const features = [...state.nodes.values()].filter(node => node.type === 'Feature');
     const missingFlows = features.filter(node => !state.explanations.get(state.project.commit + ':' + node.id)?.reading?.claims?.some(c => c.flow)).length;
     $('#readingState').textContent = (!features.length ? '尚無可辨識功能。' : missingFlows ? missingFlows + ' 項功能尚無逐步流程。' : '功能流程已可閱讀。') + ' 目前格式已驗證 ' + verified + ' / ' + state.nodes.size + ' · 舊格式待更新 ' + (answers.length - verified) + '；格式驗證不代表已執行。';
-    $('#indexButton').textContent = state.project.needs_index ? '重試索引與概述' : hasMissingExplanations() ? '重試未完成說明' : state.project.coverage?.state === 'partial' ? '重試部分解析' : '重新分析概述';
+    $('#indexButton').textContent = state.project.needs_index ? '重試索引與概述' : state.project.coverage?.state === 'partial' ? '重試部分解析' : '重新分析概述';
+    if (state.project.commit && !state.project.needs_index && state.project.head === state.project.commit) {
+      $('#cacheState').textContent = '說明快取 ' + answers.length + ' / ' + state.nodes.size + (answers.length === state.nodes.size ? ' · 快取齊全' : '');
+    }
   }
-  async function loadExplanation(node, commit, selection = modelSelection(state), refresh = false) {
-    const key = commit + ':' + node.id;
-    if (state.explanations.has(key) && !refresh) return;
-    const result = await api('/api/explain', { node: node.id, commit, ...selection, ...(refresh ? { refresh: true } : {}) });
-    if (result.answer.commit !== commit || state.project?.commit !== commit) throw new Error('說明版本已改變，未套用更新');
-    state.explanations.set(key, { ...result.answer, generation: { model: result.model, reasoning_effort: result.reasoning_effort,
-      ...(result.needs_style_refresh ? { needs_style_refresh: true } : {}) } });
-    if (hasDetailSelection() && state.selected === node.id && state.project.commit === commit) renderDetails();
+  function storeExplanation(key, { answer, model, reasoning_effort, provenance, needs_style_refresh }) {
+    state.explanations.set(key, { ...answer, generation: { model, reasoning_effort, provenance, needs_style_refresh } });
+    state.explanationStates.delete(key);
   }
-  async function refreshExplanation(node) {
-    if (state.busy) return;
-    const commit = state.project.commit, key = commit + ':' + node.id, epoch = state.navigationEpoch;
-    const selection = modelSelection(state);
-    preparation.setNodeStatus(key, {status:'refreshing'}); renderDetails(); refreshFlow();
-    const work = runBusy('更新節點說明中', async () => {
-      try {
-        if (preparation.currentTurn) await preparation.currentTurn;
-        if (epoch !== state.navigationEpoch || commit !== state.project?.commit) return;
-        await loadExplanation(node, commit, selection, true);
-        preparation.setNodeStatus(key, {status:'complete'}); notify('節點說明已更新'); refreshFlow();
-      } catch (error) {
-        if (epoch === state.navigationEpoch) preparation.setNodeStatus(key, {status:'refresh_failed',error:error.message});
-        throw error;
-      } finally { if (epoch === state.navigationEpoch) { updateExplanationStatus(); refreshFlow(); if (hasDetailSelection()) renderDetails(); } }
-    });
-    state.foregroundWork = work;
-    try { await work; } finally { if (state.foregroundWork === work) state.foregroundWork = null; }
+  function renderExplanations() {
+    updateExplanationStatus();
+    refreshFlow();
+    if (hasDetailSelection()) renderDetails();
+  }
+  async function loadExplanations() {
+    const commit = state.project?.commit, epoch = state.navigationEpoch;
+    if (!commit) return;
+    const { answers } = await api('/api/explanations', { commit });
+    if (epoch !== state.navigationEpoch || commit !== state.project?.commit) return;
+    for (const item of answers) {
+      if (item.answer.commit === commit && state.nodes.has(item.node)) storeExplanation(commit + ':' + item.node, item);
+    }
+    renderExplanations();
   }
   async function explainNode(node) {
-    const commit = state.project.commit, key = commit + ':' + node.id; if (state.explanations.has(key)) return;
-    if (state.preparing) { if (preparation.states) preparation.setNodeStatus(key, { status: 'queued' }); renderDetails(); $('#nodeExplanation').append(textElement('p', '已排入優先準備，完成後自動顯示說明。')); return; }
-    await runBusy('分析用途與流程中', async () => {
-      $('#nodeExplanation').replaceChildren(textElement('p', '分析用途與流程中…'));
-      try { await loadExplanation(node, commit); updateExplanationStatus(); notify('說明已完成'); }
-      catch (error) { if (error.name === 'AbortError') throw error; if (state.selected === node.id && state.project?.commit === commit) { $('#nodeExplanation').replaceChildren(textElement('p', '說明尚未完成，可重試或查看來源。')); $('#retryExplanation').hidden = false; } throw error; }
+    if (state.busy) return;
+    const commit = state.project.commit, key = commit + ':' + node.id, epoch = state.navigationEpoch;
+    const refresh = state.explanations.has(key);
+    state.explanationStates.set(key, refresh ? 'refreshing' : 'processing');
+    renderExplanations();
+    await runBusy(refresh ? '更新節點說明中' : '正在產生說明', async () => {
+      try {
+        const result = await api('/api/explain', { node: node.id, commit, ...modelSelection(state), ...(refresh ? { refresh: true } : {}) });
+        if (epoch !== state.navigationEpoch || commit !== state.project?.commit) return;
+        if (result.answer.commit !== commit) throw new Error('說明版本已改變，未套用更新');
+        storeExplanation(key, result);
+        notify(refresh ? '節點說明已更新' : '說明已完成');
+      } catch (error) {
+        if (epoch === state.navigationEpoch && commit === state.project?.commit) {
+          state.explanationStates.set(key, refresh ? 'refresh_failed' : 'failed');
+        }
+        throw error;
+      } finally {
+        if (epoch === state.navigationEpoch && commit === state.project?.commit) renderExplanations();
+      }
     });
-    if (state.selected !== node.id && hasDetailSelection()) renderDetails();
   }
-  return { renderDetails, explainNode, refreshExplanation, prepareExplanations, hasMissingExplanations, updateExplanationStatus };
+  return { renderDetails, explainNode, loadExplanations, updateExplanationStatus };
 }

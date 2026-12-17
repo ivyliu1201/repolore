@@ -17,21 +17,3 @@ ANSWER_SCHEMA = object_schema({
     "risks": {"type": "array", "items": STRING}, "verification": {"type": "array", "items": STRING},
     "features": {"type": "array", "items": object_schema({"name": STRING, "description": STRING, "evidence": EVIDENCES})},
 })
-
-# Internal preparation format. HTTP answers keep the original shape.
-PREPARATION_SCHEMA = object_schema({
-    'answers': {'type': 'array', 'items': object_schema({
-        'node': {'type': 'integer'}, 'summary': STRING,
-        'details': {'type': 'array', 'items': STRING},
-        'status': {'type': 'string', 'enum': ['Verified', 'Inferred', 'Unresolved']},
-        'evidence': {'type': 'array', 'items': object_schema({
-            'source': {'type': 'integer'}, 'start': {'type': 'integer'}, 'end': {'type': 'integer'}})},
-        'risks': {'type': 'array', 'items': STRING},
-        'claims': {'type': 'array', 'items': object_schema({
-            'text': STRING, 'status': {'type': 'string', 'enum': ['Verified', 'Inferred', 'Unresolved']},
-            'evidence': {'type': 'array', 'items': object_schema({
-                'source': {'type': 'integer'}, 'start': {'type': 'integer'}, 'end': {'type': 'integer'}})},
-        })},
-    })},
-})
-

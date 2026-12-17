@@ -27,17 +27,6 @@ class UIBackend(Backend):
         if mode == 'chat' and '查證進度' in question:
             tools.read_source('service.py', 1, 2)
             time.sleep(6)
-        if mode == 'prepare':
-            from tests.test_explanation_batches import PreparationBackend
-            self.damage = None
-            result = PreparationBackend.run(self, mode, question, tools)
-            for item in result['answers']:
-                if item['details']:
-                    item['summary'] = '取得批次狀態。'
-                    item['details'] = ['無輸入參數。', '回傳 ready 字串。', '1. 進入方法。\n2. 回傳固定狀態。']
-                else:
-                    item['summary'] = '處理流程：' + item['summary']
-            return result
         time.sleep(1.2)
         if '測試失敗' in question:
             raise RuntimeError('Synthetic model failure')

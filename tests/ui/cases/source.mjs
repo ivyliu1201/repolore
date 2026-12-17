@@ -1,11 +1,12 @@
 import { test, expect } from '../runtime.mjs';
-import { projectAction, mockNodeExplanations, indexedProject, expandGroups, openEvidenceParents, openFeatureReading } from '../helpers.mjs';
+import { generateIfMissing, projectAction, mockNodeExplanations, indexedProject, expandGroups, openEvidenceParents, openFeatureReading } from '../helpers.mjs';
 
 test('P19 paired claim previews exact committed lines and returns from full source', async ({ page }) => {
   await page.goto('/');
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await openFeatureReading(page, 'Batch status');
+  await generateIfMissing(page, '#featureFlow');
   const citation = page.locator('#featureFlow .claim-evidence').first();
   await openEvidenceParents(citation);
   await citation.locator('summary').click();
@@ -29,6 +30,7 @@ test('P20 mismatched excerpt stays unreadable and technology versions remain dis
   await page.locator('#toggleOverview').click();
   await expect(page.locator('#techStack .badge-name')).toHaveText(['Vue 2','Vue 3','PostgreSQL 15','PostgreSQL 16','typescript']);
   await openFeatureReading(page, 'Batch status');
+  await generateIfMissing(page, '#featureFlow');
   await page.route('**/api/source?*', route => route.fulfill({ json:{ commit:'wrong',path:'service.py',start:1,end:2,text:'WRONG VERSION' } }));
   const citation = page.locator('#featureFlow .claim-evidence').first();
   await openEvidenceParents(citation);
@@ -58,6 +60,8 @@ test('D01 D02 D05 D10 plus opens a wide dialog without losing the extended map o
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
   expect((await dialog.boundingBox()).width).toBeGreaterThan(900);
   expect(await dialog.evaluate(n => n.contains(document.activeElement))).toBe(true);
+  expect(explanations).toBe(0);
+  await generateIfMissing(page, '#detailPanel');
   await expect(page.locator('#nodeExplanation')).toContainText('處理流程');
   await page.locator('#technicalDetails > summary').click();
   await page.locator('.detail-body').evaluate(n => n.scrollTop = n.scrollHeight);

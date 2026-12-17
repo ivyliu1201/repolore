@@ -17,7 +17,7 @@ from app.settings import resolve_model
 
 
 CREATE_FLAGS = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-READ_ACTIONS = frozenset({'source', 'conversation', 'version', 'yield_preparation'})
+READ_ACTIONS = frozenset({'source', 'conversation', 'version'})
 
 
 def select_folder():
@@ -54,7 +54,6 @@ class WorkerProcess:
         self.pending_lock = threading.Lock()
         self.write_lock = threading.Lock()
         self.disconnected = threading.Event()
-        self.active = None
         self.lock = threading.Lock()
         self.close_lock = threading.Lock()
         self.stopping = threading.Event()
@@ -87,19 +86,14 @@ class WorkerProcess:
 
     def request(self, payload, timeout):
         request_id = uuid.uuid4().hex
-        action = payload['action']
         line = json.dumps({**payload, 'id': request_id}, ensure_ascii=False) + '\n'
         replies = queue.Queue()
         try:
             with self.write_lock:
-                # Publish the target before writing. A yield can capture its ID
-                # immediately, but its own line must follow the prepare line.
                 with self.pending_lock:
                     if self.disconnected.is_set():
                         raise EOFError
                     self.pending[request_id] = replies
-                    if action not in READ_ACTIONS:
-                        self.active = (action, request_id)
                 try:
                     self.process.stdin.write(line)
                     self.process.stdin.flush()
@@ -113,8 +107,6 @@ class WorkerProcess:
         finally:
             with self.pending_lock:
                 self.pending.pop(request_id, None)
-                if self.active == (action, request_id):
-                    self.active = None
 
     def dispatch(self, request):
         with self.lock:
@@ -147,12 +139,6 @@ class WorkerProcess:
         if result.get('ok') is False:
             raise RuntimeError(result['error'])
         return result
-
-    def yield_preparation(self):
-        with self.pending_lock:
-            active = self.active
-        if active and active[0] == 'prepare':
-            return self._read({'action': 'yield_preparation', 'target': active[1]})
 
     def read_source(self, request):
         return self._read({**request, 'action': 'source'})

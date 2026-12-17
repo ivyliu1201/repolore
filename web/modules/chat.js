@@ -15,7 +15,7 @@ export function suggestedQuestions(node, name) {
   return questions[node?.type] || [`${name} 服務誰、能完成什麼？`, `使用 ${name} 時，從開始到完成會經過哪些步驟？`, `了解 ${name} 時，有哪些限制或尚未確認的地方？`];
 }
 
-export function createChat({ state, getPreparationTurn, api, runBusy, applyProject, notify, titleOf, renderAnswer, showImpact, showAnswerNode }) {
+export function createChat({ state, api, runBusy, applyProject, notify, titleOf, renderAnswer, showImpact, showAnswerNode }) {
   const jump = actionButton('閱讀新答案開頭', () => {
     const entry = state.chats.find(item => item.id === jump.dataset.message);
     if (entry) focusAnswer(entry);
@@ -36,7 +36,7 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
     const progress = entry.progress;
     const phase = { model: '模型查證中', validation: '正在驗證回答與來源', repair: '正在修正候選來源，完成後重新驗證' }[progress?.stage];
     const text = progress ? (phase || '等待進度回報') + (progress.files_read ? ' · 本題已讀取 ' + progress.files_read + ' 份來源、' + progress.ranges_read + ' 段內容' : ' · 尚無來源讀取回報')
-      : getPreparationTurn() || state.remoteWork?.queued ? '問題已送出，等待目前說明回合完成' : '問題已送出，等待查證進度回報';
+      : state.remoteWork?.queued ? '問題已送出，等待目前分析完成' : '問題已送出，等待查證進度回報';
     pending.replaceChildren(textElement('span', '', 'activity-indicator'), document.createTextNode(text));
   }
   function restoreConversation(conversation) {
@@ -68,8 +68,8 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
     try {
       const result = await api('/api/conversation');
       const pending = state.chats.some(entry => entry.status === 'pending');
-      restoreConversation(result.conversation);
       state.remoteWork = result.work;
+      restoreConversation(result.conversation);
       if (pending && !state.chats.some(entry => entry.status === 'pending') && state.screen !== 'question') {
         state.unread = true; $('#answerNotification').hidden = false; renderQuestionStatus();
       }
@@ -88,7 +88,7 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
     const epoch = state.navigationEpoch;
     let conversation = await loadConversation();
     while (epoch === state.navigationEpoch && state.remoteWork?.alive && (state.remoteWork.action || state.remoteWork.queued)) {
-      notify(state.remoteWork.queued ? '問題等待目前說明回合完成' : state.remoteWork.action === 'ask' ? '已接回進行中的回答' : '已接回進行中的專案分析');
+      notify(state.remoteWork.queued ? '問題等待目前分析完成' : state.remoteWork.action === 'ask' ? '已接回進行中的回答' : '已接回進行中的專案分析');
       await new Promise(resolve => setTimeout(resolve, 1500));
       if (epoch !== state.navigationEpoch) return conversation;
       conversation = await loadConversation();
@@ -187,8 +187,8 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
       if (entry.rendered === entry.status) { if (entry.status === 'pending') updatePending(entry); continue; }
       entry.rendered = entry.status; entry.element.replaceChildren(textElement('strong', 'AI', 'message-role'));
       if (entry.status === 'pending') {
-        const pending = textElement('div', getPreparationTurn() ? '已送出，等待目前說明回合完成後優先回答…' : '正在分析…', 'pending-answer');
-        pending.setAttribute('role', 'status'); pending.prepend(textElement('span', '', 'activity-indicator'));
+        const pending = textElement('div', '', 'pending-answer');
+        pending.setAttribute('role', 'status');
         entry.element.append(pending);
         updatePending(entry);
       } else if (entry.status === 'failed' || entry.status === 'interrupted') {
@@ -215,7 +215,7 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
     entry.status = 'pending'; entry.started = performance.now(); entry.finished = null;
     entry.progress = null; state.remoteWork = null; jump.hidden = true;
     renderConversation();
-    const work = runBusy(getPreparationTurn() ? '問題已送出，等待目前模型回合' : '分析中', async () => {
+    return runBusy('分析中', async () => {
       let atBottom = false;
       let stopped = false, pollTimer;
       const poll = async () => {
@@ -259,17 +259,13 @@ export function createChat({ state, getPreparationTurn, api, runBusy, applyProje
       finally {
         stopped = true; clearTimeout(pollTimer);
         if (epoch === state.navigationEpoch) {
-        state.preparationResumeAt = performance.now() + 10000;
-        entry.finished = performance.now();
-        renderConversation(); if (entry.status === 'complete') answerReady(entry, atBottom);
-        if (entry.element?.isConnected) entry.element.querySelector('.answer-elapsed').textContent = formatElapsed(entry.finished - entry.started);
-        renderQuestionStatus();
+          entry.finished = performance.now();
+          renderConversation(); if (entry.status === 'complete') answerReady(entry, atBottom);
+          if (entry.element?.isConnected) entry.element.querySelector('.answer-elapsed').textContent = formatElapsed(entry.finished - entry.started);
+          renderQuestionStatus();
         }
       }
     });
-    state.foregroundWork = work;
-    work.finally(() => { if (state.foregroundWork === work) state.foregroundWork = null; });
-    return work;
   }
 
   function renderQuestionStatus() {

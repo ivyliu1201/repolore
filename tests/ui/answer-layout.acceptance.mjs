@@ -2,14 +2,14 @@
 import { chromium, expect } from './runtime.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-const output = path.resolve(process.env.PUA_OUTPUT || 'artifacts/preparation/layout-final');
+const output = path.resolve(process.env.PUA_OUTPUT || 'artifacts/explanations/layout-final');
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ headless: false });
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 try {
   await page.goto(process.env.PUA_WEB_URL || 'http://127.0.0.1:8772');
   if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
-  await expect(page.locator('#cacheState')).toContainText('已完成', { timeout: 30000 });
+  await expect(page.locator('.send-button')).toBeEnabled({ timeout: 30000 });
   await page.locator('[data-screen="question"]').click();
   if (!process.env.PUA_LAYOUT_REUSE) {
   await page.locator('#questionInput').fill('如果要在上傳時限制檔案不能超過 10 MB，超過就顯示提示，需要改哪些地方？應該測哪些情況？');
@@ -37,6 +37,7 @@ try {
     await page.locator('[data-screen="map"]').click();
     await page.screenshot({ path: path.join(output, `map-${width}.png`) });
     if (width === 390) {
+      if (!await page.locator('#graphViewport').isVisible()) await page.locator('#toggleCatalogGraph').click();
       const area = await page.locator('#graphViewport').boundingBox();
       for (const distance of [260, 140]) {
         const x = area.x + area.width - 20, y = Math.min(height - 120, area.y + 250);

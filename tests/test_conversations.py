@@ -103,7 +103,7 @@ def test_general_sessions_release_resources_and_preserve_chat(repository, outcom
         first.dispatch({'action': 'ask', 'question': 'Start a conversation'})
 
     chat = TrackedBackend()
-    with closing(WebProject(repo, database, chat, preparation_backend_factory=factory)) as project:
+    with closing(WebProject(repo, database, chat, backend_factory=factory)) as project:
         project.dispatch({'action': 'ask', 'question': 'Continue after reopening'})
         assert project.session.thread_id == chat.thread_id == 'chat-thread'
         directory = project.session._temporary.name

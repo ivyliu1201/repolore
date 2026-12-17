@@ -43,7 +43,7 @@ def create_server(port=8766, workspace=None):
                 return self.perform({**params, 'action': 'source'})
             assets = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
             assets.update({f'/modules/{name}.js': (f'modules/{name}.js', 'text/javascript')
-                           for name in ('api', 'dom', 'formatting', 'project', 'graph', 'details', 'source', 'chat', 'models', 'preparation', 'graph-data')})
+                           for name in ('api', 'dom', 'formatting', 'project', 'graph', 'details', 'source', 'chat', 'models', 'graph-data')})
             if url.path not in assets:
                 return self.send_json(404, {'error': '找不到此頁面'})
             filename, mime = assets[url.path]
@@ -64,7 +64,8 @@ def create_server(port=8766, workspace=None):
                     or self.headers.get('Content-Type', '').split(';')[0] != 'application/json'):
                 return self.send_json(403, {'error': '不允許的來源'})
             action = {'/api/select-folder': 'select', '/api/index': 'index', '/api/ask': 'ask',
-                      '/api/explain': 'explain', '/api/prepare': 'prepare', '/api/leave': 'leave', '/api/conversation/new': 'conversation_new'}.get(self.path)
+                      '/api/explain': 'explain', '/api/explanations': 'explanations',
+                      '/api/leave': 'leave', '/api/conversation/new': 'conversation_new'}.get(self.path)
             if not action:
                 return self.send_json(404, {'error': '找不到此操作'})
             try:

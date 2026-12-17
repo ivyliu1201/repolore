@@ -2,7 +2,7 @@
 import { test } from './runtime.mjs';
 import { resetConversation } from './helpers.mjs';
 import './cases/project.mjs';
-import './cases/preparation.mjs';
+import './cases/explanations.mjs';
 import './cases/graph.mjs';
 import './cases/chat.mjs';
 import './cases/source.mjs';

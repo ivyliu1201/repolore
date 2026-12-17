@@ -49,7 +49,7 @@ function renderFeatureIntroduction(container, summary, description) {
   if (technical.children.length > 1) container.append(technical);
 }
 
-export function createGraph({ state, diagram, viewport, features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, renderClaim, askQuestion, returnToAnswer, preparation, refreshExplanation }) {
+export function createGraph({ state, diagram, viewport, features, featureFiles, titleOf, chooseNode, openDetails, overview, evidenceButton, renderClaim, askQuestion, returnToAnswer, explainNode }) {
   let width = 1000, height = 530;
   let flowKey = null, flowAnswer = null, flowFeature = null;
   function featureAnswer(feature) {
@@ -67,7 +67,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     return label;
   }
   function renderFlow(feature) {
-    // Preparation may finish while the overview is open; update labels without
+    // Explanations may load while the overview is open; update labels without
     // rebuilding the graph or moving the user's reading position.
     for (const label of $$('[data-feature-action]')) {
       label.textContent = featureSteps(state.nodes.get(label.dataset.featureAction)).length ? '查看流程 →' : '探索功能 →';
@@ -75,7 +75,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
     const key = state.project?.commit + ':' + (feature?.id || '');
     const answer = featureAnswer(feature);
     const summary = answer?.summary || '';
-    const status = preparation.states?.get(key)?.status;
+    const status = state.explanationStates.get(key);
     if (flowKey === key + ':' + status && flowAnswer === answer && flowFeature === feature) return;
     const container = $('#featureFlow'), active = document.activeElement;
     const sameFeature = container.dataset.featureKey === key;
@@ -142,11 +142,12 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
       }
       appendix.append(supporting);
     }
-    const update = iconButton(status === 'refreshing' ? '正在更新流程說明' : status === 'refresh_failed' ? '更新失敗，重試流程說明' : '更新此功能流程說明', 'refresh', () => refreshExplanation(feature), 'tertiary-button flow-refresh');
-    update.disabled = state.busy || status === 'refreshing';
+    const update = !answer
+      ? actionButton('產生說明', () => explainNode(feature), 'tertiary-button flow-refresh')
+      : iconButton(status === 'refreshing' ? '正在更新流程說明' : status === 'refresh_failed' ? '更新失敗，重試流程說明' : '更新此功能流程說明', 'refresh', () => explainNode(feature), 'tertiary-button flow-refresh');
+    update.disabled = state.busy || status === 'refreshing' || status === 'processing';
     actions.append(update);
     if (status === 'refreshing' || status === 'refresh_failed') container.append(textElement('p', status === 'refreshing' ? '更新中，舊說明仍可閱讀。' : '更新失敗，舊說明與來源仍保留。', 'feature-reading-status'));
-    if (olderStyle && status === 'queued') container.append(textElement('p', '正在整理白話說明。', 'feature-reading-status'));
     const sourceList = uniqueEvidence([...(answer?.evidence || []), ...(feature.evidence || [])]);
     if (feature.description && featurePreview(feature.description) !== feature.description
       && !$('#featureDescription').textContent.includes(feature.description)) {
@@ -170,9 +171,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
           : '已有此功能的說明，尚未逐步對應來源。'
         : status === 'failed'
           ? '此功能說明未完成，簡介與來源仍可閱讀。'
-          : status === 'processing' || status === 'queued'
-            ? '此功能說明正在準備或等待目前回合完成。'
-            : '此功能的詳細說明尚未準備完成。';
+          : status === 'processing' ? '正在產生說明' : '尚未產生說明';
       container.append(textElement('p', message, 'feature-reading-guide'));
       container.append(appendix);
       restoreActionFocus();
@@ -643,7 +642,7 @@ export function createGraph({ state, diagram, viewport, features, featureFiles, 
   new ResizeObserver(() => { if (state.screen === 'map' && viewport.clientWidth !== previousWidth) { previousWidth = viewport.clientWidth; renderGraph(); } }).observe(viewport);
   function refreshFlow() {
     renderFlow(state.nodes.get(state.feature));
-    // A newly prepared preview changes card height. Relayout only when needed,
+    // A new explanation preview changes card height. Relayout only when needed,
     // retaining selection and scroll rather than moving neighboring cards over it.
     const changed = [...diagram.querySelectorAll('.graph-node[data-node] .node-purpose')].some(element => {
       const node = state.nodes.get(element.closest('[data-node]').dataset.node);

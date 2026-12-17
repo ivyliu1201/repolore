@@ -1,4 +1,4 @@
-"""Explicit real SDK batch acceptance over HTTP, isolated from user projects."""
+"""Explicit real SDK single-node acceptance over HTTP, isolated from user projects."""
 from contextlib import contextmanager
 import json
 import threading
@@ -33,7 +33,7 @@ def main():
             backend.run = observed
             return backend
         workspace = Workspace(lambda: str(repo), lambda path: WebProject(
-            path, database, preparation_backend_factory=observed_backend))
+            path, database, backend_factory=observed_backend))
         server = create_server(0, workspace)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -47,29 +47,32 @@ def main():
             current = post('/api/select-folder', {})['project']
             ids = [node['id'] for node in current['nodes']]
             assert 1 < len(ids) <= 5
-            request = {'commit': revision, 'cached_only': True}
-            print('Running real SDK batch through HTTP', flush=True)
-            turn = post('/api/prepare', {'commit': revision})
-            assert not turn['errors'] and not turn['pending'], turn['errors']
-            result = post('/api/prepare', request)
-            assert not result['errors'] and not result['pending'], result['errors']
+            request = {'commit': revision}
+            cached = post('/api/explanations', request)
+            assert not calls
+            methods = [n['id'] for n in current['nodes'] if n['type'] == 'Symbol']
+            assert methods and set(methods) <= set(cached['pending'])
+            for node in methods:
+                post('/api/explain', {**request, 'node': node})
+            result = post('/api/explanations', request)
+            assert not result['pending']
             assert {item['node'] for item in result['answers']} == set(ids)
             for item in result['answers']:
                 assert item['answer']['commit'] == revision and item['answer']['evidence']
                 assert item['answer']['summary'].strip()
                 if ':Symbol:' in item['node']:
                     assert all(title in item['answer']['summary'] for title in ('這個方法是什麼', '資料輸入', '資料輸出', '處理流程'))
-            assert len(calls) == 1
+            assert [call['mode'] for call in calls] == ['explain'] * len(methods)
             post('/api/leave', {})
             post('/api/select-folder', {})
-            assert post('/api/prepare', request) == result
-            assert len(calls) == 1
+            assert post('/api/explanations', request) == result
+            assert [call['mode'] for call in calls] == ['explain'] * len(methods)
             assert git('status', '--porcelain', '--untracked-files=all') == ''
             assert git('rev-parse', 'HEAD') == revision
             print(json.dumps({'nodes': len(ids), 'model_calls': len(calls), 'calls': calls,
                               'reopen_added_model_calls': 0, 'source_unchanged': True,
                               'answers': result['answers']}, ensure_ascii=False), flush=True)
-            print('PASS: real batch, per-node evidence, HTTP and reopen cache', flush=True)
+            print('PASS: single explanations, per-node evidence, HTTP and reopen cache', flush=True)
         finally:
             server.shutdown()
             server.server_close()

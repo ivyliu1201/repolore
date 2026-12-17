@@ -14,15 +14,14 @@ const shot = name => page.screenshot({path:path.join(output,name+'.png')});
 try {
   await page.goto(process.env.PUA_WEB_URL || 'http://127.0.0.1:8773');
   if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
-  await expect(page.locator('#cacheState')).toContainText('已完成',{timeout:20000});
+  await expect(page.locator('.send-button')).toBeEnabled({timeout:20000});
   if (process.env.PUA_LAYOUT_REUSE !== '1') {
   if (await page.locator('#projectSwitchButton').isVisible()) await page.locator('#projectSwitchButton').click(); await page.locator('#leaveButton').click();
   await expect(page.locator('#emptyPage')).toBeVisible();
   warm.started_at=new Date().toISOString();
   const reopening=performance.now();
   await page.locator('#folderButton').click();
-  await expect(page.locator('#cacheState')).toContainText('已完成',{timeout:20000});
-  await expect(page.locator('.send-button')).toBeEnabled();
+  await expect(page.locator('.send-button')).toBeEnabled({timeout:20000});
   warm.seconds=(performance.now()-reopening)/1000;
   warm.finished_at=new Date().toISOString();
   await writeFile(path.join(output,'warm.json'),JSON.stringify(warm,null,2));
@@ -94,7 +93,10 @@ try {
     const position=await viewport.evaluate(n => [n.scrollLeft,n.scrollTop]);
     await featureTrigger.click();
     await shot('feature-'+width);
-    const cite=page.locator('#nodeExplanation .claim-evidence').first();
+    const cite=page.locator('#featureFlow .claim-evidence').first();
+    for (const parent of await cite.locator('xpath=ancestor::details').all()) {
+      if (!await parent.evaluate(element => element.open)) await parent.locator(':scope > summary').click();
+    }
     await cite.locator('summary').click();
     await expect(cite.locator('.evidence-excerpt')).toBeVisible();
     await cite.scrollIntoViewIfNeeded();
@@ -125,7 +127,7 @@ try {
   }
   expect(errors).toEqual([]);
   await page.reload();
-  await expect(page.locator('#cacheState')).toContainText('已完成',{timeout:20000});
+  await expect(page.locator('.send-button')).toBeEnabled({timeout:20000});
   await page.locator('[data-screen="question"]').click();
   await expect(page.locator('.user-question')).toHaveCount(6);
   await writeFile(path.join(output,'findings.json'),JSON.stringify({passed:true,warm,evidence,errors},null,2));

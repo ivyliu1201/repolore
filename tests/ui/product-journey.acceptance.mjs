@@ -1,5 +1,6 @@
 // Real committed repository, HTTP, Docker and model. Only the OS picker is fixed by the server.
 import { chromium, expect } from './runtime.mjs';
+import { generateIfMissing, openEvidenceParents } from './helpers.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 const output = path.resolve(process.env.PUA_OUTPUT || 'artifacts/productization/live');
@@ -11,24 +12,30 @@ page.setDefaultTimeout(25000);
 await page.context().tracing.start({ screenshots: true, snapshots: true });
 const cdp = await page.context().newCDPSession(page);
 const { windowId } = await cdp.send('Browser.getWindowForTarget');
-const errors = [], events = [], answers = [], prepared = new Map(), pendingReads = [];
+const errors = [], events = [], answers = [], explanations = new Map(), pendingReads = [];
 const findings = { picker: 'controlled; native OS dialog not tested', questions: [], windows: [] };
 let started = performance.now();
 const seconds = () => (performance.now() - started) / 1000;
 const save = (name, value) => writeFile(path.join(output, name), JSON.stringify(value, null, 2));
 page.on('pageerror', error => errors.push(error.message));
 page.on('request', request => {
-  if (!/\/api\/(prepare|ask)$/.test(request.url())) return;
+  if (!/\/api\/(explanations|explain|ask)$/.test(request.url())) return;
   const body = request.postDataJSON();
-  events.push({ phase: 'request', action: request.url().split('/').at(-1), seconds: seconds(), priority: body.priority_node, cached_only: body.cached_only });
+  events.push({ phase: 'request', action: request.url().split('/').at(-1), seconds: seconds(), node: body.node });
 });
 page.on('response', response => {
-  if (!/\/api\/(index|prepare|ask)$/.test(response.url())) return;
+  if (!/\/api\/(index|explanations|explain|ask)$/.test(response.url())) return;
   pendingReads.push(response.json().then(async result => {
     const action = response.url().split('/').at(-1);
-    for (const item of result.answers || []) prepared.set(item.node, item);
-    events.push({ phase: 'response', action, seconds: seconds(), attempted: result.attempted, completed: result.answers?.map(x => x.node), failures: result.errors, pending: result.pending, error: result.error });
-    if (action === 'prepare') await save('prepared.json', [...prepared.values()]);
+    for (const item of result.answers || []) explanations.set(item.node, item);
+    const completed = (result.answers || []).map(item => item.node);
+    if (action === 'explain' && result.answer) {
+      const { node } = response.request().postDataJSON();
+      explanations.set(node, { node, ...result });
+      completed.push(node);
+    }
+    events.push({ phase: 'response', action, seconds: seconds(), completed, pending: result.pending, error: result.error });
+    if (completed.length) await save('explanations.json', [...explanations.values()]);
     await save('events.json', events);
   }).catch(error => errors.push(String(error))));
 });
@@ -70,16 +77,26 @@ try {
   findings.model = await page.locator('#modelSelect').textContent();
   if (!baseline) await expect(page.locator('#techStack')).toBeHidden();
   await expect(page.locator('#coverageNotice')).not.toBeEmpty();
+  expect(events.filter(e => e.phase === 'request' && e.action === 'explain')).toHaveLength(0);
   await page.screenshot({ path: path.join(output, 'initial.png') });
   const feature = initial.nodes.find(n => n.type === 'Feature' && (batch ? /上傳|upload/i : /AI|自然語言|智慧/).test(n.name)) || initial.nodes.find(n => n.type === 'Feature');
   findings.feature = feature.id; findings.selected_seconds = seconds();
+  if (!baseline) {
+    const readable = initial.nodes.find(n => n.type === 'Symbol' && initial.nodes.filter(other => other.name === n.name).length === 1);
+    expect(readable).toBeTruthy();
+    await page.locator('#quickLocate').fill(readable.name);
+    await page.locator('#quickLocate').press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.locator('.graph-node.selected .node-explain').click();
+    await generateIfMissing(page, '#detailPanel');
+    await page.keyboard.press('Escape');
+    await page.locator('#breadcrumbs button').first().click();
+  }
   console.log('Selecting feature', feature.name);
   await page.getByRole('button', { name: feature.name, exact: true }).click();
-  console.log('Opening feature explanation');
-  await page.getByRole('button', { name: '查看 ' + feature.name + ' 說明', exact: true }).click();
-  findings.selected_status = await page.locator('#nodeStatus').textContent();
-  console.log('Opening question');
-  await page.locator('#askNode').click();
+  await generateIfMissing(page, '#featureFlow');
+  findings.selected_status = await page.locator('#featureFlow').textContent();
+  await page.locator('#featureFlow .flow-ask').click();
   await expect(page.locator('#questionContext')).toContainText(feature.name);
   await page.locator('#questionContext').click();
   await expect(page.locator('#questionContext')).toBeHidden();
@@ -101,7 +118,7 @@ try {
       findings.waiting_text = await page.locator('.pending-answer').textContent({ timeout:1000 }).catch(() => '未觀察到等待狀態；以 HTTP 結果核對');
       await page.locator('[data-screen="map"]').click();
       if (!baseline) {
-        const readable = initial.nodes.find(n => n.type === 'Symbol' && prepared.has(n.id)
+        const readable = initial.nodes.find(n => n.type === 'Symbol' && explanations.has(n.id)
           && initial.nodes.filter(other => other.name === n.name).length === 1);
         expect(readable).toBeTruthy();
         await page.locator('#quickLocate').fill(readable.name);
@@ -137,10 +154,6 @@ try {
     } else result = await (await response).json();
     if (result.error) throw new Error(result.error);
     expect(result.answer.commit).toBe(initial.commit);
-    if (index === 0 && process.env.PUA_EXPECT_QUEUED === '1') {
-      expect(result.waiting_seconds).toBeGreaterThan(0.1);
-      findings.foreground_wait_seconds = result.waiting_seconds;
-    }
     answers.push({ question, sent_seconds: sent, completed_seconds: seconds(), ...result, project: undefined });
     await save('answers.json', answers);
     if (index === 0) {
@@ -173,18 +186,16 @@ try {
       await expect(page.locator('.agent-answer').last()).toBeInViewport();
     }
   }
-  await expect(page.locator('#cacheState')).toContainText(/已完成|未完成，可重試/, { timeout: 1800000 });
-  await expect(page.locator('#cacheState')).toContainText('已完成');
-  findings.all_ready_seconds = seconds();
   await Promise.allSettled(pendingReads);
-  expect([...prepared.keys()].sort()).toEqual(initial.nodes.map(n => n.id).sort());
-  findings.prepared = prepared.size;
+  expect(explanations.get(feature.id).answer.commit).toBe(initial.commit);
+  for (const item of explanations.values()) expect(item.answer.commit).toBe(initial.commit);
+  findings.explanations = explanations.size;
   findings.first_feature_seconds = events.find(e => e.completed?.some(id => initial.nodes.some(n => n.type === 'Feature' && n.id === id)))?.seconds;
   findings.selected_readable_seconds = events.find(e => e.completed?.includes(feature.id))?.seconds;
   await page.locator('[data-screen="map"]').click();
   if (!baseline) {
     const method = batch ? 'confirmUpload' : 'parseQuickAddRequest', calls = [];
-    const record = request => { if (/\/api\/(ask|explain|prepare|index)$/.test(request.url())) calls.push(request.url()); };
+    const record = request => { if (/\/api\/(ask|explain|explanations|index)$/.test(request.url())) calls.push(request.url()); };
     page.on('request', record);
     await page.locator('#quickLocate').fill(method);
     await expect(page.locator('#locateResults')).toContainText(method);
@@ -202,7 +213,8 @@ try {
   if (!baseline) await expect(page.locator('#featureFlow')).toContainText('不代表函式呼叫');
   await page.getByRole('button', { name: '查看 ' + feature.name + ' 說明', exact: true }).click();
   if (!baseline) {
-  const citation = page.locator('#nodeExplanation .claim-evidence').first();
+  const citation = page.locator('#featureFlow .claim-evidence').first();
+  await openEvidenceParents(citation);
   await citation.locator('summary').click();
   await expect(citation.locator('.evidence-excerpt')).toBeVisible({ timeout: 30000 });
   await page.screenshot({ path: path.join(output, 'citation.png') });
@@ -222,7 +234,10 @@ try {
     await page.screenshot({ path:path.join(output, `map-${width}.png`) });
     await page.getByRole('button', { name:feature.name, exact:true }).click();
     await page.screenshot({ path:path.join(output, `flow-${width}.png`) });
-    await page.getByRole('button', { name:'查看 '+feature.name+' 說明', exact:true }).click();
+    await page.locator('#quickLocate').fill(batch ? 'confirmUpload' : 'parseQuickAddRequest');
+    await page.locator('#quickLocate').press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.locator('.graph-node.selected .node-explain').click();
     await page.screenshot({ path:path.join(output, `details-${width}.png`) });
     const box = await page.locator('#detailPanel').boundingBox();
     expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x+box.width).toBeLessThanOrEqual(width+1);
@@ -236,18 +251,25 @@ try {
   if (await page.locator('#projectSwitchButton').isVisible()) await page.locator('#projectSwitchButton').click(); await page.locator('#leaveButton').click();
   await expect(page.locator('#emptyPage')).toBeVisible();
   findings.reopen_started_at = new Date().toISOString();
+  const explained = events.filter(e => e.action === 'explain' && e.phase === 'request').length;
   const warm = performance.now();
   await page.locator('#folderButton').click();
-  await expect(page.locator('#cacheState')).toContainText('已完成', { timeout:20000 });
+  await expect(page.locator('.send-button')).toBeEnabled({ timeout:20000 });
   findings.reopen_seconds = (performance.now()-warm)/1000;
   findings.reopen_finished_at = new Date().toISOString();
   expect(findings.reopen_seconds).toBeLessThanOrEqual(10);
   await page.locator('[data-screen="question"]').click();
   await expect(page.locator('.user-question')).toHaveCount(questions.length);
   await page.reload();
-  await expect(page.locator('#cacheState')).toContainText('已完成', { timeout:20000 });
+  await expect(page.locator('.send-button')).toBeEnabled({ timeout:20000 });
   await page.locator('[data-screen="question"]').click();
   await expect(page.locator('.user-question')).toHaveCount(questions.length);
+  expect(events.filter(e => e.action === 'explain' && e.phase === 'request')).toHaveLength(explained);
+  if (process.env.PUA_NEW_CONVERSATION === '1') {
+    await page.locator('#newConversation').click();
+    await expect(page.locator('.question-welcome')).toBeVisible();
+    expect((await (await page.request.get(new URL('/api/project', page.url()).href)).json()).project.commit).toBe(initial.commit);
+  }
   expect(errors).toEqual([]);
   findings.passed = true;
 } catch (error) {

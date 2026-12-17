@@ -11,7 +11,7 @@ from app.workspace.project import WebProject
 from app.workspace.readers import read_conversation, read_source
 
 
-def read_request(args, project, request):
+def read_request(args, request):
     action = request['action']
     if action == 'version':
         return {'version': source_fingerprint(ROOT)}
@@ -19,12 +19,7 @@ def read_request(args, project, request):
         return read_conversation(args.repository, args.database)
     if action == 'source':
         return read_source(args.repository, args.database, request)
-    target = request['target']
-    if not isinstance(target, str):
-        raise ValueError('Invalid preparation request ID')
-    if project is not None:
-        project.yield_preparation(target)
-    return {}
+    raise ValueError('不支援的操作')
 
 
 def serve(args):
@@ -33,7 +28,7 @@ def serve(args):
     def respond(request, project):
         readonly = request.get('action') in READ_ACTIONS
         try:
-            payload = read_request(args, project, request) if readonly else project.dispatch(request)
+            payload = read_request(args, request) if readonly else project.dispatch(request)
             result = {'ok': True, **payload}
         except Exception as error:
             if readonly:
@@ -64,8 +59,6 @@ def serve(args):
                 # Version checks and read-only queries must never open a project or interrupt messages.
                 if project is None:
                     project = WebProject(args.repository, args.database)
-                if action == 'prepare' and not request.get('cached_only') and 'id' in request:
-                    project.queue_preparation(request['id'])
                 work.submit(respond, request, project)
     finally:
         if project is not None:

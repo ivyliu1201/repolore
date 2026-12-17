@@ -1,6 +1,7 @@
 // Actual UI and Docker SDK; the server provides native or explicitly controlled selection.
 // No HTTP route overrides or synthetic input events.
 import { chromium, expect } from './runtime.mjs';
+import { expandGroups, generateIfMissing, projectAction } from './helpers.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -14,18 +15,15 @@ const browser = await chromium.launch({ headless: false, slowMo: 650, args: ['--
 // Manual input follows the real window; fixed emulation can extend beyond its visible content area.
 const page = await browser.newPage({ baseURL: process.env.PUA_WEB_URL || 'http://127.0.0.1:8766', viewport: null });
 const errors = []; page.on('pageerror', error => errors.push(error.message));
-const prepared = [], responses = [];
-if (usage) page.on('response', response => {
-  if (!response.url().endsWith('/api/prepare')) return;
-  responses.push(response.json().then(result => {
-    const request = response.request().postDataJSON();
-    for (const item of result.answers || []) {
-      // Rule-based and derived answers have no model. The cache returns an explicit null.
-      prepared.push({ request: { ...request, node: item.node }, model: null, ...item });
-    }
-    console.log('EXPLANATION_READY: ' + prepared.length);
-  }));
-});
+const loads = [], requests = [];
+if (usage) {
+  page.on('request', request => {
+    if (request.url().endsWith('/api/explain')) requests.push(request.postDataJSON());
+  });
+  page.on('response', response => {
+    if (response.url().endsWith('/api/explanations')) loads.push(response.json());
+  });
+}
 const idle = () => expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: usage ? 900000 : 330000 });
 const conversation = async () => (await (await page.request.get('/api/conversation')).json()).conversation;
 const send = async question => {
@@ -60,19 +58,24 @@ try {
   const { project } = await (await page.request.get('/api/project')).json();
   expect(project.path).toBe(fixture.repository); expect(project.commit).toBe(fixture.commit);
   if (usage) {
-    await expect(page.locator('#cacheState')).toContainText('快取齊全', { timeout: 900000 });
-    await Promise.all(responses);
-    expect(prepared.map(item => item.request.node).sort()).toEqual(project.nodes.map(node => node.id).sort());
-    for (const item of prepared) { expect(item.error).toBeUndefined(); expect(item.answer.commit).toBe(project.commit); }
-    const original = structuredClone(prepared), count = prepared.length;
+    const loadCount = loads.length;
+    const cached = await loads.at(-1);
+    expect(cached.total).toBe(project.nodes.length);
+    expect(requests).toEqual([]);
     const method = project.nodes.find(n => n.type === 'Symbol' && n.name === 'batch_status');
     const feature = project.nodes.find(n => n.type === 'Feature' && project.edges.some(e => e.type === 'IMPLEMENTS' && e.source === method.id && e.target === n.id));
     expect(feature).toBeTruthy();
     await page.getByRole('button', { name: feature.name, exact: true }).click();
-    for (const name of await page.locator('.relation-group').evaluateAll(ns => ns.map(n => n.getAttribute('aria-label')))) await page.getByRole('button', { name, exact: true }).click();
+    await expandGroups(page);
     await page.getByRole('button', { name: '查看 batch_status 說明', exact: true }).click();
+    expect(requests).toEqual([]);
+    const prior = cached.answers.find(item => item.node === method.id);
+    const response = prior ? null : page.waitForResponse(r => r.url().endsWith('/api/explain'), { timeout: 300000 });
+    await generateIfMissing(page, '#detailPanel');
+    const original = prior || await (await response).json();
+    expect(original.answer.commit).toBe(project.commit);
+    expect(requests).toHaveLength(prior ? 0 : 1);
     await expect(page.locator('#nodeExplanation')).toContainText('處理流程');
-    expect(prepared.length).toBe(count);
     await page.screenshot({ path: path.join(output, 'method.png') });
     await page.locator('#technicalDetails > summary').click(); await page.locator('#viewSource').click();
     await expect(page.locator('#sourceCommit')).toContainText(project.commit.slice(0, 12));
@@ -83,22 +86,23 @@ try {
     await page.screenshot({ path: path.join(output, 'plan.png'), fullPage: true });
     await writeFile(path.join(output, 'usage-evidence.json'), JSON.stringify({ project, original, answer, errors }, null, 2));
     await page.getByRole('button', { name: '功能地圖', exact: true }).click();
-    await page.locator('#leaveButton').click();
+    await projectAction(page, '#leaveButton');
     const selection = page.waitForResponse(r => r.url().endsWith('/api/select-folder'), { timeout: 600000 });
     await page.locator('#folderButton').click();
     console.log('REOPEN_PICKER: select owned fixture ' + fixture.repository);
     expect((await (await selection).json()).project.path).toBe(fixture.repository); await idle();
-    await expect(page.locator('#cacheState')).toContainText('快取齊全', { timeout: 900000 });
-    await Promise.all(responses);
-    const restored = prepared.slice(count);
-    expect(restored.length).toBe(count);
-    for (const item of restored) {
-      const saved = original.find(value => value.request.node === item.request.node);
-      expect(item.answer).toEqual(saved.answer); expect(item.model).toBe(saved.model);
+    expect(loads).toHaveLength(loadCount + 1);
+    const restored = (await loads.at(-1)).answers;
+    for (const item of [...cached.answers, { ...original, node: method.id }]) {
+      const saved = restored.find(value => value.node === item.node);
+      expect(saved.answer).toEqual(item.answer);
+      expect(saved.model).toBe(item.model);
+      expect(saved.reasoning_effort).toBe(item.reasoning_effort);
     }
+    expect(requests).toHaveLength(prior ? 0 : 1);
     await page.screenshot({ path: path.join(output, 'restored.png') });
     await writeFile(path.join(output, 'usage-evidence.json'), JSON.stringify({ project, original, restored, answer, errors }, null, 2));
-    console.log('PASS: all explanations prepared automatically, source and question journey, and identical cache after worker restart.');
+    console.log('PASS: explicit node explanation, source and question journey, and identical cache after worker restart.');
   } else if (ime) {
     await page.getByRole('button', { name: '問答', exact: true }).click();
     const requests = [];
@@ -179,17 +183,16 @@ try {
     const feature = features.find(f => project.edges.some(e => e.type === 'IMPLEMENTS' && e.source === method.id && e.target === f.id));
     expect(feature).toBeTruthy();
     await page.getByRole('button', { name: feature.name, exact: true }).click();
-    await expect(page.locator('.graph-node.feature')).toHaveCount(features.length);
+    await expect(page.locator('#featureFlow')).toBeVisible();
     await expect(page.locator('#detailPanel')).toBeHidden();
     await page.screenshot({ path: path.join(output, 'map.png'), fullPage: true });
-    await page.getByRole('button', { name: '查看 ' + feature.name + ' 說明', exact: true }).click(); await idle();
+    await generateIfMissing(page, '#featureFlow');
     await writeFile(path.join(output, 'explanations.json'), JSON.stringify(explanations, null, 2));
-    await expect(page.locator('#nodeExplanation')).toContainText('流程');
+    await expect(page.locator('#featureFlow')).toContainText('流程');
     await page.screenshot({ path: path.join(output, 'feature.png') });
     await page.keyboard.press('Escape');
-    const groups = await page.locator('.relation-group').evaluateAll(ns => ns.map(n => n.getAttribute('aria-label')));
-    for (const name of groups) await page.getByRole('button', { name, exact: true }).click();
-    await page.getByRole('button', { name: '查看 batch_status 說明', exact: true }).click(); await idle();
+    await expandGroups(page);
+    await page.getByRole('button', { name: '查看 batch_status 說明', exact: true }).click(); await generateIfMissing(page, '#detailPanel');
     await writeFile(path.join(output, 'explanations.json'), JSON.stringify(explanations, null, 2));
     for (const heading of ['這個方法是什麼', '資料輸入', '資料輸出', '處理流程']) await expect(page.locator('#nodeExplanation')).toContainText(heading);
     await expect(page.locator('.method-contract')).not.toHaveAttribute('open', '');
@@ -247,15 +250,14 @@ try {
     }
   } else {
     const features = project.nodes.filter(n => n.type === 'Feature'); expect(features.length).toBeGreaterThan(0);
-    await expect(page.locator('.graph-node.feature')).toHaveCount(features.length);
+    await expect(page.locator('#featureCatalog .catalog-item')).toHaveCount(features.length);
     const method = project.nodes.find(n => n.type === 'Symbol' && n.name === 'batch_status' && n.path === 'service.py'
       && project.edges.some(e => e.type === 'IMPLEMENTS' && e.source === n.id)); expect(method).toBeTruthy();
     const feature = features.find(f => project.edges.some(e => e.type === 'IMPLEMENTS' && e.source === method.id && e.target === f.id));
     await page.getByRole('button', { name: feature.name, exact: true }).click();
-    const groups = await page.locator('.relation-group').evaluateAll(ns => ns.map(n => n.getAttribute('aria-label')));
-    for (const name of groups) await page.getByRole('button', { name, exact: true }).click();
+    await expandGroups(page);
     const node = page.locator('.graph-node').filter({ has: page.locator('.node-label', { hasText: method.name }) }).filter({ hasText: method.path }).first();
-    await node.locator('.node-explain').click(); await idle();
+    await node.locator('.node-explain').click(); await generateIfMissing(page, '#detailPanel');
     for (const heading of ['這個方法是什麼', '資料輸入', '資料輸出', '處理流程']) await expect(page.locator('#nodeExplanation')).toContainText(heading);
     await page.screenshot({ path: path.join(output, 'method.png') });
     await page.locator('#technicalDetails summary').click(); await page.locator('#viewSource').click();

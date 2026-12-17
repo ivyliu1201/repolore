@@ -1,4 +1,4 @@
-"""Coordinate project lifetime and foreground/background work, without HTTP."""
+"""Coordinate project lifetime and serialized work, without HTTP."""
 import threading
 import uuid
 from time import monotonic
@@ -112,42 +112,28 @@ class Workspace:
                 raise ValueError('請先選擇本機資料夾')
             worker, session, operation_lock = self.worker, self.session_id, self.lock
             readonly = request['action'] in ('source', 'conversation')
-            queued = False
             queued_at = monotonic()
             if not readonly:
                 if request['action'] == 'ask':
                     question, message_id = validate_question(request, enqueue=True)
                     if self.question and matches_message(self.question, message_id, question):
                         return {'message_id': message_id, 'status': 'pending'}
-                if operation_lock.locked() and request['action'] == 'ask' and self.active_action in {'prepare', 'explain'}:
                     if self.waiting_question:
                         raise RuntimeError('已有問題等待目前分析完成')
-                    self.waiting_question = queued = True
+                if request['action'] == 'ask' and self.active_action in {'explain', 'index'}:
                     self.remember_question(request)
-                    if self.active_action == 'prepare':
-                        # Signal only; the foreground still acquires the same lock
-                        # after validated background results have been published.
-                        def yield_turn(target=worker):
-                            try:
-                                target.yield_preparation()
-                            except (OSError, RuntimeError):
-                                pass  # The foreground wait remains bounded.
-                        threading.Thread(target=yield_turn, daemon=True).start()
-                if queued or request['action'] == 'prepare' and self.waiting_question:
-                    while operation_lock.locked() or not queued and self.waiting_question:
+                    self.waiting_question = True
+                    while operation_lock.locked():
                         self.condition.wait(timeout=1)
                         if session != self.session_id:
                             raise CancelledOperation('專案已切換，舊操作已取消')
                         if monotonic() - queued_at > 240:
-                            if queued:
-                                self.waiting_question = False
-                                self.question = None
-                                self.condition.notify_all()
+                            self.waiting_question = False
+                            self.question = None
                             raise RuntimeError('等待目前模型回合逾時，可重試')
-                if not operation_lock.acquire(blocking=False):
-                    raise RuntimeError('目前操作尚未完成')
-                if queued:
                     self.waiting_question = False
+                if self.waiting_question or not operation_lock.acquire(blocking=False):
+                    raise RuntimeError('目前操作尚未完成')
                 self.active_action = request['action']
                 if request['action'] == 'ask':
                     self.remember_question(request)

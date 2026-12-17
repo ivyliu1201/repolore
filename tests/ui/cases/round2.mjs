@@ -81,7 +81,7 @@ test('R04 R06 compact impact and ordinary method navigation preserve sources and
   const link = page.locator('.answer-methods button');
   await expect(link).toHaveCount(1);
   const calls = [];
-  page.on('request', r => { if (/\/api\/(ask|prepare|explain|index)$/.test(r.url())) calls.push(r.url()); });
+  page.on('request', r => { if (/\/api\/(ask|explanations|explain|index)$/.test(r.url())) calls.push(r.url()); });
   await link.click();
   await expect(page.locator('.graph-node.selected')).toContainText('batch_status');
   await expect(page.locator('.graph-node.selected .call-directions')).toContainText('誰呼叫它');

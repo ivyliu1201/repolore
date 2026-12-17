@@ -1,4 +1,4 @@
-"""Local, source-free timings for preparation and model work."""
+"""Local, source-free timings for cache and model work."""
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json

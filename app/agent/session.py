@@ -12,7 +12,6 @@ from .codex_backend import CodexBackend
 from .validation import CandidateValidationError, validate_answer, reading_context
 from .models import validate_effort
 from .prompt_loader import load_prompt
-from .explanations import node_prompt, validate_explanations, preparation_prompt, expand_preparation
 from .telemetry import Timings
 
 
@@ -71,12 +70,10 @@ class AgentSession:
     def reasoning_effort(self):
         return getattr(self.backend, 'reasoning_effort', None)
 
-    def ask(self, mode, question, revision=None, model=None, reasoning_effort=None, explanation_nodes=None,
+    def ask(self, mode, question, revision=None, model=None, reasoning_effort=None,
             progress=None, knowledge=None, check_overview=None):
-        if mode not in {"overview", "explain", "prepare", "analyze", "chat"}:
+        if mode not in {"overview", "explain", "analyze", "chat"}:
             raise ValueError("Unknown question mode")
-        if mode == 'prepare' and not explanation_nodes:
-            raise ValueError('批次說明需要明確節點')
         pinned = revision is not None
         revision = revision or self.repository.head()
         with Storage(self.database) as store:
@@ -108,31 +105,10 @@ class AgentSession:
                 validate_effort(reasoning_effort, model, self.list_models())
             options['reasoning_effort'] = reasoning_effort
         try:
-            if mode == 'prepare':
-                with self.timings.measure('source', commit=revision):
-                    question = preparation_prompt(explanation_nodes, tools)
             with self.timings.measure('model', mode=mode, commit=revision, model=model,
-                                      reasoning_effort=reasoning_effort, tokens=None,
-                                      nodes=len(explanation_nodes or [])) as timing:
+                                      reasoning_effort=reasoning_effort, tokens=None) as timing:
                 response = backend.run(mode, question, tools, **options)
                 timing['model'] = self.model
-            if mode == 'prepare':
-                response = expand_preparation(response, revision, explanation_nodes, sorted(tools.snapshot['files']))
-                with self.timings.measure('validation', commit=revision) as timing:
-                    result = validate_explanations(response, explanation_nodes, tools)
-                    timing.update(completed=len(result['answers']), failed=len(result['errors']))
-                if self.on_model and self.model:
-                    self.on_model(self.model)
-                prompts = {node['id']: node_prompt(node) for node in explanation_nodes}
-                for item in result['answers']:
-                    item['answer'] = answer_result(item['answer'], prompts[item['node']], tools.snapshot)
-                self.analysis_paths = {item['path'] for item in tools.read_ranges}
-                if log.exists():
-                    # The continuing model thread can use any previously read
-                    # source in this session, not only this turn's tool calls.
-                    with log.open('rb') as stream:
-                        self.analysis_paths.update(json.loads(line)['path'] for line in stream if line.strip())
-                return result
             if progress:
                 progress.update('validation')
             try:
@@ -150,6 +126,11 @@ class AgentSession:
                 if progress:
                     progress.update('validation')
                 answer = validate_answer(response, tools)
+            if mode == 'explain':
+                self.analysis_paths = {item['path'] for item in tools.read_ranges}
+                if log.exists():
+                    with log.open('rb') as stream:
+                        self.analysis_paths.update(json.loads(line)['path'] for line in stream if line.strip())
             if self.on_model and self.model:
                 self.on_model(self.model)
             with Storage(self.database) as store:
