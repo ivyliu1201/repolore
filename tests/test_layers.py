@@ -18,6 +18,13 @@ def test_symbol_layers_respect_saved_labels_and_test_files():
     assert symbol_layers(snapshot, resolve_layers(snapshot, saved)) == {'Order.java': '規則'}
 
 
+def test_entry_handlers_keep_entry_layer_but_rules_still_apply():
+    nodes = [dict(id=f'web/pages/List.vue:{name}', type='Symbol', path='web/pages/List.vue', name=name,
+                  declaration='variable_declarator') for name in ('updateFilter', 'deleteItem', 'formatAmount')]
+    snapshot = {'files': {'web/pages/List.vue': {'blob': '1'}}, 'nodes': nodes}
+    assert symbol_layers(snapshot, resolve_layers(snapshot, {})) == {'web/pages/List.vue:formatAmount': '規則'}
+
+
 def test_local_layers_by_responsibility_and_side():
     expected = {
         'api/routes.py': ('入口', '後端'),

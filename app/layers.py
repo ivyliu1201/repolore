@@ -132,6 +132,9 @@ def symbol_layers(snapshot, layers):
             continue
         prefix = re.split(r"_|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", node["name"], maxsplit=1)[0].lower()
         for layer, words in SYMBOL_PREFIXES.items():
+            # Handlers such as updateFilter in pages or route files are entries, not storage access.
+            if layer == "資料" and file_layer == "入口":
+                continue
             if prefix in words and layer != file_layer:
                 result[node["id"]] = layer
     return result
