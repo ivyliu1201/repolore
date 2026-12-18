@@ -392,6 +392,8 @@ def test_addition_paths_symbols_and_anchors(repository):
     answer['additions'] = [proposal, dict(proposal, path='service.py', symbol='export'),
                            dict(proposal, path='other.py', symbol='status')]
     assert validate_answer(answer, tools) == answer
+    windows_style = validate_answer({**answer, 'additions': [dict(proposal, path=r'web\export.js')]}, tools)
+    assert windows_style['additions'][0]['path'] == 'web/export.js'
 
     tools.snapshot['excluded'].append({'path': 'filtered.py', 'reason': 'File exceeds 1 MB analysis limit'})
     for change, reason in [

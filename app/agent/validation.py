@@ -56,6 +56,7 @@ def _check_addition(item, tools, mode):
             raise ValueError("建議新增的檔案已存在，應列為既有候選")
         if any(n["path"] == path and symbol in {n["name"], n["qualified"]} for n in tools.snapshot["nodes"]):
             raise ValueError("建議新增的符號已存在")
+    return path
 
 
 def _anchor_reads(tools, reads):
@@ -150,7 +151,8 @@ def validate_answer(answer, tools, *, mode="chat"):
                 candidate_errors.append({"reason": "建議新增項目必須為物件"})
                 continue
             try:
-                _check_addition(item, tools, mode)
+                # Store the normalized path so the published plan matches indexed paths.
+                item["path"] = _check_addition(item, tools, mode)
                 check_commits(item)
                 check_evidence(item["anchors"], source_reads=anchor_reads)
             except ValueError as error:
