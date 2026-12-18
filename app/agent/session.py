@@ -80,7 +80,7 @@ class AgentSession:
 
     def ask(self, mode, question, revision=None, model=None, reasoning_effort=None,
             progress=None, knowledge=None, check_overview=None, *, reference=None):
-        if mode not in {"overview", "explain", "analyze", "chat"}:
+        if mode not in {"overview", "explain", "chat"}:
             raise ValueError("Unknown question mode")
         root = str(self.repository.root)
         pinned = revision is not None

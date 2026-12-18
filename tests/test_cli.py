@@ -5,7 +5,6 @@ import sys
 import pytest
 
 import app.agent.session as agent
-from app.indexer import index_repository
 from app.main import main
 from app.storage import Storage
 
@@ -24,106 +23,218 @@ class Backend:
                 "features": [{"name": "Greeting", "description": "Produce a greeting", "evidence": evidence}]}
 
 
-def test_cli_local_index_and_explicit_confirmation(repository, monkeypatch, capsys):
-    repo, database, write, commit, _ = repository
-    write('hello.py', "def hello():\n    return 'hello'\n")
-    sha = commit()
-    backend = Backend()
-    monkeypatch.setattr(agent, 'CodexBackend', lambda _: backend)
-    options = ['--database', str(database)]
-    assert main(['index', str(repo), *options]) == 0
-    output = capsys.readouterr()
-    assert '--accept-sending' in output.err
-    summary = json.loads(output.out)
-    assert summary['commit'] == sha and summary['semantic_state'] == 'pending'
-    assert 'understanding' not in summary
-    for mode in ('analyze', 'explain', 'overview', 'chat'):
-        question = ['Question'] if mode in ('analyze', 'explain') else []
-        assert main([mode, str(repo), *question, *options]) == 1
-        assert '此專案尚未確認送出告知' in capsys.readouterr().err
-    assert not backend.calls
-    assert main(['analyze', str(repo), 'Question', *options, '--accept-sending']) == 0
-    assert json.loads(capsys.readouterr().out)['sent']['items'][0]['path'] == 'hello.py'
-    assert main(['overview', str(repo), *options]) == 0
-    assert [mode for mode, _ in backend.calls] == ['analyze', 'overview']
-
-
-def test_index_and_status_cli(repository, monkeypatch, capsys):
+@pytest.fixture
+def cli(repository, monkeypatch, capsys):
     repo, database, write, commit, _ = repository
     write("hello.py", "def hello():\n    return 'hello'\n")
-    sha = commit()
-    with Storage(database) as store:
-        store.confirm_sending(str(repo.resolve()))
-    monkeypatch.setattr(agent, "CodexBackend", Backend)
-    assert main(["index", str(repo), "--database", str(database)]) == 0
-    indexed = json.loads(capsys.readouterr().out)
-    assert indexed["semantic_state"] == "complete"
-    assert indexed["understanding"]["features"][0]["name"] == "Greeting"
+    revision = commit()
+    backend = Backend()
+    monkeypatch.setattr(agent, "CodexBackend", lambda _: backend)
+
+    def invoke(command, *args):
+        assert main([command, str(repo), *args, "--database", str(database)]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    return invoke, revision, backend
+
+
+def test_cli_local_index_and_explicit_confirmation(repository, cli, capsys):
+    repo, database, *_ = repository
+    invoke, sha, backend = cli
+    summary = invoke("index")
+    assert summary["commit"] == sha and summary["semantic_state"] == "pending"
+    assert summary["map"] == {"status": "missing", "commit": None, "changed_features": []}
+    assert "understanding" not in summary
+    assert invoke("status")["map"] == summary["map"]
+    for command, args in (("ask", ["Question"]), ("map", []), ("chat", [])):
+        assert main([command, str(repo), *args, "--database", str(database)]) == 1
+        assert str(agent.SendingNotConfirmed()) in capsys.readouterr().err
+    assert not backend.calls
+    assert invoke("ask", "Question", "--accept-sending")["sent"]["items"][0]["path"] == "hello.py"
+    assert invoke("map")["map"]["status"] == "current"
+    assert [mode for mode, _ in backend.calls] == ["chat", "overview"]
+
+
+def test_index_and_status_cli(repository, cli):
+    repo, database, write, commit, git = repository
+    invoke, sha, backend = cli
+    indexed = invoke("index", "--accept-sending")
+    assert not backend.calls
+    assert indexed["semantic_state"] == "pending" and indexed["parsed_files"] == 1
     result = subprocess.run([sys.executable, "-m", "app.main", "status", str(repo),
                              "--database", str(database)], capture_output=True, text=True, encoding="utf-8")
     assert result.returncode == 0, result.stderr
-    for output in (indexed, json.loads(result.stdout)):
-        assert output["commit"] == sha
+    status = json.loads(result.stdout)
+    assert status["needs_update"] is False
+    for output in (indexed, status):
+        assert output["commit"] == sha and output["map"]["status"] == "missing"
         assert output["files"] == 1 and output["nodes"] >= 2
         assert output["state"] == "complete"
+    assert invoke("index")["parsed_files"] == 0
+    write("hello.py", "def hello():\n    return 'new'\n")
+    commit()
+    assert invoke("index")["parsed_files"] == 1
+    git("switch", "--detach", sha)
+    assert invoke("index")["parsed_files"] == 0
+    assert not backend.calls
 
 
-@pytest.mark.parametrize("mode", ["overview", "explain", "analyze"])
-def test_question_cli_uses_evidence(repository, monkeypatch, capsys, mode):
-    repo, database, write, commit, _ = repository
-    write("hello.py", "def hello():\n    return 'hello'\n")
-    sha = commit()
-    index_repository(repo, database)
+def test_map_uses_snapshot_implementations_and_rebuilds_on_request(repository, cli):
+    repo, database, *_ = repository
+    invoke, sha, backend = cli
+    result = invoke("map", "--accept-sending")
+    assert result["commit"] == sha and result["summary"] == "Greeting module."
+    assert result["map"] == invoke("status")["map"] == {"status": "current", "commit": sha, "changed_features": []}
+    assert result["sent"]["items"][0]["path"] == "hello.py"
     with Storage(database) as store:
-        store.confirm_sending(str(repo.resolve()))
-    backend = Backend()
-    monkeypatch.setattr(agent, "CodexBackend", lambda _: backend)
-    arguments = [mode, str(repo), "--database", str(database)]
-    if mode != "overview":
-        arguments.insert(2, "Explain the greeting")
-    assert main(arguments) == 0
-    result = json.loads(capsys.readouterr().out)
-    assert result["commit"] == sha
+        snapshot = store.snapshot(str(repo.resolve()))
+    assert snapshot["semantic_state"] == "complete"
+    nodes = {node["id"]: node for node in snapshot["nodes"]}
+    symbols = [nodes[edge["source"]] for edge in snapshot["edges"]
+               if edge["type"] == "IMPLEMENTS" and nodes[edge["target"]]["name"] == "Greeting"]
+    assert symbols
+    assert result["features"] == [dict(name="Greeting", description="Produce a greeting",
+                                       evidence=[dict(path="hello.py", start=1, end=2)],
+                                       implements=[dict(qualified=s["qualified"], location=f"{s['path']}:{s['line']}")
+                                                   for s in symbols])]
+    assert invoke("index")["map"] == result["map"]
+    assert invoke("map") == {**result, "sent": dict(items=[], chars=0, limit_reached=False)}
+    assert len(backend.calls) == 1
+    assert invoke("map", "--rebuild") == result
+    assert [mode for mode, _ in backend.calls] == ["overview", "overview"]
+    assert backend.calls[0][1] == backend.calls[1][1]
+
+
+def test_map_only_requests_changed_feature(repository, cli, monkeypatch):
+    _, _, write, commit, _ = repository
+    invoke, _, backend = cli
+    write("other.py", "def other():\n    return 2\n")
+    first = commit()
+    run = backend.run
+
+    def two_features(mode, question, tools):
+        answer = run(mode, question, tools)
+        if tools.revision == first:
+            tools.read_source("other.py", 1, 2)
+            answer["features"].append(dict(name="Other", description="Other result",
+                                           evidence=[dict(path="other.py", start=1, end=2)]))
+        return answer
+
+    monkeypatch.setattr(backend, "run", two_features)
+    original = invoke("map", "--accept-sending")
+    write("hello.py", "def hello():\n    return 'hi'\n")
+    second = commit()
+    assert invoke("status")["needs_update"] is True
+    assert invoke("index")["map"] == dict(status="outdated", commit=first, changed_features=["Greeting"])
+    updated = invoke("map")
+    assert len(backend.calls) == 2
+    changes = json.loads(backend.calls[-1][1].splitlines()[-1])
+    assert [f["name"] for f in changes["affected_features"]] == ["Greeting"]
+    assert changes["retained_names"] == ["Other"] and "other.py" not in backend.calls[-1][1]
+    assert updated["commit"] == second and updated["map"]["status"] == "current"
+    assert updated["features"] == original["features"]
+    assert [item["path"] for item in updated["sent"]["items"]] == ["hello.py"]
+
+
+def test_map_omitted_change_has_no_stale_implementations(repository, cli, monkeypatch):
+    _, _, write, commit, _ = repository
+    invoke, _, backend = cli
+    original = invoke("map", "--accept-sending")
+    write("hello.py", "def replacement():\n    return 'new'\n")
+    commit()
+    run = backend.run
+
+    def omit_feature(mode, question, tools):
+        return {**run(mode, question, tools), "features": []}
+
+    monkeypatch.setattr(backend, "run", omit_feature)
+    updated = invoke("map")
+    assert updated["map"]["changed_features"] == ["Greeting"]
+    assert updated["features"] == [{**original["features"][0], "implementation_changed": True, "implements": []}]
+
+
+def test_question_cli_uses_evidence(repository, cli):
+    _, _, write, commit, _ = repository
+    invoke, first, backend = cli
+    assert invoke("ask", "Explain the greeting", "--accept-sending")["commit"] == first
+    write("hello.py", "def hello():\n    return 'hi'\n")
+    second = commit()
+    result = invoke("ask", "What changed?")
+    assert result["commit"] == invoke("status")["commit"] == second
     assert result["evidence"][0]["path"] == "hello.py"
-    assert result["coverage"]["semantic_state"] == ("complete" if mode == 'overview' else 'pending')
-    assert backend.calls[0][0] == mode
+    assert result["coverage"]["semantic_state"] == "pending"
+    assert result["sent"]["chars"] == len("def hello():\n    return 'hi'")
+    assert [mode for mode, _ in backend.calls] == ["chat", "chat"]
+
+
+def test_ask_repairs_invalid_candidate_once(cli, monkeypatch):
+    invoke, sha, _ = cli
+
+    class Repair(Backend):
+        def run(self, mode, question, tools, **options):
+            answer = super().run(mode, question, tools)
+            assert mode == "chat"
+            if len(self.calls) == 2:
+                assert "missing.py" in question and "修改問候語" in question
+            path = "missing.py" if len(self.calls) == 1 else "hello.py"
+            answer["candidates"] = [dict(classification="必須修改", path=path, symbol="hello",
+                                         reason="修改問候語", evidence=answer["claims"][0]["evidence"])]
+            return answer
+
+    monkeypatch.setattr(agent, "CodexBackend", Repair)
+    result = invoke("ask", "修改問候語", "--accept-sending")
+    assert result["commit"] == sha and result["candidates"][0]["path"] == "hello.py"
+    assert [item["path"] for item in result["sent"]["items"]] == ["hello.py", "hello.py"]
 
 
 def test_chat_reuses_backend_for_followup(repository, monkeypatch, capsys):
     repo, database, write, commit, _ = repository
     write("hello.py", "def hello():\n    return 'hello'\n")
-    commit()
-    index_repository(repo, database)
-    with Storage(database) as store:
-        store.confirm_sending(str(repo.resolve()))
-    backend = Backend()
+    revisions = [commit()]
     created = []
+
     def create(_):
-        created.append(backend)
-        return backend
-    questions = iter(["Introduce", "How does that function work?", "/exit"])
+        created.append(Backend())
+        return created[-1]
+
+    def questions():
+        yield "Introduce"
+        write("hello.py", "def hello():\n    return 'new'\n")
+        revisions.append(commit())
+        yield "How does that function work?"
+        yield "/exit"
+
     monkeypatch.setattr(agent, "CodexBackend", create)
-    monkeypatch.setattr("builtins.input", lambda: next(questions))
-    assert main(["chat", str(repo), "--database", str(database)]) == 0
+    monkeypatch.setattr("builtins.input", questions().__next__)
+    assert main(["chat", str(repo), "--database", str(database), "--accept-sending"]) == 0
     outputs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert len(outputs) == 2 and len(created) == 1
-    assert len(backend.calls) == 2
+    assert [output["commit"] for output in outputs] == revisions
+    assert len(created) == 1 and len(created[0].calls) == 2
 
 
-def test_cli_model_failure_reports_preserved_index(repository, monkeypatch, capsys):
-    repo, database, write, commit, _ = repository
-    write("hello.py", "def hello():\n    return 'hello'\n")
-    sha = commit()
-    with Storage(database) as store:
-        store.confirm_sending(str(repo.resolve()))
+def test_cli_model_failure_reports_preserved_index(repository, cli, monkeypatch, capsys):
+    repo, database, *_ = repository
+    _, sha, _ = cli
+
     class FailedBackend(Backend):
         def run(self, *args):
             raise RuntimeError("Synthetic failure")
+
     monkeypatch.setattr(agent, "CodexBackend", FailedBackend)
-    assert main(["index", str(repo), "--database", str(database)]) == 1
-    assert capsys.readouterr().err
+    assert main(["map", str(repo), "--database", str(database), "--accept-sending"]) == 1
+    assert "Synthetic failure" in capsys.readouterr().err
     with Storage(database) as store:
         snapshot = store.snapshot(str(repo.resolve()))
         assert snapshot["commit"] == sha
         assert snapshot["state"] == "complete" and snapshot["semantic_state"] == "failed"
 
+
+@pytest.mark.parametrize("args", [
+    ["overview"], ["explain", "question"], ["analyze", "question"], ["ask"], ["ask", " "],
+    ["index", "question"], ["map", "question"], ["chat", "question"], ["status", "question"],
+    ["index", "--rebuild"], ["ask", "question", "--rebuild"], ["chat", "--rebuild"], ["status", "--rebuild"],
+])
+def test_cli_rejects_invalid_arguments(args):
+    with pytest.raises(SystemExit) as error:
+        main([args[0], "repo", *args[1:]])
+    assert error.value.code == 2

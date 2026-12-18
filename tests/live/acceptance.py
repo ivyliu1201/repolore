@@ -35,7 +35,7 @@ def run(questions_only=False):
 
         def arguments(mode, question=None):
             return [sys.executable, "-m", "app.main", mode, str(repo),
-                    *([question] if question else []), "--database", str(database)]
+                    *([question] if question else []), "--database", str(database), "--accept-sending"]
 
         def command(mode, question=None):
             print("Running CLI:", mode, flush=True)
@@ -72,15 +72,19 @@ def run(questions_only=False):
             index_repository(repo, database)
         else:
             indexed = command("index")
-            assert indexed["semantic_state"] == "complete" and indexed["understanding"]["features"]
-            check(indexed["understanding"], first)
+            assert indexed["state"] == "complete" and indexed["map"]["status"] == "missing"
+            mapped = command("map")
+            assert mapped["commit"] == first and mapped["map"]["status"] == "current"
+            assert mapped["features"] and all(f["evidence"] for f in mapped["features"])
+            assert "UNCOMMITTED_SENTINEL" not in json.dumps(mapped)
+            assert not (repo / "EXECUTED_SENTINEL").exists()
             state = command("status")
             assert state["commit"] == first and state["needs_update"] is False
-            check(command("overview"), first)
-            explanation = command("explain", "批次查詢狀態的入口在哪裡？請追蹤入口到服務的呼叫，附上函式名稱與來源。")
+            assert command("map")["sent"]["items"] == []
+            explanation = command("ask", "批次查詢狀態的入口在哪裡？請追蹤入口到服務的呼叫，附上函式名稱與來源。")
             check(explanation, first)
             assert {"api.py", "service.py"} <= {e["path"] for e in explanation["evidence"]}
-        analysis = command("analyze", "批次查詢結果需要增加 failure_reason 欄位，請指出需要修改的方法及測試。")
+        analysis = command("ask", "批次查詢結果需要增加 failure_reason 欄位，請指出需要修改的方法、實作順序及測試。")
         check(analysis, first)
         assert any(c["path"] == "service.py" and c["symbol"] == "batch_status" for c in analysis["candidates"])
         assert analysis["recommendations"] and analysis["verification"]
@@ -121,12 +125,12 @@ def run(questions_only=False):
         final = command("status")
         assert final["commit"] == second and final["needs_update"] is False
         assert git("status", "--porcelain") == "?? untracked.py"
-        print("PASS:", "analyze/chat/status" if questions_only else "all Python CLI commands",
+        print("PASS:", "ask/chat/status" if questions_only else "all Python CLI commands",
               "with SDK evidence, continuity, dirty-file isolation and automatic commit update", flush=True)
 
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--questions-only", action="store_true", help="Only repeat analyze/chat/status after creating a structural fixture")
+    parser.add_argument("--questions-only", action="store_true", help="Only repeat ask/chat/status after creating a structural fixture")
     run(parser.parse_args().questions_only)

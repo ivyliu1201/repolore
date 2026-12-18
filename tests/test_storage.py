@@ -18,7 +18,7 @@ def test_disclosures_are_atomic_and_scoped_to_root(tmp_path):
         dict(commit='abc', kind='history', tool='commit_info', target='aaa', path='a.py'),
         dict(commit='abc', kind='history', tool='commit_info', target='bbb', path=None),
         dict(commit='abc', kind='metadata', tool='list_files', results=0)]
-    rows = disclosure_rows(receipts, a, 'analyze', None)
+    rows = disclosure_rows(receipts, a, 'chat', None)
     with Storage(database) as store:
         store.confirm_sending(a)
         assert not store.sending_confirmed(b)

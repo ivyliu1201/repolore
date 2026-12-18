@@ -133,7 +133,7 @@ def test_web_and_cli_return_usage_after_rejection(source, monkeypatch, capsys):
         chat = project.dispatch(dict(action='ask', question='Status?', message_id='limited'))['answer']
         saved = project.conversation()['messages'][0]['answer']
     monkeypatch.setattr('app.agent.session.CodexBackend', lambda _: Limited())
-    assert main(['analyze', str(root), 'Status?', '--database', str(database)]) == 0
+    assert main(['ask', str(root), 'Status?', '--database', str(database)]) == 0
     cli = json.loads(capsys.readouterr().out)
     for answer in (indexed['overview'], explanation, chat, saved, cli):
         assert answer['sent'] == dict(items=[dict(kind='read', path='service.py', start=1, end=2)],
