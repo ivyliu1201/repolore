@@ -152,6 +152,10 @@ def test_read_disclosures_while_asking(repository):
         totals = workspace.execute({'action': 'disclosures'})['disclosures']
         assert totals['total'] == 4 and totals['files'][0]['kinds'] == ['read', 'search']
         assert totals['metadata'] == [dict(tool='index_status', calls=1)]
+        ask, overview = totals['actions']
+        assert ask['action'] == 'ask' and ask['reference'] == 'pending'
+        assert ask['items'] == 3 and ask['chars'] == answer['sent']['chars']
+        assert overview['action'] == 'map' and totals['files'][0]['chars'] == ask['chars'] + overview['chars']
 
 
 def test_worker_serves_disclosures_outside_serial_queue(repository, monkeypatch):
@@ -214,8 +218,10 @@ def test_disclosure_http_routes_check_origin_and_headers(repository):
             request('index', b'{}')
             assert request('disclosures')['disclosures']['total'] == 0
             assert request('map', b'{}')['project']['map']['status'] == 'current'
-            assert request('disclosures')['disclosures']['total'] == 1
-            assert request('disclosures/clear', b'{}')['disclosures']['total'] == 0
+            saved = request('disclosures')['disclosures']
+            assert saved['total'] == 1 and saved['actions'][0]['chars'] == saved['files'][0]['chars']
+            cleared = request('disclosures/clear', b'{}')['disclosures']
+            assert cleared['total'] == 0 and cleared['actions'] == []
 
 
 def test_web_index_is_real_and_source_is_pinned(repository):

@@ -51,15 +51,19 @@ class Storage:
             CREATE TABLE IF NOT EXISTS disclosures (
                 id INTEGER PRIMARY KEY, root TEXT NOT NULL, revision TEXT NOT NULL, action TEXT NOT NULL,
                 reference TEXT, kind TEXT NOT NULL, tool TEXT NOT NULL, path TEXT, start INTEGER,
-                end INTEGER, target TEXT, results INTEGER, created_at TEXT NOT NULL);
+                end INTEGER, target TEXT, results INTEGER, created_at TEXT NOT NULL, chars INTEGER);
             CREATE INDEX IF NOT EXISTS disclosures_by_file ON disclosures(root, path);
         """)
         with self.connection:
-            for table, column in (('conversations', 'reasoning_effort'), ('messages', 'reasoning_effort'),
-                                  ('project_settings', 'exclusions')):
+            for table, column, column_type in (
+                ('conversations', 'reasoning_effort', 'TEXT'),
+                ('messages', 'reasoning_effort', 'TEXT'),
+                ('project_settings', 'exclusions', 'TEXT'),
+                ('disclosures', 'chars', 'INTEGER'),
+            ):
                 columns = {row['name'] for row in self.connection.execute(f'PRAGMA table_info({table})')}
                 if column not in columns:
-                    self.connection.execute(f'ALTER TABLE {table} ADD COLUMN {column} TEXT')
+                    self.connection.execute(f'ALTER TABLE {table} ADD COLUMN {column} {column_type}')
 
     def __enter__(self):
         return self
@@ -98,9 +102,9 @@ class Storage:
         with self.connection:
             self.connection.executemany("""
                 INSERT INTO disclosures(root, revision, action, reference, kind, tool, path,
-                                        start, end, target, results, created_at)
+                                        start, end, target, results, created_at, chars)
                 VALUES(:root, :revision, :action, :reference, :kind, :tool, :path,
-                       :start, :end, :target, :results, :created_at)
+                       :start, :end, :target, :results, :created_at, :chars)
             """, ({**row, 'created_at': now} for row in rows))
 
     def clear_disclosures(self, root):

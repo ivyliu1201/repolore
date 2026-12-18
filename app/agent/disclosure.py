@@ -65,5 +65,6 @@ def disclosure_rows(receipts, root, mode, reference):
     action = {'chat': 'ask', 'overview': 'map', 'explain': 'explain'}[mode]
     return [dict(root=root, revision=r['commit'], action=action, reference=reference,
                  kind=r['kind'], tool=r['tool'], path=r.get('path'), start=r.get('start'),
-                 end=r.get('end'), target=r.get('target'), results=r.get('results'))
+                 end=r.get('end'), target=r.get('target'), results=r.get('results'),
+                 chars=0 if r['kind'] == 'metadata' else r.get('chars'))
             for r in receipts if r['kind'] not in ('turn', 'limit')]

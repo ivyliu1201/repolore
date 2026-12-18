@@ -71,6 +71,20 @@ def test_repair_shares_limit_and_the_next_question_starts_fresh(source, monkeypa
             (800, False), (800, True), (800, False)]
 
 
+def test_progress_handles_missing_log_and_filters_receipts_by_commit(tmp_path):
+    database, log = tmp_path / 'project.sqlite3', tmp_path / 'receipts.jsonl'
+    message = dict(id='q', updated_at='attempt', commit='abc', status='pending')
+    QuestionProgress(database, 'q', 'attempt').begin('abc', log)
+    empty = dict(stage='model', files_read=0, ranges_read=0, chars=0, limit=None, latest=None)
+    assert question_progress(database, message) == empty
+
+    receipts = [dict(kind='search', commit='abc', path='a.py', start=4, chars=30),
+                dict(kind='read', commit='def', path='b.py', start=5, end=6, chars=80)]
+    log.write_text(''.join(json.dumps(r) + '\n' for r in receipts) + '{"kind":', encoding='utf-8')
+    assert question_progress(database, message) == dict(
+        empty, chars=30, latest=dict(kind='search', path='a.py', start=4, end=4))
+
+
 def test_exact_limit_and_control_records_are_not_evidence(source):
     log = source.evidence_log
     message = dict(id='q', updated_at='attempt', commit=source.revision, status='pending')
@@ -86,7 +100,9 @@ def test_exact_limit_and_control_records_are_not_evidence(source):
     assert sent_items(receipts)['chars'] == 1000
     assert [r['kind'] for r in sent_items(receipts)['items']] == ['read', 'read', 'metadata']
     assert [r['kind'] for r in disclosure_rows(receipts, 'root', 'chat', 'q')] == ['read', 'read', 'metadata']
-    assert question_progress(source.database, message) == dict(stage='model', files_read=1, ranges_read=2)
+    assert question_progress(source.database, message) == dict(
+        stage='model', files_read=1, ranges_read=2, chars=1000, limit=1000,
+        latest=dict(kind='read', path='service.py', start=1, end=1))
     reader = SourceTools(source.repository.root, source.database, source.revision, log)
     reads, commits = reader.session_evidence()
     assert [r['start'] for r in reads] == [2, 1] and not commits

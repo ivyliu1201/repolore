@@ -155,6 +155,8 @@ def test_question_progress_counts_only_current_reads_and_hides_completed(reposit
             # The model prompt also carries same-commit saved knowledge.
             if mode == 'chat' and question.splitlines()[-1] == 'Progress':
                 tools.read_source('service.py', 1, 2)
+                tools.search_source('ready')
+                tools.status()
                 entered.set()
                 assert release.wait(10)
             return super().run(mode, question, tools, model)
@@ -170,7 +172,10 @@ def test_question_progress_counts_only_current_reads_and_hides_completed(reposit
         from app.workspace.readers import read_conversation
         conversation = read_conversation(repository[0], repository[1])['conversation']
         progress = conversation['messages'][-1]['progress']
-        assert progress == {'stage': 'model', 'files_read': 1, 'ranges_read': 1}
+        source = "def batch_status():\n    return 'ready'"
+        assert progress == dict(stage='model', files_read=1, ranges_read=1,
+                                chars=len(source) + len("    return 'ready'"), limit=120000,
+                                latest=dict(kind='search', path='service.py', start=2, end=2))
         assert 'progress' not in conversation['messages'][0]
         from app.agent.progress import question_progress
         message = conversation['messages'][-1]
