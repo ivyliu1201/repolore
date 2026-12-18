@@ -186,8 +186,6 @@ export function createDetails({ state, api, runModelWork, notify, setBusy, title
     const commit = state.project.commit, key = commit + ':' + node.id, epoch = state.navigationEpoch;
     const refresh = state.explanations.has(key);
     await runModelWork(refresh ? '更新節點說明中' : '正在產生說明', async () => {
-      state.explanationStates.set(key, refresh ? 'refreshing' : 'processing');
-      renderExplanations();
       try {
         const result = await api('/api/explain', { node: node.id, commit, ...modelSelection(state), ...(refresh ? { refresh: true } : {}) });
         if (epoch !== state.navigationEpoch || commit !== state.project?.commit) return;
@@ -202,6 +200,9 @@ export function createDetails({ state, api, runModelWork, notify, setBusy, title
       } finally {
         if (epoch === state.navigationEpoch && commit === state.project?.commit) renderExplanations();
       }
+    }, '', () => {
+      state.explanationStates.set(key, refresh ? 'refreshing' : 'processing');
+      renderExplanations();
     });
   }
   return { renderDetails, explainNode, loadExplanations, updateExplanationStatus };
