@@ -68,7 +68,7 @@ test('E02 each explicit explanation uses the model and effort selected when sent
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   expect(requests).toHaveLength(1);
   expect(requests[0]).toMatchObject({ model: 'synthetic-a', reasoning_effort: 'low' });
-  await page.locator('#featureFlow .flow-refresh').click();
+  await page.locator('#retryExplanation').click();
   await expect.poll(() => requests.length).toBe(2);
   expect(requests[1]).toMatchObject({ model: 'synthetic-b', reasoning_effort: 'high', refresh: true });
   await expect(page.locator('#modelSelect')).toHaveText('測試模型 B · 高 ▾');

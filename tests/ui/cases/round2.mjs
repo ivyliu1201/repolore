@@ -1,6 +1,6 @@
 import { test, expect } from '../runtime.mjs';
 import { indexedProject } from '../helpers.mjs';
-import { answerMethods, groupRelations } from '../../../web/modules/graph-data.js';
+import { answerMethods } from '../../../web/modules/graph-data.js';
 
 test('R06 method links require named, unique, supported current positions', () => {
   const project = { commit: 'now', files: [{ path: 'a.py', line_count: 20 }] };
@@ -12,15 +12,6 @@ test('R06 method links require named, unique, supported current positions', () =
   expect(answerMethods({ ...answer, summary: 'autosave', claims: [] }, project, nodes)).toEqual([]);
   nodes.set('two', { ...node, id: 'two' });
   expect(answerMethods(answer, project, nodes)).toEqual([]);
-});
-
-test('R05 relation grouping retains every symbol and distinct evidence', () => {
-  const edges = Array.from({ length: 16 }, (_, i) => ({ source: 'a', target: 'b', type: 'IMPORTS', status: 'Verified', path: 'a.ts', line: 1, symbol: 'name' + i }));
-  edges.push({ ...edges[0], line: 2 });
-  const before = structuredClone(edges), groups = groupRelations(edges, () => '匯入');
-  expect(groups.map(g => g.length)).toEqual([16, 1]);
-  expect(groups.flat()).toEqual(before);
-  expect(edges).toEqual(before);
 });
 
 test('R01 R02 repair reaches UI once and a failed question preserves project completion', async ({ page }) => {
@@ -40,25 +31,6 @@ test('R01 R02 repair reaches UI once and a failed question preserves project com
   expect(after.coverage.semantic_state).toBe('complete');
   expect(after.overview).toEqual(project.overview);
   expect(after.nodes).toEqual(project.nodes);
-});
-
-test('R05 duplicate import rows expand symbol differences without changing the graph', async ({ page }) => {
-  const project = await indexedProject(page);
-  const storedEdges = structuredClone(project.edges);
-  const edge = project.edges.find(e => e.type === 'IMPORTS' && e.path === 'service.py');
-  project.edges = project.edges.filter(e => e !== edge);
-  project.edges.push(...Array.from({ length: 16 }, (_, i) => ({ ...edge, symbol: 'symbol_' + i, alias: 'local_' + i })));
-  await page.route('**/api/project', route => route.fulfill({ json: { project } }));
-  await page.goto('/');
-  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  await page.getByRole('button', { name: 'Batch status', exact: true }).click();
-  await page.locator('#supplementaryRelations > summary').click();
-  const row = page.locator('.supplementary-relation').filter({ hasText: '16 筆關係' });
-  await expect(row).toHaveCount(1);
-  await expect(row.getByText('符號：symbol_15 · 別名：local_15', { exact: true })).toBeHidden();
-  await row.locator('summary').click();
-  await expect(row.getByText('符號：symbol_15 · 別名：local_15', { exact: true })).toBeVisible();
-  expect((await (await page.request.get('/api/project')).json()).project.edges).toEqual(storedEdges);
 });
 
 test('R04 R06 compact impact and ordinary method navigation preserve sources and return focus', async ({ page }, info) => {
@@ -83,11 +55,9 @@ test('R04 R06 compact impact and ordinary method navigation preserve sources and
   const calls = [];
   page.on('request', r => { if (/\/api\/(ask|explanations|explain|index)$/.test(r.url())) calls.push(r.url()); });
   await link.click();
-  await expect(page.locator('.graph-node.selected')).toContainText('batch_status');
-  await expect(page.locator('.graph-node.selected .call-directions')).toContainText('誰呼叫它');
-  await expect(page.locator('#diagram [data-type="CALLS"]')).toHaveCount(0);
-  await expect(page.locator('.project-description')).toBeHidden();
-  await page.locator('#impactScope').getByRole('button', { name: '返回原回答' }).click();
+  await expect(page.locator('#detailTitle')).toHaveText('batch_status');
+  await expect(page.locator('.graph')).toContainText('呼叫端');
+  await page.keyboard.press('Escape');
   await expect(link).toBeFocused();
   expect(calls).toEqual([]);
   await page.locator('#questionInput').fill('修改需求');
@@ -95,24 +65,15 @@ test('R04 R06 compact impact and ordinary method navigation preserve sources and
   await page.locator('.impact-button').click();
   for (const size of [{ width: 1366, height: 768 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(size);
-    await page.evaluate(() => scrollTo(0, 0));
-    await expect(page.locator('#impactScope')).toContainText('必須修改 6 · 可能修改 6');
-    expect((await page.locator('#graphViewport').boundingBox()).y).toBeLessThan(size.height - 100);
-    const candidate = await page.locator('.impact-node').first().boundingBox();
-    expect(candidate.x).toBeGreaterThanOrEqual(0);
-    expect(candidate.x + candidate.width).toBeLessThanOrEqual(size.width);
-    expect(candidate.y + candidate.height).toBeLessThan(size.height);
-    await expect(page.locator('#impactDetails .impact-item')).toHaveCount(12);
-    await expect(page.locator('#impactDetails .impact-item').first()).toBeHidden();
+    await expect(page.locator('#detailPanel h4')).toHaveCount(12);
+    await expect(page.locator('#detailPanel .sym').first()).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: info.outputPath('compact-impact-' + size.width + '.png'), fullPage: true });
+    await page.screenshot({ path: info.outputPath('compact-impact-' + size.width + '.png') });
   }
-  await page.locator('.impact-node .node-select').click();
-  await expect(page.locator('#impactDetails > .impact-item').first()).toBeVisible();
-  await expect(page.locator('#impactDetails')).toContainText('理由 0');
-  await page.locator('#impactDetails > .impact-item .evidence-button').first().click();
+  await expect(page.locator('#detailPanel')).toContainText('理由 0');
+  await page.locator('#detailPanel .evidence-button').first().click();
   await expect(page.locator('#sourcePath')).toHaveText(method.path);
   await page.locator('#closeReader').click();
-  await page.locator('#impactScope').getByRole('button', { name: '返回原回答' }).click();
+  await page.keyboard.press('Escape');
   await expect(page.locator('.impact-button')).toBeFocused();
 });

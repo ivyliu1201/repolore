@@ -3,7 +3,7 @@ import { expect } from './runtime.mjs';
 export async function openFeatureReading(page, name) {
   const card = page.locator('#featureCatalog').getByRole('button', { name, exact: true });
   if (await card.isVisible()) await card.click();
-  await expect(page.locator('#breadcrumbs')).toContainText(name);
+  await expect(page.locator('#detailTitle')).toContainText(name);
   await expect(page.locator('#featureFlow')).toBeVisible();
   return page.locator('#featureFlow .flow-ask');
 }
@@ -73,6 +73,7 @@ export async function resetConversation({ request }) {
   }
 }
 
+// native.acceptance.mjs also runs against previously released Windows builds.
 export async function expandGroups(page) {
   if (!await page.locator('#graphViewport').isVisible() && await page.locator('#implementationGraph > summary').isVisible()) {
     await page.locator('#implementationGraph > summary').click();

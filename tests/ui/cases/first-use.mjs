@@ -47,48 +47,13 @@ test('U06 flow numbering is shown once for fullwidth and halfwidth prefixes', as
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: feature.name, exact: true }).click();
-  await expect(page.locator('#featureFlow ol > li > strong')).toHaveText(expected);
-  await expect(page.locator('#featureFlow ol')).toHaveCSS('list-style-type', 'decimal');
+  await expect(page.locator('#featureDescription ol > li .answer-point > div > p')).toHaveText(expected);
+  await expect(page.locator('#featureDescription ol')).toHaveCSS('list-style-type', 'decimal');
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await page.locator('#featureFlow').scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath('flow-numbering-' + width + '.png') });
   }
-});
-
-test('U01 U02 mixed cache readiness and inline flow refresh recover after failure', async ({ page }, info) => {
-  const project = await indexedProject(page), feature = project.nodes.find(n => n.type === 'Feature');
-  let refreshes = 0;
-  await page.route('**/api/project', route => route.fulfill({ json: { project } }));
-  await mockNodeExplanations(page, route => {
-    const request = route.request().postDataJSON();
-    if (request.refresh && ++refreshes === 1) return route.fulfill({ status: 503, json: { error: '受控更新失敗' } });
-    const claim = { text: '流程／確認後保存待處理資料', status: 'Verified', flow: true, label: '程式來源已查證', evidence: [{ path: 'service.py', start: 1, end: 2 }] };
-    return route.fulfill({ json: { answer: { commit: project.commit, summary: '舊版功能說明', claims: [], evidence: [], risks: [],
-      ...(request.refresh ? { reading: { version: 1, claims: [claim] } } : {}) } } });
-  });
-  await page.goto('/');
-  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  await page.locator('#analysisDetails > summary').click();
-  await expect(page.locator('#cacheState')).toContainText('快取齊全');
-  await expect(page.locator('#readingState')).toContainText('目前格式已驗證 0 /');
-  await expect(page.locator('#readingState')).toContainText('舊格式待更新 ' + project.nodes.length);
-  expect(refreshes).toBe(0);
-  await page.getByRole('button', { name: feature.name, exact: true }).click();
-  await page.getByRole('button', { name: '更新此功能流程說明', exact: true }).click();
-  await expect(page.locator('#featureFlow')).toContainText('舊說明與來源仍保留');
-  await page.getByRole('button', { name: '更新失敗，重試流程說明', exact: true }).click();
-  await expect(page.locator('#featureFlow')).toContainText('確認後保存待處理資料');
-  await expect(page.locator('#readingState')).toContainText('目前格式已驗證 1 /');
-  await page.locator('#analysisDetails > summary').click();
-  const implementation = page.locator('#featureFlow').getByRole('button', { name: '查看實作 · batch_status', exact: true });
-  await expect(implementation).toBeHidden();
-  await page.locator('#featureFlow details > summary').first().click();
-  await expect(implementation).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath('flow-mobile.png') });
-  expect(refreshes).toBe(2);
 });
 
 for (const width of [1440, 390]) test('U03 U04 real HTTP progress survives reload and long answers start at the conclusion ' + width, async ({ page }, info) => {

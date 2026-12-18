@@ -11,6 +11,7 @@ from app.graph import add_features
 from app.indexer import index_repository, snapshot_current, status_summary
 from app.layers import resolve_layers
 from app.source_policy import ExclusionPolicy
+from app.settings import resolve_send_limit
 from app.storage import Storage
 
 
@@ -101,22 +102,34 @@ class ProjectCatalog:
         root = str(self.repository.root)
         with Storage(self.database) as store:
             snapshot = store.snapshot(root)
-            confirmed = store.sending_confirmed(root)
+            confirmed_at = store.sending_confirmed_at(root)
             patterns = store.exclusions(root)
         policy = ExclusionPolicy(patterns)
         revision = snapshot['commit'] if snapshot else None
         overview = policy.mark_evidence(self.overview) if self.overview else None
         feature_map = {'status': map_status(overview, snapshot), 'commit': overview and overview['commit'],
                        'changed_features': sorted(changed_features(overview, snapshot))}
-        state = {'commit': revision, 'head': head, 'sending_confirmed': confirmed, 'exclusions': patterns,
+        state = {'commit': revision, 'head': head, 'sending_confirmed': confirmed_at is not None,
+                 'sending_confirmed_at': confirmed_at, 'request_source_chars': resolve_send_limit(),
+                 'exclusions': patterns,
                  'overview': overview, 'map': feature_map,
                  'needs_index': revision != head or not snapshot_current(snapshot, policy)}
         if not policy.matches_snapshot(snapshot):
             return {**state, 'coverage': None, 'nodes': [], 'edges': [], 'files': [], 'layers': {}}
+        saved = (overview or {}).get('layers', {})
+        # Feature evidence decides "implementation changed"; claims and layer labels add the rest.
+        sources = dict((overview or {}).get('claim_sources', {}))
+        for feature in (overview or {}).get('features', []):
+            sources.update(feature.get('sources', {}))
+        changed = {path for path, blob in sources.items()
+                   if path in snapshot['files'] and snapshot['files'][path]['blob'] != blob}
+        changed.update(path for path, item in saved.items()
+                       if path in snapshot['files'] and item.get('blob') != snapshot['files'][path]['blob'])
         return {**state, 'coverage': status_summary(snapshot),
-                'layers': resolve_layers(snapshot, (overview or {}).get('layers')),
+                'layers': resolve_layers(snapshot, saved),
                 'nodes': snapshot['nodes'], 'edges': snapshot['edges'],
-                'files': [{'path': path, 'language': data['language'], 'line_count': data['line_count']}
+                'files': [{'path': path, 'language': data['language'], 'line_count': data['line_count'],
+                           'implementation_changed': path in changed}
                           for path, data in snapshot['files'].items()]}
 
     def refresh(self, current, timings, *, retry_parser=False):

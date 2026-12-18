@@ -170,7 +170,7 @@ export function createChat({ state, api, runBusy, runModelWork, applyProject, no
       jump.hidden = true;
       container.replaceChildren();
       const node = state.nodes.get(state.context), name = node ? titleOf(node) : state.project?.name || '這個專案';
-      const welcome = textElement('div', '', 'question-welcome'); welcome.innerHTML = icon('chat');
+      const welcome = textElement('div', '', 'question-welcome'); welcome.append(icon('chat'));
       welcome.append(textElement('h2', name), textElement('p', '選一題作為草稿，或直接輸入你的問題。'));
       for (const question of suggestedQuestions(node, name)) {
         const draft = node?.type === 'Feature' ? name + '：' + question : question;

@@ -1,5 +1,5 @@
 import { test, expect } from '../runtime.mjs';
-import { projectAction, mockNodeExplanations, selectModel, indexedProject, expandGroups } from '../helpers.mjs';
+import { projectAction, mockNodeExplanations, selectModel, indexedProject } from '../helpers.mjs';
 
 test('T10 excluded evidence is marked in overview, features, explanations and answers', async ({ page }) => {
   const project = await indexedProject(page);
@@ -16,14 +16,13 @@ test('T10 excluded evidence is marked in overview, features, explanations and an
   } }));
   await page.goto('/');
   await expect(page.locator('.project-description > :first-child')).toHaveText(notice);
-  const saved = page.locator('#featureCatalog article').filter({ hasText: '費率查詢' });
+  const saved = page.locator('#featureCatalog td').filter({ hasText: '費率查詢' });
   await expect(saved.locator('.coverage-warning')).toBeVisible();
   await expect(saved.locator(':scope > :first-child')).toHaveText(notice);
   await expect(page.locator('#coverage')).toContainText('billing/rates.py — Excluded path（自訂）');
   await page.getByRole('button', { name: feature.name, exact: true }).click();
   await expect(page.locator('#featureDescription > :first-child')).toHaveText(notice);
-  await expandGroups(page);
-  await page.getByRole('button', { name: '查看 batch_status 說明', exact: true }).click();
+  await page.getByRole('button', { name: 'batch_status', exact: true }).click();
   await expect(page.locator('#nodeExplanation > :first-child')).toHaveText(notice);
   await page.keyboard.press('Escape');
   await page.locator('[data-screen="question"]').click();
@@ -61,31 +60,27 @@ test('T8 local indexing stays silent and first question requires consent before 
   const project = { ...indexed, sending_confirmed: false, needs_index: true, overview: null };
   await page.route('**/api/project', route => route.fulfill({ json: { project } }));
   await page.route('**/api/index', route => route.fulfill({ json: { project } }));
-  const requests = [], notices = [];
+  const requests = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
     if (['/api/index', '/api/consent', '/api/ask'].includes(path)) requests.push(path);
   });
-  page.on('dialog', async dialog => {
-    notices.push([dialog.type(), dialog.message()]);
-    if (notices.length === 1) await dialog.dismiss();
-    else await dialog.accept();
-  });
   await page.goto('/');
   await expect(page.locator('#statusMessage')).toContainText('本機索引已完成');
-  expect(notices).toHaveLength(0);
+  await expect(page.locator('.pop')).toHaveCount(0);
   await page.getByRole('button', { name: '問答', exact: true }).click();
   const input = page.locator('#questionInput');
   await input.fill('這個函式回傳什麼？');
   await input.press('Enter');
+  await expect(page.locator('.pop a')).toHaveAttribute('href', 'https://openai.com/policies/');
+  await page.getByText('先不要').click();
   await expect(page.locator('#statusMessage')).toContainText('已取消送出');
-  expect(notices).toEqual([['confirm', expect.stringContaining('https://openai.com/policies/')]]);
   expect(requests).toEqual(['/api/index']);
   await expect(input).toHaveValue('這個函式回傳什麼？');
   await expect(page.locator('.user-question')).toHaveCount(0);
   await input.press('Enter');
+  await page.getByText('確認並送出問題').click();
   await expect(page.locator('.agent-answer')).toContainText('Batch status returns ready.');
-  expect(notices).toHaveLength(2);
   expect(requests).toEqual(['/api/index', '/api/consent', '/api/ask']);
 });
 
@@ -351,7 +346,6 @@ test('T06 R08 R17 R18 question navigation, background answer and unread notifica
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
-  await expandGroups(page);
   await page.getByRole('button', { name: '問答', exact: true }).click();
   await expect(page.locator('#questionContext')).toContainText('Batch status');
   await expect(page.locator('.user-question')).toHaveCount(0);
@@ -360,16 +354,15 @@ test('T06 R08 R17 R18 question navigation, background answer and unread notifica
   await page.locator('#questionInput').fill('這個功能的流程'); await page.locator('#questionInput').press('Enter');
   await page.getByRole('button', { name: '功能地圖', exact: true }).click();
   await page.keyboard.press('Escape');
-  await expect(page.locator('#relationsButton')).toBeEnabled();
+  await expect(page.locator('#toggleDetail')).toBeEnabled();
   await expect(page.locator('#leaveButton')).toBeEnabled();
   await expect(page.locator('#folderButton')).toBeEnabled();
   await expect(page.locator('#indexButton')).toBeDisabled();
-  await page.locator('#zoomIn').click();
-  const zoom = await page.locator('#zoomValue').textContent();
+  await page.locator('#toggleStructure').click();
   release();
   await expect(page.locator('#answerNotification')).toBeVisible();
   await expect(page.locator('#mapPage')).toBeVisible();
-  await expect(page.locator('#zoomValue')).toHaveText(zoom);
+  await expect(page.locator('#toggleStructure')).toHaveAttribute('aria-pressed', 'true');
   expect(asks).toBe(1);
   await expect(page.locator('#answerNotification')).toBeHidden({ timeout: 7000 });
   await expect(page.locator('#questionStatus')).toContainText('未讀');
