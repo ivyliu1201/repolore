@@ -93,10 +93,12 @@ async function runBusy(message, work) {
   try { await work(); } catch (error) { if (current === operation && error.name !== 'AbortError') notify(error.message, true); }
   finally { clearInterval(workTimer); if (current === operation) { tick(); setBusy(false); } }
 }
-function runModelWork(message, work, notice = '') {
+// prepare runs after any confirmation but before busy controls are disabled, so it can
+// record UI state (such as which action keeps focus) that disabling would otherwise lose.
+function runModelWork(message, work, notice = '', prepare = () => {}) {
   if (state.busy) return;
   const needsConsent = state.project?.sending_confirmed === false;
-  if (!needsConsent && !notice) return runBusy(message, work);
+  if (!needsConsent && !notice) { prepare(); return runBusy(message, work); }
   const lines = needsConsent ? [
     '允許此專案透過你的 ChatGPT 帳號將資料送給 Codex 嗎？確認結果會保存在本機。',
     '提問、產生或更新說明、建立或更新功能地圖時，模型會選取程式碼片段、搜尋命中、檔案與符號資訊及 Git 歷史。',
@@ -109,6 +111,7 @@ function runModelWork(message, work, notice = '') {
     notify('已取消送出，本機功能仍可使用');
     return;
   }
+  prepare();
   return runBusy(message, async () => {
     if (needsConsent) {
       const { project } = await api('/api/consent', { accepted: true });
