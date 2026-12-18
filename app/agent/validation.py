@@ -1,10 +1,13 @@
 """Validate source evidence before publishing answers."""
+from collections import Counter
 import json
 from pathlib import PureWindowsPath
 import re
+from app.layers import LAYERS, SIDES, is_implementation
 from app.source_policy import sensitive
 from .disclosure import current_turn, read_receipts
-from .schema import ADDITION, ANSWER_SCHEMA
+from .schema import ADDITION, ANSWER_SCHEMA, LAYER
+from .telemetry import Timings
 
 
 class CandidateValidationError(ValueError):
@@ -59,12 +62,31 @@ def _check_addition(item, tools, mode):
     return path
 
 
-def _anchor_reads(tools, reads):
+def _turn_reads(tools, reads):
     # The session log spans questions. The initial attempt and repair share one turn.
     if not tools.evidence_log:
         return reads
     _, receipts = current_turn(read_receipts(tools.evidence_log))
     return [r for r in receipts if r.get("kind", "read") == "read"]
+
+
+def _verified_layers(items, tools, reads):
+    paths = {r["path"] for r in _turn_reads(tools, reads) if r["commit"] == tools.revision}
+    counts = Counter(item["path"] for item in items
+                     if isinstance(item, dict) and isinstance(item.get("path"), str))
+    verified = []
+    for item in items:
+        if (not isinstance(item, dict) or item.keys() != LAYER["properties"].keys()
+                or not all(isinstance(value, str) for value in item.values())):
+            continue
+        path = item["path"]
+        if (counts[path] != 1 or path not in paths or path not in tools.snapshot["files"]
+                or tools.policy.path_category(path) or not is_implementation(path)
+                or item["layer"] not in LAYERS or item["side"] not in SIDES
+                or not 1 <= len(item["reason"].strip()) <= 30):
+            continue
+        verified.append({**item, "reason": item["reason"].strip()})
+    return verified
 
 
 def validate_answer(answer, tools, *, mode="chat"):
@@ -145,7 +167,7 @@ def validate_answer(answer, tools, *, mode="chat"):
     if not isinstance(additions, list):
         candidate_errors.append({"reason": "建議新增欄位 additions 必須為陣列"})
     elif additions:
-        anchor_reads = _anchor_reads(tools, reads)
+        anchor_reads = _turn_reads(tools, reads)
         for item in additions:
             if not isinstance(item, dict):
                 candidate_errors.append({"reason": "建議新增項目必須為物件"})
@@ -157,6 +179,16 @@ def validate_answer(answer, tools, *, mode="chat"):
                 check_evidence(item["anchors"], source_reads=anchor_reads)
             except ValueError as error:
                 candidate_errors.append({"path": item.get("path"), "symbol": item.get("symbol"), "reason": str(error)})
+    layers = answer["layers"]
+    if not isinstance(layers, list):
+        candidate_errors.append({"reason": "分層欄位 layers 必須為陣列"})
+    elif layers and mode != "overview":
+        candidate_errors.append({"reason": "問答與節點說明的 layers 必須為空陣列"})
+    elif layers:
+        with Timings(tools.database).measure("validation", mode=mode, commit=tools.revision) as timing:
+            verified = _verified_layers(layers, tools, reads)
+            timing["layers_dropped"] = len(layers) - len(verified)
+            answer = {**answer, "layers": verified}
     for feature in answer["features"]:
         if not isinstance(feature.get("name"), str) or not isinstance(feature.get("description"), str):
             raise ValueError("無效的功能描述")

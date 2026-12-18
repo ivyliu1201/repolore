@@ -52,7 +52,8 @@ def run(questions_only=False):
             assert "UNCOMMITTED_SENTINEL" not in json.dumps(answer)
             assert not (repo / "EXECUTED_SENTINEL").exists()
             print(json.dumps({"commit": revision[:12], "summary": answer["summary"],
-                              "claims": answer["claims"], "candidates": answer["candidates"], "additions": answer["additions"]},
+                              "claims": answer["claims"], "candidates": answer["candidates"],
+                              "additions": answer["additions"], "layers": answer["layers"]},
                              ensure_ascii=False), flush=True)
 
         git("init", "--quiet")

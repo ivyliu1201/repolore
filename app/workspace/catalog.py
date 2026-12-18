@@ -9,6 +9,7 @@ from app.feature_map import (OVERVIEW_READING_VERSION, changed_features, map_sta
                              new_entries, with_map_metadata)
 from app.graph import add_features
 from app.indexer import index_repository, snapshot_current, status_summary
+from app.layers import resolve_layers
 from app.source_policy import ExclusionPolicy
 from app.storage import Storage
 
@@ -111,8 +112,9 @@ class ProjectCatalog:
                  'overview': overview, 'map': feature_map,
                  'needs_index': revision != head or not snapshot_current(snapshot, policy)}
         if not policy.matches_snapshot(snapshot):
-            return {**state, 'coverage': None, 'nodes': [], 'edges': [], 'files': []}
+            return {**state, 'coverage': None, 'nodes': [], 'edges': [], 'files': [], 'layers': {}}
         return {**state, 'coverage': status_summary(snapshot),
+                'layers': resolve_layers(snapshot, (overview or {}).get('layers')),
                 'nodes': snapshot['nodes'], 'edges': snapshot['edges'],
                 'files': [{'path': path, 'language': data['language'], 'line_count': data['line_count']}
                           for path, data in snapshot['files'].items()]}
@@ -164,7 +166,7 @@ class ProjectCatalog:
             prompt, check = self._reading_request(policy)
         try:
             if prompt is None:
-                answer = dict(features=[], claims=[], candidates=[], additions=[], request='', sent=sent_items([]))
+                answer = dict(features=[], claims=[], candidates=[], additions=[], layers=[], request='', sent=sent_items([]))
             else:
                 with general_session() as session:
                     answer = session.ask('overview', prompt, revision=revision, check_overview=check,
@@ -177,6 +179,8 @@ class ProjectCatalog:
                 self._project(merged, projection, policy)
                 answer = answer_result(merged, merged['request'], projection)
             else:
+                if check is not None:
+                    answer['layers'] = existing.get('layers', {})
                 answer = with_map_metadata(answer, snapshot)
                 answer['product_reading_version'] = OVERVIEW_READING_VERSION
             self._publish(answer, incremental)

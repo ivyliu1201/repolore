@@ -1,5 +1,6 @@
 """Compare a published feature map with an indexed commit."""
 from app.graph import overlaps_evidence
+from app.layers import matching_layers
 
 # Reading copy can evolve without invalidating individual node explanations.
 OVERVIEW_READING_VERSION = 4
@@ -28,9 +29,23 @@ def _entry_ids(snapshot):
     return [list(_entry_id(node)) for node in snapshot.get('nodes', []) if node['type'] == 'API']
 
 
+def _saved_layers(items, snapshot):
+    saved = {}
+    for item in items:
+        path = item['path']
+        if path not in snapshot['files']:
+            continue
+        side = None if item['side'] == '無' else item['side']
+        saved[path] = dict(layer=item['layer'], side=side, reason=item['reason'],
+                           blob=snapshot['files'][path]['blob'], commit=snapshot['commit'])
+    return saved
+
+
 def with_map_metadata(overview, snapshot):
     """Use the map's original snapshot for a fresh answer or a legacy map, never the latest index."""
     result = dict(overview)
+    if isinstance(result.get('layers'), list):
+        result['layers'] = _saved_layers(result['layers'], snapshot)
     sources = result.pop('sources', None)
     if sources is None:
         sources = evidence_sources(overview, snapshot)
@@ -99,7 +114,10 @@ def merge_update(overview, answer, affected, snapshot):
     sources = overview.get('claim_sources', overview.get('sources', {}))
     claims = [claim for claim in overview['claims'] if _unchanged(claim, sources, snapshot['files'])]
     claims.extend(answer['claims'])
+    layers = matching_layers(snapshot, overview.get('layers'))
+    layers.update(_saved_layers(answer.get('layers', []), snapshot))
     return {**overview, **answer, 'commit': revision, 'features': features, 'entries': _entry_ids(snapshot),
+            'layers': layers,
             'summary': overview['summary'], 'summary_commit': overview.get('summary_commit', overview['commit']),
             'risks': overview['risks'], 'claims': claims, 'claim_sources': _sources(claims, snapshot)}
 

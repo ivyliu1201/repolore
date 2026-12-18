@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from app.feature_map import OVERVIEW_READING_VERSION, changed_features, map_status, new_entries
+from app.feature_map import OVERVIEW_READING_VERSION, changed_features, map_status, merge_update, new_entries
 from app.storage import Storage
 from app.workspace.knowledge import question_knowledge
 from app.workspace.project import WebProject
@@ -178,6 +178,116 @@ class IncrementalBackend(Backend):
             result['features'].append(dict(name=name, description=name + ' at ' + tools.revision, evidence=evidence))
             result['claims'].append(dict(text=name + ' claim ' + tools.revision, status='Verified', evidence=evidence))
         return result
+
+
+def test_map_layers_follow_read_files_and_blobs(repository):
+    repo, database, write, commit, git = repository
+    write('misc/util.py', 'def price():\n    return 2\n')
+    write('shared.ts', 'export type Amount = number\n')
+    write('unread.py', 'x = 0\n')
+    write('unused.py', 'x = 1\n')
+    label = dict(path='misc/util.py', layer='規則', side='後端', reason='計算價格')
+
+    class Layers(IncrementalBackend):
+        def run(self, mode, question, tools):
+            answer = super().run(mode, question, tools)
+            answer['layers'] = [label]
+            if 'affected_features' not in question:
+                tools.read_source('shared.ts')
+                tools.read_source('unused.py')
+                answer['layers'].extend([
+                    dict(label, path='shared.ts', side='無', layer='資料', reason='定義金額型別'),
+                    dict(label, path='unused.py'),
+                    dict(label, path='unread.py'),
+                    dict(label, path='service.py', layer='其他'),
+                ])
+            return answer
+
+    backend = Layers()
+    backend.features = [('Price', 'misc/util.py'), ('Status', 'service.py')]
+    project, first = prepare(repository, backend)
+    with closing(project):
+        assert project.project()['layers'] == {}
+        local = project.dispatch(dict(action='index'))['project']['layers']
+        assert local['misc/util.py'] == dict(layer=None, side='後端', source='local')
+        assert backend.calls == []
+        current = project.dispatch(dict(action='map'))['project']
+        assert current['map']['status'] == 'current'
+        saved = current['overview']['layers']
+        assert set(saved) == {'misc/util.py', 'shared.ts', 'unused.py'}
+        assert saved['misc/util.py'] == dict(layer='規則', side='後端', reason='計算價格', commit=first,
+                                             blob=git('rev-parse', f'{first}:misc/util.py'))
+        assert current['layers']['shared.ts'] == dict(layer='資料', side=None, source='model', reason='定義金額型別')
+        assert current['layers']['misc/util.py'] == dict(layer='規則', side='後端', source='model', reason='計算價格')
+        for path in ('unread.py', 'service.py'):
+            assert current['layers'][path] == local[path]
+        records = [json.loads(line) for line in project.session.timings.path.read_text(encoding='utf-8').splitlines()]
+        assert [r['layers_dropped'] for r in records if 'layers_dropped' in r] == [2]
+
+    write('misc/util.py', 'def price():\n    return 4\n')
+    (repo / 'unused.py').unlink()
+    second = commit()
+    backend.features = [('Price', 'misc/util.py')]
+    with closing(WebProject(repo, database, backend)) as reopened:
+        indexed = reopened.dispatch(dict(action='index'))['project']
+        assert indexed['layers']['misc/util.py'] == local['misc/util.py']
+        assert indexed['layers']['shared.ts'] == current['layers']['shared.ts']
+        assert 'unused.py' not in indexed['layers']
+        updated = reopened.dispatch(dict(action='map'))['project']
+        assert updated['layers']['misc/util.py']['source'] == 'model'
+        merged = updated['overview']['layers']
+        assert set(merged) == {'misc/util.py', 'shared.ts'}
+        assert merged['shared.ts'] == saved['shared.ts']
+        assert merged['misc/util.py']['commit'] == second
+        assert merged['misc/util.py']['blob'] == git('rev-parse', f'{second}:misc/util.py')
+        with Storage(database) as store:
+            store.save_exclusions(str(repo.resolve()), ['shared.ts'])
+        assert reopened.project()['layers'] == {}
+        write('README.md', 'Updated\n')
+        commit()
+        updated = reopened.dispatch(dict(action='map'))['project']
+        assert 'shared.ts' not in updated['layers']
+        assert updated['overview']['layers'] == {'misc/util.py': merged['misc/util.py']}
+        assert len(backend.calls) == 2
+
+
+def test_incremental_layers_replace_unchanged_label_and_drop_unverified_change():
+    label = dict(layer='入口', side='前端', reason='顯示頁面', blob='1', commit='A')
+    overview = dict(commit='A', features=[], claims=[], summary='', risks=[],
+                    layers={'state.ts': label, 'other.ts': label})
+    snapshot = dict(commit='B', files={'state.ts': {'blob': '1'}, 'other.ts': {'blob': '2'}})
+    answer = dict(features=[], claims=[], layers=[
+        dict(path='state.ts', layer='流程', side='前端', reason='管理頁面狀態')])
+    updated = merge_update(overview, answer, set(), snapshot)
+    assert updated['layers'] == {
+        'state.ts': dict(layer='流程', side='前端', reason='管理頁面狀態', blob='1', commit='B')}
+
+
+def test_reading_upgrade_preserves_layers_and_legacy_map_stays_current(repository):
+    repo, database, *_ = repository
+    project, _ = prepare(repository)
+    with closing(project):
+        overview = project.dispatch(dict(action='map'))['project']['overview']
+        overview.pop('layers')
+        project.overview_path.write_text(json.dumps(overview), encoding='utf-8')
+    backend = Backend()
+    with closing(WebProject(repo, database, backend)) as reopened:
+        current = reopened.dispatch(dict(action='map'))['project']
+        assert current['map']['status'] == 'current' and not backend.calls
+        assert current['layers'] == {'service.py': dict(layer='流程', side='後端', source='local')}
+        old = current['overview']
+        old['product_reading_version'] = OVERVIEW_READING_VERSION - 1
+        old['layers'] = {'service.py': dict(layer='規則', side='後端', reason='判斷狀態',
+                                            commit=old['commit'], blob=old['features'][0]['sources']['service.py'])}
+        reopened.overview_path.write_text(json.dumps(old), encoding='utf-8')
+    with closing(WebProject(repo, database, backend)) as reopened:
+        updated = reopened.dispatch(dict(action='map'))['project']
+        assert 'existing_features' in backend.calls[-1][1]
+        assert updated['overview']['layers'] == old['layers']
+        assert updated['layers']['service.py']['source'] == 'model'
+        rebuilt = reopened.dispatch(dict(action='map', rebuild=True))['project']
+        assert rebuilt['overview']['layers'] == {}
+        assert rebuilt['layers'] == current['layers']
 
 
 @pytest.fixture
