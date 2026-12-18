@@ -72,7 +72,7 @@ def file_explanation(node, tools, saved):
     summary = '\n'.join(summaries)
     answer = {'commit': tools.revision, 'summary': summary,
               'claims': [{'text': summary, 'status': 'Inferred', 'evidence': unique}],
-              'risks': list(dict.fromkeys(risks)), 'candidates': [], 'additions': [], 'impact': [], 'recommendations': [], 'verification': [], 'features': []}
+              'risks': list(dict.fromkeys(risks)), 'candidates': [], 'additions': [], 'layers': [], 'impact': [], 'recommendations': [], 'verification': [], 'features': []}
     return validate_explanations({'answers': [{'node': node['id'], 'answer': answer}]}, [node], tools)
 
 
@@ -111,7 +111,7 @@ def structural_explanation(node, tools):
         return None
     answer = {'commit': tools.revision, 'summary': summary,
               'claims': [{'text': summary, 'status': 'Verified' if evidence else 'Unresolved', 'evidence': evidence}],
-              'risks': [], 'candidates': [], 'additions': [], 'impact': [], 'recommendations': [], 'verification': [], 'features': []}
+              'risks': [], 'candidates': [], 'additions': [], 'layers': [], 'impact': [], 'recommendations': [], 'verification': [], 'features': []}
     return validate_explanations({'answers': [{'node': node['id'], 'answer': answer}]}, [node], tools)
 
 

@@ -43,7 +43,7 @@ def test_engineering_prompts_and_change_planning():
                      '**這個方法是什麼**', '**資料輸入**', '**資料輸出**', '**處理流程**',
                      '只命中關鍵字不足以成為候選', '建議新增', 'candidates.symbol'):
         assert required in system
-    for field in ('summary', 'candidates', 'additions', 'recommendations', 'impact', 'risks', 'verification'):
+    for field in ('summary', 'candidates', 'additions', 'layers', 'recommendations', 'impact', 'risks', 'verification'):
         assert f'| {field} |' in system
 
 
@@ -118,7 +118,7 @@ def test_reading_separates_document_support_from_static_code_and_project_gaps(re
         {'text': '保存方法回傳 True', 'status': 'Verified', 'evidence': [code]},
         {'text': '可能用於記帳', 'status': 'Inferred', 'evidence': [code]},
         {'text': '畫面是否呼叫此方法待確認', 'status': 'Unresolved', 'evidence': []},
-    ], candidates=[], additions=[], risks=[], impact=[], recommendations=[], verification=[], features=[])
+    ], candidates=[], additions=[], layers=[], risks=[], impact=[], recommendations=[], verification=[], features=[])
     reading = answer_result(answer, '', snapshot)['reading']
     assert [c['kind'] for c in reading['claims']] == ['document', 'code', 'inferred', 'unresolved']
     assert reading['claims'][0]['flow'] is True
@@ -434,6 +434,50 @@ def test_only_chat_accepts_additions(repository, mode):
         with pytest.raises(CandidateValidationError, match='additions 必須為空陣列'):
             session.ask(mode, '說明專案')
         assert len(session.backend.calls) == 2
+
+
+@pytest.mark.parametrize('mode', ['chat', 'explain'])
+def test_layers_outside_overview_trigger_one_repair(repository, mode):
+    repo, database, _ = setup_project(repository)
+
+    class MisplacedLayer(Backend):
+        def run(self, mode, question, tools):
+            answer = super().run(mode, question, tools)
+            if len(self.calls) == 1:
+                answer['layers'] = [dict(path='service.py', layer='流程', side='後端', reason='協調步驟')]
+            else:
+                assert 'layers 必須為空陣列' in question
+            return answer
+
+    with closing(AgentSession(repo, database, MisplacedLayer())) as session:
+        assert session.ask(mode, '說明狀態')['layers'] == []
+        assert len(session.backend.calls) == 2
+
+
+def test_overview_discards_invalid_layers_and_previous_turn_reads(repository, tmp_path):
+    repo, database, write, commit, _ = repository
+    for path in ('old.py', 'duplicate.py', 'side.py', 'long.py', 'empty.py', 'private.py', 'README.md', 'ok.py'):
+        write(path, 'value = 1\n')
+    revision = commit()
+    with Storage(database) as store:
+        store.save_exclusions(str(repo.resolve()), ['private.py'])
+    index_repository(repo, database)
+    tools = SourceTools(repo, database, revision, tmp_path / 'reads.jsonl')
+    tools.begin_turn()
+    tools.read_source('old.py')
+    tools.begin_turn()
+    for path in ('duplicate.py', 'side.py', 'long.py', 'empty.py', 'README.md', 'ok.py'):
+        tools.read_source(path)
+    valid = dict(path='ok.py', layer='規則', side='後端', reason='判斷金額')
+    answer = Backend(read=False).run('overview', '', tools)
+    answer.update(claims=[], features=[], layers=[
+        None, {}, dict(valid, path=[]), dict(valid, path='old.py'), dict(valid, path='missing.py'),
+        dict(valid, path='duplicate.py'), dict(valid, path='duplicate.py', layer='入口'),
+        dict(valid, path='private.py'), dict(valid, path='side.py', side='共用'),
+        dict(valid, path='README.md'), dict(valid, path='long.py', reason='字' * 31),
+        dict(valid, path='empty.py', reason='  '), valid,
+    ])
+    assert validate_answer(answer, tools, mode='overview')['layers'] == [valid]
 
 
 def test_addition_cannot_reuse_previous_question_reads(repository):

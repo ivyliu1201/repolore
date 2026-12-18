@@ -19,7 +19,7 @@ class Backend:
         evidence = [{"path": "hello.py", "start": 1, "end": 2}]
         return {"commit": tools.revision, "summary": "Greeting module.",
                 "claims": [{"text": "Returns hello.", "status": "Verified", "evidence": evidence}],
-                "candidates": [], "additions": [], "impact": [], "recommendations": [], "risks": [], "verification": [],
+                "candidates": [], "additions": [], "layers": [], "impact": [], "recommendations": [], "risks": [], "verification": [],
                 "features": [{"name": "Greeting", "description": "Produce a greeting", "evidence": evidence}]}
 
 
@@ -95,7 +95,8 @@ def test_map_uses_snapshot_implementations_and_rebuilds_on_request(repository, c
     assert symbols
     assert result["features"] == [dict(name="Greeting", description="Produce a greeting",
                                        evidence=[dict(path="hello.py", start=1, end=2)],
-                                       implements=[dict(qualified=s["qualified"], location=f"{s['path']}:{s['line']}")
+                                       implements=[dict(qualified=s["qualified"], location=f"{s['path']}:{s['line']}",
+                                                        layer=None, side="後端")
                                                    for s in symbols])]
     assert invoke("index")["map"] == result["map"]
     assert invoke("map") == {**result, "sent": dict(items=[], chars=0, limit_reached=False)}
@@ -114,6 +115,7 @@ def test_map_only_requests_changed_feature(repository, cli, monkeypatch):
 
     def two_features(mode, question, tools):
         answer = run(mode, question, tools)
+        answer["layers"] = [dict(path="hello.py", layer="規則", side="後端", reason="決定問候語")]
         if tools.revision == first:
             tools.read_source("other.py", 1, 2)
             answer["features"].append(dict(name="Other", description="Other result",
@@ -122,6 +124,8 @@ def test_map_only_requests_changed_feature(repository, cli, monkeypatch):
 
     monkeypatch.setattr(backend, "run", two_features)
     original = invoke("map", "--accept-sending")
+    implementation = original["features"][0]["implements"][0]
+    assert (implementation["layer"], implementation["side"]) == ("規則", "後端")
     write("hello.py", "def hello():\n    return 'hi'\n")
     second = commit()
     assert invoke("status")["needs_update"] is True
