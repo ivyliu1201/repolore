@@ -14,6 +14,13 @@ export function renderSendLimit(container, answer) {
   }
 }
 
+export function renderWarnings(container, answer, feature) {
+  renderSendLimit(container, answer);
+  if (answer?.evidence_excluded || feature?.evidence_excluded) {
+    container.prepend(textElement('p', '依據已被排除，此內容不再作為證據。', 'coverage-warning'));
+  }
+}
+
 export function renderRisks(container, answer, claims, sectionClass, heading = 'h3') {
   const unresolved = claims.filter(claim => claim.status === 'Unresolved').map(claim => claim.text);
   const risks = new Set([...(answer?.risks || []), ...unresolved]);
@@ -157,7 +164,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     return block;
   }
   function renderAnswer(answer, container, question = '', showImpact, locateMethod) {
-    renderSendLimit(container, answer);
+    renderWarnings(container, answer);
     const plan = ['candidates', 'impact'].some(key => answer[key]?.length);
     const concise = /(?:三|3)[^。？！\n]{0,16}(?:步|點)/.test(question) && answer.recommendations?.length === 3;
     const citations = new Map();

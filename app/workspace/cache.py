@@ -126,6 +126,8 @@ class ExplanationCache:
                     continue
                 try:
                     previous = record['answer']
+                    if source.policy.evidence_excluded(previous):
+                        continue
                     expected = self.cache_metadata(source, node, previous, metadata['sources'])
                     if any(metadata.get(key) != value for key, value in expected.items()):
                         continue

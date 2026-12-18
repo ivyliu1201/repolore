@@ -3,7 +3,8 @@ from contextlib import closing
 from pathlib import Path
 import sqlite3
 
-from app.storage import message_from_row
+from app.storage import message_from_row, read_exclusions
+from app.source_policy import ExclusionPolicy
 from app.source_tools import SourceTools
 from app.agent.progress import question_progress
 
@@ -43,14 +44,18 @@ def read_conversation(repository, database):
     connection.row_factory = sqlite3.Row
     try:
         connection.execute('BEGIN')
+        root = str(Path(repository).resolve())
         row = connection.execute('SELECT id,model,reasoning_effort FROM conversations WHERE root=? AND current=1',
-                                 (str(Path(repository).resolve()),)).fetchone()
+                                 (root,)).fetchone()
         if row is None:
             raise ValueError('目前會話尚未建立，請重試')
         conversation = dict(row)
+        policy = ExclusionPolicy(read_exclusions(connection, root))
         messages = []
         for row in connection.execute('SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at,rowid', (row['id'],)):
             message = message_from_row(row)
+            if message['answer']:
+                message['answer'] = policy.mark_evidence(message['answer'])
             progress = question_progress(database, message)
             if progress:
                 message['progress'] = progress

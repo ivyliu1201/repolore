@@ -1,6 +1,38 @@
 import { test, expect } from '../runtime.mjs';
 import { projectAction, mockNodeExplanations, selectModel, indexedProject, expandGroups } from '../helpers.mjs';
 
+test('T10 excluded evidence is marked in overview, features, explanations and answers', async ({ page }) => {
+  const project = await indexedProject(page);
+  const feature = project.nodes.find(node => node.type === 'Feature');
+  const notice = '依據已被排除，此內容不再作為證據。';
+  const answer = { commit: project.commit, summary: '已保存的說明。', evidence_excluded: true };
+  project.overview.evidence_excluded = true;
+  project.overview.features.push({ name: '費率查詢', description: '查詢適用費率。', evidence_excluded: true });
+  project.coverage.excluded.push({ path: 'billing/rates.py', reason: 'Excluded path', category: 'custom' });
+  await page.route('**/api/project', route => route.fulfill({ json: { project } }));
+  await mockNodeExplanations(page, route => route.fulfill({ json: { answer } }));
+  await page.route('**/api/ask', route => route.fulfill({ json: {
+    project, answer, message_id: route.request().postDataJSON().message_id, status: 'complete',
+  } }));
+  await page.goto('/');
+  await expect(page.locator('.project-description > :first-child')).toHaveText(notice);
+  const saved = page.locator('#featureCatalog article').filter({ hasText: '費率查詢' });
+  await expect(saved.locator('.coverage-warning')).toBeVisible();
+  await expect(saved.locator(':scope > :first-child')).toHaveText(notice);
+  await expect(page.locator('#coverage')).toContainText('billing/rates.py — Excluded path（自訂）');
+  await page.getByRole('button', { name: feature.name, exact: true }).click();
+  await expect(page.locator('#featureDescription > :first-child')).toHaveText(notice);
+  await expandGroups(page);
+  await page.getByRole('button', { name: '查看 batch_status 說明', exact: true }).click();
+  await expect(page.locator('#nodeExplanation > :first-child')).toHaveText(notice);
+  await page.keyboard.press('Escape');
+  await page.locator('[data-screen="question"]').click();
+  await page.locator('#questionInput').fill('查詢費率？');
+  await expect(page.locator('.send-button')).toBeEnabled();
+  await page.locator('#questionInput').press('Enter');
+  await expect(page.locator('.agent-answer > :first-child')).toHaveText(notice);
+});
+
 test('T9 send limit notice precedes answers and node explanations', async ({ page }) => {
   const project = await indexedProject(page);
   const feature = project.nodes.find(node => node.type === 'Feature');

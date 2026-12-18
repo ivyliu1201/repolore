@@ -11,7 +11,7 @@ from app.graph import related
 from app.indexer import status_summary
 from app.repository import Repository, validate_database
 from app.settings import DEFAULT_SEND_LIMIT
-from app.source_policy import excluded_path, sensitive
+from app.source_policy import ExclusionPolicy, sensitive
 from app.storage import Storage
 
 
@@ -43,9 +43,13 @@ class SourceTools:
         self.read_ranges = []
         self.history_commits = set()
         with Storage(database) as store:
-            self.snapshot = store.snapshot(str(self.repository.root), revision)
+            root = str(self.repository.root)
+            self.snapshot = store.snapshot(root, revision)
+            self.policy = ExclusionPolicy(store.exclusions(root))
         if self.snapshot is None:
             raise ValueError("指定 commit 尚未建立索引")
+        if not self.policy.matches_snapshot(self.snapshot):
+            raise ValueError("排除規則已變更，請重新建立索引")
 
     def status(self):
         result = status_summary(self.snapshot)
@@ -156,7 +160,7 @@ class SourceTools:
         return self.repository.tree_paths(self.revision)
 
     def history_path_allowed(self, path):
-        return not excluded_path(path) and (path in self.snapshot["files"] or path not in self._tree_paths)
+        return self.policy.path_category(path) is None and (path in self.snapshot["files"] or path not in self._tree_paths)
 
     def commit_info(self, commit, path=None):
         if (not isinstance(commit, str) or not re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", commit)
