@@ -36,5 +36,6 @@
 - 開啟專案 → `app/workspace/catalog.py` → `web/modules/project.js`、`layers.js` → 本機索引供結構、搜尋與功能地圖使用。
 - 選取功能或檔案 → `web/modules/detail-panel.js`、`flow-graph.js`、`source.js` → 查閱實作關係、固定版本來源與說明，或帶脈絡提問。
 - 首次要求模型操作 → `web/app.js`、`web/modules/consent.js` → 同意成功後執行地圖、說明或問答請求。
+- 停止模型工作 → `web/app.js`、`app/workspace/`、`app/web_bridge.py`、`app/web_worker.py`、`app/agent/` → 中止目前回合並保留送出紀錄，已停止的問題可原位重試。
 - 提問並查看引用 → `web/modules/chat.js`、`formatting.js`、`graph-data.js`、`flow-graph.js` → 在對話內查看進度與修改規劃，從詳情面板開啟固定版本的完整檔案並返回原位。
 - 查看隱私或調整排除 → `web/modules/privacy-view.js`、`app/workspace/` → 讀取送出紀錄或依完整排除清單重建索引。

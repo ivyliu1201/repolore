@@ -1,4 +1,4 @@
-import { $, $$ } from './modules/dom.js';
+import { $, $$, actionButton } from './modules/dom.js';
 import { createApi } from './modules/api.js';
 import { createAnswerRenderer, formatElapsed } from './modules/formatting.js';
 import { createProject, titleOf } from './modules/project.js';
@@ -9,7 +9,7 @@ import { confirmSending } from './modules/consent.js';
 import { answerMethods, answerImpact, evidenceNode } from './modules/graph-data.js';
 import { createDetails } from './modules/detail-panel.js';
 import { createSource } from './modules/source.js';
-import { createChat } from './modules/chat.js';
+import { createChat, STOPPED_MESSAGE } from './modules/chat.js';
 import { createModels, modelSelection } from './modules/models.js';
 
 const state = {
@@ -33,7 +33,7 @@ const applyProject = createProject({ state, resetModels, cancelPending, locateNo
 const { renderDetails, loadExplanations } = createDetails({ state, api, runModelWork, notify, titleOf, select,
   ask: openQuestion, loadNodeSource, loadSource, renderAnswer, evidenceButton });
 const { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, resumeConversation, newConversation } = createChat({ state, api,
-  runBusy, runModelWork, applyProject, notify, titleOf, renderAnswer: chatRenderer.renderAnswer });
+  runBusy, runModelWork, showStop, applyProject, notify, titleOf, renderAnswer: chatRenderer.renderAnswer });
 const loadPrivacy = createPrivacy({ state, api, runBusy, applyProject, loadExplanations, loadConversation, notify });
 
 function renderProject() {
@@ -120,8 +120,29 @@ function selectReference(ref, commit, node) {
   select(target?.id, null, { commit, path: ref.path, start, end: ref.end || ref.end_line || start });
 }
 function notify(text, error = false) { $('#statusMessage').textContent = text; $('#statusLine').classList.toggle('error', error); }
+function showStop(action) {
+  const parent = action === 'ask' ? $('.pending-answer') : ['map', 'explain'].includes(action) ? $('#statusLine') : null;
+  const previous = $('.stop-model');
+  if (previous && previous.parentElement === parent) return;
+  previous?.remove();
+  if (!parent) return;
+  const button = actionButton('停止', async () => {
+    button.disabled = true;
+    button.textContent = '正在停止';
+    try {
+      const { stopped } = await api('/api/stop', {});
+      if (stopped) return;
+    } catch (error) {
+      if (button.isConnected && error.name !== 'AbortError') notify(error.message, true);
+    }
+    button.disabled = false;
+    button.textContent = '停止';
+  }, 'btn stop-model');
+  parent.append(button);
+}
 function setBusy(busy) {
   state.busy = busy; $('#statusLine').classList.toggle('busy', busy);
+  if (!busy || state.switching) showStop(null);
   for (const button of $$('#folderButton,#leaveButton,#projectSwitchButton')) button.disabled = state.switching;
   for (const button of $$('#indexButton,#mapButton,#newConversation')) button.disabled = busy;
   for (const button of $$('.flow-refresh,.exclusions button,#privacyPage .link')) button.disabled = busy;
@@ -148,11 +169,11 @@ async function runBusy(message, work) {
   };
   setBusy(true); notify(message); tick(); timer = setInterval(tick, 250);
   const workTimer = timer;
-  try { await work(); } catch (error) { if (current === operation && error.name !== 'AbortError') notify(error.message, true); }
+  try { await work(); } catch (error) { if (current === operation && error.name !== 'AbortError') notify(error.message, error.message !== STOPPED_MESSAGE); }
   finally { clearInterval(workTimer); if (current === operation) { tick(); setBusy(false); } }
 }
 
-async function runModelWork(message, work, trigger = $('.send-button')) {
+async function runModelWork(action, message, work, trigger = $('.send-button')) {
   if (state.busy || !state.project || $('dialog[open]')) return;
   const needsConsent = !state.project.sending_confirmed;
   if (needsConsent && !await confirmSending(state.project, trigger)) {
@@ -164,7 +185,9 @@ async function runModelWork(message, work, trigger = $('.send-button')) {
       const { project } = await api('/api/consent', { accepted: true });
       applyProject(project);
     }
-    await work();
+    const pending = work();
+    showStop(action);
+    await pending;
   });
 }
 
@@ -246,8 +269,9 @@ $('#indexButton').addEventListener('click', () => runBusy('檢查本機索引中
 
 function buildMap() {
   const rebuild = state.project.map?.status === 'current';
-  return runModelWork('正在建立功能地圖', async () => {
+  return runModelWork('map', '正在建立功能地圖', async () => {
     const result = await api('/api/map', { ...modelSelection(state), rebuild });
+    showStop(null);
     applyProject(result.project);
     await loadExplanations();
     notify('功能地圖已更新');

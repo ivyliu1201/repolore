@@ -1,6 +1,53 @@
 import { test, expect } from '../runtime.mjs';
 import { projectAction, mockNodeExplanations, selectModel, indexedProject } from '../helpers.mjs';
 
+test('T20 stop after reading keeps disclosures and retries the same message', async ({ page }, info) => {
+  await indexedProject(page);
+  await page.goto('/');
+  await page.locator('[data-screen="question"]').click();
+  await expect(page.locator('.send-button')).toBeEnabled();
+  const input = page.locator('#questionInput');
+  await input.fill('查證進度後停止');
+  await input.press('Enter');
+  const pending = page.locator('.pending-answer');
+  await expect(pending).toContainText('service.py');
+  await pending.screenshot({ path: info.outputPath('pending.png') });
+  await page.setViewportSize({ width: 520, height: 720 });
+  await expect(pending.getByRole('button', { name: '停止' })).toBeInViewport();
+  await pending.screenshot({ path: info.outputPath('pending-narrow.png') });
+  let release;
+  const gate = new Promise(resolve => release = resolve);
+  await page.route('**/api/stop', async route => { await gate; await route.continue(); });
+  await pending.getByRole('button', { name: '停止' }).click();
+  try {
+    await expect(pending.getByRole('button', { name: '正在停止' })).toBeDisabled();
+    await expect(input).toBeEnabled();
+  } finally { release(); }
+  await expect(page.locator('.agent-answer')).toContainText('已停止');
+  await expect(page.locator('.answer-summary')).toHaveCount(0);
+  const { conversation } = await (await page.request.get('/api/conversation')).json();
+  const { disclosures } = await (await page.request.get('/api/disclosures')).json();
+  expect(disclosures.actions.some(row => row.reference === conversation.messages[0].id)).toBe(true);
+  await page.getByRole('button', { name: '重試回答' }).click();
+  await expect(page.locator('.answer-summary')).toContainText('Batch status returns ready.', { timeout: 15000 });
+  await expect(page.locator('.user-question')).toHaveCount(1);
+  await expect(page.locator('.retry-answer')).toHaveCount(0);
+});
+
+test('T20 status bar stops map generation and preserves the existing map', async ({ page }, info) => {
+  const project = await indexedProject(page);
+  await page.goto('/');
+  await page.locator('#mapButton').click();
+  const status = page.locator('#statusLine');
+  await expect(status.getByRole('button', { name: '停止' })).toBeVisible();
+  await status.screenshot({ path: info.outputPath('stop-map.png') });
+  await status.getByRole('button', { name: '停止' }).click();
+  await expect(status).toContainText('已停止');
+  await expect(status.getByRole('button')).toHaveCount(0);
+  await expect(page.locator('#mapButton')).toBeEnabled();
+  expect((await (await page.request.get('/api/project')).json()).project.map).toEqual(project.map);
+});
+
 test('T10 excluded evidence is marked in overview, features, explanations and answers', async ({ page }) => {
   const project = await indexedProject(page);
   const feature = project.nodes.find(node => node.type === 'Feature');

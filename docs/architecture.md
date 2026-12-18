@@ -55,7 +55,8 @@ HTTP 層驗證 loopback 來源並轉換請求。協調器依專案工作階段�
 - **程序與權限。** Windows 以內附 Python 執行 worker，產品外部的資料目錄保存快取與對話。Docker 以非 root 使用者執行、唯讀掛載來源，資料與登入分別置於 volume。兩者共用 SDK 限制與八個 MCP 工具。程式驗證每次 start／resume 的唯讀、拒絕升權、指令來源及工具；未符合即停止。技術條件見規格 §5、§9。
 - **登入與設定。** 個人 Codex 有全域指令時，由使用者在產品專用環境完成官方登入。SDK 自行管理憑證與 thread；產品設定由 `app/settings.py` 載入 `config/agent.toml`。產品外資料不能替代系統 Prompt、提供任意工具或切換來源版本。
 - **請求與回應。** 原生與 Docker 主機各以單一管道連接專案 worker，雙方以鎖保護逐行 JSON 寫入。主機為每個請求產生字串 `id`，讀取執行緒依同名欄位將回應交給等待者，忽略未知或已逾時的 ID。管道中斷立即通知所有等待者。
-- **排程。** Worker 以最多兩條執行緒處理 `source`、`conversation`、`disclosures` 與 `version`，其餘操作依序執行。同一專案同時只執行一個模型工作。`index`、`map` 或 `explain` 執行中可排一題 `ask`，對話查詢以 `queued` 回報等待狀態。等待超過 240 秒可重試，其他操作忙碌時直接回報錯誤。
+- **排程。** Worker 以最多兩條執行緒處理 `source`、`conversation`、`disclosures` 與 `version`，停止請求由讀取迴圈直接處理，其餘操作依序執行。同一專案同時只執行一個模型工作。`index`、`map` 或 `explain` 執行中可排一題 `ask`，對話查詢以 `queued` 回報等待狀態。等待超過 240 秒可重試，其他操作忙碌時直接回報錯誤。
+- **停止模型回合。** `POST /api/stop` 通過來源與專案工作階段檢查後，`Workspace` 與 `WorkerProcess` 略過操作鎖，經原生或 Docker 共用管道呼叫 `WebProject.stop_model()`。`AgentSession.stop()` 通知 `CodexBackend` 關閉 SDK 連線，保留 worker。`ModelStopped` 阻止結果發布，`AgentSession.ask` 的 `finally` 保存送出紀錄，問答沿用 `finish_message` 的失敗狀態與原訊息 ID。行為見規格 §8.2。
 - **對話與說明。** 同一專案有一個目前會話，先保存問題，再執行模型。工作階段建立成功時保存 thread ID，驗證後才保存答案。一般概述與說明在隔離環境執行，開新對話重置 thread 與證據紀錄，保留索引和歷史。唯讀查詢不建立專案物件，也不改寫 pending 訊息。專案切換以 session ID 隔離過期請求與回應。
 - **送出關口。** `AgentSession.ask` 與 `build_map` 在呼叫模型前檢查專案已同意送出，未同意即拋出 `SendingNotConfirmed`，本機索引與瀏覽不受影響。網頁經 `POST /api/consent` 保存同意，CLI 用 `--accept-sending`。每次模型請求開始時寫入一筆 `turn` 收據設定上限；結束時不論成功或失敗，都把該次收據寫入 `disclosures`。清除紀錄走獨立的 `POST /api/disclosures/clear`。
 - **索引與快取。** 功能地圖（概述）只在使用者按「建立／更新功能地圖」或 CLI `map` 時由模型建立，載入專案與建立索引都不呼叫模型。載入專案時，`POST /api/explanations` 只讀已索引版本，依序重新驗證可沿用的說明、補規則與衍生說明，再回傳快取與待處理節點。使用者按「產生說明」或更新時，`POST /api/explain` 才可呼叫模型。兩者都不改寫圖譜。SQLite 保存結構與歷史，專案外的 JSON 保存相容概述與說明。已驗證知識可作為新題定位起點，不能充當新題已讀來源。原生版以正規化專案路徑隔離資料庫；同專案同時只允許一個原生 worker 持鎖。

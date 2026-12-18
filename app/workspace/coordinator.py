@@ -106,14 +106,17 @@ class Workspace:
             return self.navigate(request)
         with self.state_lock:
             self.check_session(request)
+            if request['action'] == 'stop' and (
+                    self.switching or not self.worker or self.active_action not in {'ask', 'map', 'explain'}):
+                return {'stopped': False}
             if self.switching:
                 raise RuntimeError('專案切換尚未完成')
             if not self.worker:
                 raise ValueError('請先選擇本機資料夾')
             worker, session, operation_lock = self.worker, self.session_id, self.lock
-            readonly = request['action'] in ('source', 'conversation', 'disclosures')
+            immediate = request['action'] in ('source', 'conversation', 'disclosures', 'stop')
             queued_at = monotonic()
-            if not readonly:
+            if not immediate:
                 if request['action'] == 'ask':
                     question, message_id = validate_question(request, enqueue=True)
                     if self.question and matches_message(self.question, message_id, question):
@@ -141,7 +144,9 @@ class Workspace:
         try:
             try:
                 service_started = monotonic()
-                if request['action'] == 'source':
+                if request['action'] == 'stop':
+                    response = {'stopped': worker.stop_model()}
+                elif request['action'] == 'source':
                     response = worker.read_source(request)
                 elif request['action'] == 'conversation':
                     response = worker.read_conversation(request)
@@ -181,7 +186,7 @@ class Workspace:
                                     message.pop('progress', None)
                 return self.update(response)
         finally:
-            if not readonly:
+            if not immediate:
                 with self.state_lock:
                     operation_lock.release()
                     if session == self.session_id:

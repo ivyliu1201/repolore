@@ -355,6 +355,9 @@ summary{cursor:pointer}
 .agent-answer:has(.pending-answer) {border:1px dashed #c7ced5;padding:12px 14px}
 .pending-answer {display:flex;gap:14px;align-items:center;font-size:13px}
 .pending-answer .answer-elapsed {font:600 16px var(--mono);flex:none}
+.pending-answer .progress-content {min-width:0;overflow-wrap:anywhere}
+.stop-model {margin-left:auto;flex:none;color:var(--ink)}
+.status-line .stop-model {margin-left:0;padding:1px 10px;min-height:24px}
 .read-count {color:var(--muted)}
 .phases {display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;font-size:12px}
 .phases span {padding:1px 8px;border-radius:999px;background:#eef1f3;color:var(--muted)}
@@ -676,7 +679,8 @@ pre {
 }
 @container(max-width:580px){
   .tiers,.plan-steps {grid-auto-flow:row;grid-template-columns:minmax(0,1fr)}
-  .pending-answer {align-items:flex-start;flex-direction:column}
+  .pending-answer {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+  .pending-answer .progress-content {grid-column:1/-1;grid-row:2}
   .bar .toggle svg{display:none}
   .bar .pj{flex:1}
   .question-heading,.reader-toolbar{flex-wrap:wrap;padding:8px;gap:6px}

@@ -76,6 +76,28 @@ def test_sdk_model_catalog_reads_all_visible_pages():
     assert requests == [('model/list', {'includeHidden': False}), ('model/list', {'includeHidden': False, 'cursor': 'page-two'})]
 
 
+@pytest.mark.parametrize('early', [True, False])
+def test_sdk_stop_closes_client_and_rejects_late_response(tmp_path, monkeypatch, early):
+    from app.agent.codex_backend import CodexBackend, ModelStopped
+    from unittest.mock import Mock
+
+    backend = CodexBackend(tmp_path)
+    client = backend.client = Mock()
+
+    def run(*args):
+        backend.stop()
+        return {'summary': 'late response'}
+
+    turn = Mock(side_effect=run)
+    monkeypatch.setattr(backend, '_run', turn)
+    if early:
+        backend.stop()
+    with pytest.raises(ModelStopped, match='已停止，可重試'):
+        backend.run('chat', 'Status?', None)
+    assert turn.call_count == (0 if early else 1)
+    client.close.assert_called_once()
+
+
 def test_sdk_switch_resumes_thread_and_saves_id_before_turn(repository, tmp_path, monkeypatch):
     import json
     from types import SimpleNamespace as NS

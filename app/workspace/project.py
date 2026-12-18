@@ -1,9 +1,9 @@
 """Coordinate one selected project, its model sessions and its workspace operations."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 
-from app.agent.session import AgentSession, SendingNotConfirmed, answer_result
+from app.agent.session import AgentSession, ModelStopped, SendingNotConfirmed, answer_result
 from app.agent.progress import QuestionProgress
 from app.agent.prompt_loader import load_prompt
 from app.agent.explanations import file_explanation, node_prompt, structural_explanation
@@ -25,6 +25,7 @@ class WebProject:
         self.database = Path(database)
         validate_database(self.repository.root, self.database)
         self.session = AgentSession(self.repository.root, self.database, backend)
+        self._general = None
         self._backend_factory = backend_factory or (lambda: backend)
         self.active_message = None
         with Storage(self.database) as store:
@@ -101,7 +102,8 @@ class WebProject:
         except Exception as error:
             with Storage(self.database) as store:
                 store.finish_message(self.saved_conversation['id'], message_id, model=self.session.model,
-                                     error=getattr(self.session.backend, 'resume_error', None) or str(error))
+                                     error=str(error) if isinstance(error, ModelStopped) else
+                                     getattr(self.session.backend, 'resume_error', None) or str(error))
             raise
         finally:
             self.active_message = None
@@ -167,9 +169,18 @@ class WebProject:
         if generated:
             self.save_explanations(source.revision, generated, source, provenance=provenance)
 
+    def stop_model(self):
+        return (self._general or self.session).stop()
+
+    @contextmanager
     def _general_session(self):
         # A separate session keeps general descriptions from inheriting or rewriting chat history.
-        return closing(AgentSession(self.repository.root, self.database, self._backend_factory()))
+        with closing(AgentSession(self.repository.root, self.database, self._backend_factory())) as session:
+            self._general = session
+            try:
+                yield session
+            finally:
+                self._general = None
 
     def dispatch(self, request):
         action = request.get('action')

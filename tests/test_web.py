@@ -186,6 +186,120 @@ def test_failed_repair_records_both_attempts_and_keeps_messages_independent(repo
         assert project.dispatch({'action': 'disclosures'})['disclosures']['total'] == 1
 
 
+@pytest.mark.parametrize('action', ['ask', 'map', 'rebuild', 'explain'])
+def test_stop_model_preserves_sent_items_and_discards_result(repository, action):
+    entered, release = threading.Event(), threading.Event()
+
+    class Blocking(Backend):
+        def run(self, mode, question, tools):
+            answer = super().run(mode, question, tools)
+            if not release.is_set():
+                entered.set()
+                assert release.wait(10)
+            return answer  # A late success must not override an accepted stop.
+
+    backend = Blocking()
+    project, revision = prepare(repository, backend)
+    with closing(Workspace(factory=lambda _: project)) as workspace, ThreadPoolExecutor() as pool:
+        stop = {'action': 'stop'}
+        assert workspace.execute(stop) == {'stopped': False}
+        workspace.open_project(repository[0])
+        workspace.execute({'action': 'index'})
+        if action == 'rebuild':
+            release.set()
+            workspace.execute({'action': 'map'})
+            release.clear()
+        before = project.project()
+        request = {
+            'ask': dict(action='ask', message_id='same', question='Status?'),
+            'map': dict(action='map'), 'rebuild': dict(action='map', rebuild=True),
+            'explain': dict(action='explain', commit=revision, node=before['nodes'][0]['id']),
+        }[action]
+        running = pool.submit(workspace.execute, request)
+        try:
+            assert entered.wait(5)
+            assert pool.submit(workspace.execute, stop).result(timeout=1) == {'stopped': True}
+            assert backend.stopped.is_set() and not running.done()
+            assert workspace.execute(stop) == {'stopped': False}
+        finally:
+            release.set()
+        with pytest.raises(RuntimeError, match='已停止，可重試'):
+            running.result(timeout=5)
+        sent = workspace.execute({'action': 'disclosures'})['disclosures']
+        assert sent['total'] == (2 if action == 'rebuild' else 1)
+        assert sent['files'][0]['path'] == 'service.py'
+        after = project.project()
+        assert after['map'] == before['map'] and after['overview'] == before['overview']
+        assert not project.cache.records and not project.explanations_path.exists()
+        if action == 'ask':
+            message, = project.conversation()['messages']
+            assert message['status'] == 'failed' and message['answer'] is None
+            assert message['error'] == '已停止，可重試'
+            assert workspace.execute(request)['status'] == 'complete'
+            message, = project.conversation()['messages']
+            assert message['id'] == 'same' and message['status'] == 'complete'
+        assert workspace.execute(stop) == {'stopped': False}
+        assert not backend.stopped.is_set()
+
+
+def test_stop_before_backend_run_skips_turn_and_late_stop_keeps_answer(repository, monkeypatch):
+    class Preparing(Backend):
+        def list_models(self):
+            assert project.stop_model()
+            return [dict(id='test', supported_reasoning_efforts=['low'])]
+
+    backend = Preparing()
+    project, _ = prepare(repository, backend)
+    with closing(project):
+        project.dispatch({'action': 'index'})
+        request = dict(question='Status?', message_id='same')
+        with pytest.raises(RuntimeError, match='已停止，可重試'):
+            project.ask(dict(request, model='test', reasoning_effort='low'))
+        assert backend.calls == []
+        finish = Storage.finish_message
+
+        def finish_after_stop(store, *args, **kwargs):
+            assert not project.stop_model()
+            return finish(store, *args, **kwargs)
+
+        monkeypatch.setattr(Storage, 'finish_message', finish_after_stop)
+        assert project.ask(request)['status'] == 'complete'
+        assert len(backend.calls) == 1
+
+
+def test_worker_stops_blocked_turn_from_input_loop(repository, monkeypatch):
+    from types import SimpleNamespace
+    from app import web_worker
+
+    started = threading.Event()
+    replies = {}
+
+    class Blocking(Backend):
+        def run(self, mode, question, tools):
+            started.set()
+            assert self.stopped.wait(5)
+            raise RuntimeError('SDK disconnected')
+
+    project, _ = prepare(repository, Blocking())
+
+    def requests():
+        yield json.dumps(dict(action='stop', id='idle'))
+        yield json.dumps(dict(action='map', id='busy'))
+        assert started.wait(5)
+        yield json.dumps(dict(action='stop', id='stop'))
+
+    def respond(line, flush):
+        result = json.loads(line)
+        replies[result['id']] = result
+
+    monkeypatch.setattr(web_worker, 'WebProject', lambda *_: project)
+    monkeypatch.setattr(web_worker, 'sys', SimpleNamespace(stdin=requests()))
+    monkeypatch.setattr(web_worker, 'print', respond, raising=False)
+    web_worker.serve(SimpleNamespace(repository=repository[0], database=repository[1]))
+    assert not replies['idle']['stopped'] and replies['stop']['stopped']
+    assert not replies['busy']['ok'] and replies['busy']['error'] == '已停止，可重試'
+
+
 def test_read_disclosures_while_asking(repository):
     entered, release = threading.Event(), threading.Event()
 
@@ -270,7 +384,7 @@ def test_disclosure_http_routes_check_origin_and_headers(repository):
                     return json.load(response)
 
             accept = b'{"accepted":true}'
-            for path, data in [('consent', accept), ('map', b'{}'), ('disclosures', None), ('disclosures/clear', b'{}')]:
+            for path, data in [('consent', accept), ('map', b'{}'), ('stop', b'{}'), ('disclosures', None), ('disclosures/clear', b'{}')]:
                 with pytest.raises(HTTPError) as rejected:
                     request(path, data, Origin='http://other.example')
                 assert rejected.value.code == 403
@@ -278,6 +392,7 @@ def test_disclosure_http_routes_check_origin_and_headers(repository):
                 request('consent', accept, **{'X-PUA-Request': '0'})
             assert rejected.value.code == 403
             assert request('consent', accept)['project']['sending_confirmed']
+            assert request('stop', b'{}') == {'stopped': False}
             request('index', b'{}')
             assert request('disclosures')['disclosures']['total'] == 0
             assert request('map', b'{}')['project']['map']['status'] == 'current'

@@ -2,6 +2,8 @@ import { formatElapsed } from './formatting.js';
 import { $, icon, textElement, actionButton } from './dom.js';
 import { effortLabel, modelSelection } from './models.js';
 
+export const STOPPED_MESSAGE = '已停止，可重試';
+
 export function suggestedQuestions(node, name) {
   const questions = {
     Feature: ['什麼時候會用到這個功能？請舉一個例子。', '開始前要準備什麼？完成後怎麼知道成功了？', '什麼情況會讓結果不同？有哪些限制要留意？'],
@@ -15,7 +17,7 @@ export function suggestedQuestions(node, name) {
   return questions[node?.type] || [`${name} 服務誰、能完成什麼？`, `使用 ${name} 時，從開始到完成會經過哪些步驟？`, `了解 ${name} 時，有哪些限制或尚未確認的地方？`];
 }
 
-export function createChat({ state, api, runBusy, runModelWork, applyProject, notify, titleOf, renderAnswer }) {
+export function createChat({ state, api, runBusy, runModelWork, showStop, applyProject, notify, titleOf, renderAnswer }) {
   const jump = actionButton('閱讀新答案開頭', () => {
     const entry = state.chats.find(item => item.id === jump.dataset.message);
     if (entry) focusAnswer(entry);
@@ -85,10 +87,11 @@ export function createChat({ state, api, runBusy, runModelWork, applyProject, no
   async function loadConversation() {
     try {
       const result = await api('/api/conversation');
-      const pending = state.chats.some(entry => entry.status === 'pending');
+      const pending = state.chats.find(entry => entry.status === 'pending');
       state.remoteWork = result.work;
       restoreConversation(result.conversation);
-      if (pending && !state.chats.some(entry => entry.status === 'pending') && state.screen !== 'question') {
+      showStop(result.work?.action);
+      if (pending && state.chats.some(entry => entry.id === pending.id && entry.status === 'complete') && state.screen !== 'question') {
         state.unread = true; $('#answerNotification').hidden = false; renderQuestionStatus();
       }
       return result.conversation;
@@ -216,7 +219,8 @@ export function createChat({ state, api, runBusy, runModelWork, applyProject, no
         entry.element.append(pending);
         updatePending(entry);
       } else if (entry.status === 'failed' || entry.status === 'interrupted') {
-        entry.element.append(elapsed, textElement('p', entry.error), actionButton('重試回答', () => requestAnswer(entry), 'retry-answer folder-button'));
+        const message = entry.error === STOPPED_MESSAGE ? '已停止' : entry.error;
+        entry.element.append(elapsed, textElement('p', message), actionButton('重試回答', () => requestAnswer(entry), 'retry-answer folder-button'));
       } else {
         const plan = entry.answer.candidates?.length || entry.answer.additions?.length;
         const meta = textElement('div', (plan ? '修改規劃' : '回答') + ' · ' + entry.answer.commit.slice(0, 12) + ' · ', 'label');
@@ -237,7 +241,7 @@ export function createChat({ state, api, runBusy, runModelWork, applyProject, no
     input.style.overflowY = input.scrollHeight + 2 > maximum ? 'auto' : 'hidden';
   }
   function requestAnswer(entry) {
-    return runModelWork('分析中', async () => {
+    return runModelWork('ask', '分析中', async () => {
       const epoch = state.navigationEpoch;
       const isNew = !entry.status;
       if (isNew) {
@@ -258,6 +262,7 @@ export function createChat({ state, api, runBusy, runModelWork, applyProject, no
           if (stopped || epoch !== state.navigationEpoch) return;
           const message = result.conversation.messages.find(item => item.id === entry.id);
           entry.progress = message?.progress; state.remoteWork = result.work; updatePending(entry);
+          if (result.work?.action) showStop(result.work.action);
         } catch { /* Keep the question running; missing progress is not a failed answer. */ }
         if (!stopped && epoch === state.navigationEpoch) pollTimer = setTimeout(poll, 1500);
       };
@@ -303,7 +308,12 @@ export function createChat({ state, api, runBusy, runModelWork, applyProject, no
   }
 
   function renderQuestionStatus() {
-    const status = state.chats.some(entry => entry.status === 'pending') ? '分析中' : state.unread ? '未讀' : state.chats.some(entry => entry.status === 'failed') ? '回答失敗' : state.chats.some(entry => entry.status === 'interrupted') ? '回答中斷' : '';
+    const failed = state.chats.findLast(entry => entry.status === 'failed');
+    let status = '';
+    if (state.chats.some(entry => entry.status === 'pending')) status = '分析中';
+    else if (state.unread) status = '未讀';
+    else if (failed) status = failed.error === STOPPED_MESSAGE ? '已停止' : '回答失敗';
+    else if (state.chats.some(entry => entry.status === 'interrupted')) status = '回答中斷';
     $('#questionStatus').textContent = status; $('#questionStatus').title = status;
     $('#questionStatus').setAttribute('aria-label', status);
   }

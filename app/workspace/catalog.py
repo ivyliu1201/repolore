@@ -4,7 +4,7 @@ import json
 
 from app.agent.disclosure import sent_items
 from app.agent.prompt_loader import load_prompt
-from app.agent.session import SendingNotConfirmed, answer_result
+from app.agent.session import ModelStopped, SendingNotConfirmed, answer_result
 from app.feature_map import (OVERVIEW_READING_VERSION, changed_features, map_status, merge_update,
                              new_entries, with_map_metadata)
 from app.graph import add_features
@@ -197,6 +197,8 @@ class ProjectCatalog:
                 answer = with_map_metadata(answer, snapshot)
                 answer['product_reading_version'] = OVERVIEW_READING_VERSION
             self._publish(answer, incremental)
+        except ModelStopped:
+            raise
         except Exception:
             # AgentSession writes the graph before the overview file is published.
             if not self.overview:

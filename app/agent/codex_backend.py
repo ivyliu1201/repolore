@@ -10,6 +10,11 @@ from .prompt_loader import INSTRUCTIONS
 from .runtime_policy import ENABLED_TOOLS, runtime_config, toml_value, validate_thread
 
 
+class ModelStopped(RuntimeError):
+    def __init__(self):
+        super().__init__('已停止，可重試')
+
+
 class CodexBackend:
     def __init__(self, cwd):
         self.cwd = str(Path(cwd).resolve())
@@ -27,6 +32,16 @@ class CodexBackend:
         self.on_thread = None
         self.on_model = None
         self.resume_error = None
+        self.stopped = threading.Event()
+        self._client_lock = threading.Lock()
+
+    def stop(self):
+        self.stopped.set()
+        self.close()
+
+    def _check_stop(self):
+        if self.stopped.is_set():
+            raise ModelStopped()
 
     def list_models(self):
         if self.catalog is None:
@@ -43,8 +58,14 @@ class CodexBackend:
         timer.daemon = True
         timer.start()
         try:
-            return self._run(mode, question, tools, resolve_model(model), reasoning_effort)
+            self._check_stop()
+            result = self._run(mode, question, tools, resolve_model(model), reasoning_effort)
+            self._check_stop()
+            return result
         except Exception as error:
+            if self.stopped.is_set():
+                self.resume_error = None
+                raise ModelStopped() from None
             if expired.is_set():
                 raise RuntimeError("Codex 分析逾時；請檢查連線或縮小問題範圍，靜態索引仍保留") from None
             if isinstance(error, CodexError):
@@ -76,10 +97,15 @@ class CodexBackend:
                     config = runtime_config(tools, self.cwd)
                     config["mcp_servers"].update({name: {"enabled": False} for name in self.disabled_servers})
                     overrides = tuple(key + "=" + toml_value(value) for key, value in config.items())
-                    self.client = CodexClient(CodexConfig(cwd=self.cwd, config_overrides=overrides,
-                                                         codex_bin=os.environ.get('PUA_DESKTOP_CODEX_BIN'),
-                                                         client_name="project_understanding_agent"))
-                    self.client.start()
+                    # Never detach a client between assigning it and starting
+                    # its subprocess, or a racing close could miss that process.
+                    with self._client_lock:
+                        self._check_stop()
+                        self.client = CodexClient(CodexConfig(cwd=self.cwd, config_overrides=overrides,
+                                                             codex_bin=os.environ.get('PUA_DESKTOP_CODEX_BIN'),
+                                                             client_name="project_understanding_agent"))
+                        self.client.start()
+                    self._check_stop()
                     self.client.initialize()
                     params = {"cwd": self.cwd, "approvalPolicy": "never", "sandbox": "read-only",
                               "baseInstructions": INSTRUCTIONS, "developerInstructions": "",
@@ -148,6 +174,7 @@ class CodexBackend:
                              "instruction": instruction}, ensure_ascii=False)
         if self.on_model:
             self.on_model(model or self.model)
+        self._check_stop()
         result = self.thread.run(prompt, output_schema=ANSWER_SCHEMA, model=model or self.model,
                                  effort=reasoning_effort if reasoning_effort is not None else self.default_effort)
         self.thread_id = self.thread.id
@@ -161,9 +188,10 @@ class CodexBackend:
         return json.loads(result.final_response)
 
     def close(self):
-        if self.client:
-            self.client.close()
-            self.client = None
+        with self._client_lock:
+            client, self.client = self.client, None
+        if client:
+            client.close()
 
     def reset(self):
         self.close()
