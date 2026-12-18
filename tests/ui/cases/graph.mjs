@@ -1,6 +1,7 @@
 import { test, expect } from '../runtime.mjs';
 import { indexedProject } from '../helpers.mjs';
-import { impactItems } from '../../../web/modules/graph-data.js';
+import { layoutImpact } from '../../../web/modules/flow-graph.js';
+import { answerImpact, impactItems } from '../../../web/modules/graph-data.js';
 
 test('Impact projection distinguishes ambiguous symbols and historical or unsupported positions without DOM', () => {
   const project = { commit: 'current', files: [{ path: 'service.py', line_count: 20 }] };
@@ -35,10 +36,10 @@ test('A12 A13 impact belongs to the chosen answer and historical candidates stay
     await page.locator('#questionInput').press('Enter');
     await expect(page.locator('.pending-answer')).toHaveCount(0);
   }
-  await page.locator('.impact-button').first().click();
-  await expect(page.locator('#detailPanel .sym')).toHaveText('batch_status');
+  await page.locator('.tier.must .position-link').first().click();
+  await expect(page.locator('#detailTitle')).toHaveText('batch_status');
   await page.keyboard.press('Escape');
-  await page.locator('.impact-button').last().click();
+  await page.locator('.tier.must .position-link').last().click();
   await expect(page.locator('#detailPanel')).toContainText('歷史版本');
   await expect(page.locator('#detailPanel .sym')).toHaveCount(0);
 });
@@ -57,4 +58,43 @@ test('A07 A08 feature focus and exact local lookup reveal methods without model 
   await expect(page.locator('#detailTitle')).toHaveText('batch_status');
   await expect(page.locator('.src pre')).toContainText('ready');
   expect(calls).toEqual([]);
+});
+
+test('T19 candidates use the cited declaration range and its indexed node type', () => {
+  const path = 'checks.py';
+  const ref = { path, start: 12, end: 13 };
+  const nodes = [
+    { id: 'file', type: 'File', path },
+    { id: 'check', type: 'Test', name: 'test_save', path, line: 11, end_line: 14 },
+  ];
+  const project = { commit: 'now', files: [{ path, line_count: 14 }], nodes, edges: [] };
+  const candidate = { path, symbol: 'test_save', classification: '必須修改', evidence: [{ path, start: 1, end: 2 }, ref] };
+  const flow = answerImpact({ commit: 'now', candidates: [candidate] }, project, new Map(nodes.map(node => [node.id, node])));
+  expect(flow.nodes).toMatchObject([{ id: 'check', column: '測試', ref }]);
+});
+
+test('T19 impact limits direct callers and routes only supported relations across layers', () => {
+  const ref = { path: 'api.js', start: 1, end: 2 };
+  const target = { id: 'save', name: 'save', type: 'Symbol', path: ref.path, line: 1, end_line: 2 };
+  const callers = Array.from({ length: 8 }, (_, i) => ({ id: 'caller-' + i, path: 'ui.js' }));
+  const nodes = [target, ...callers, { id: 'other', path: 'other.js' }];
+  const project = { commit: 'current', files: [{ path: ref.path, line_count: 2 }], nodes,
+    layers: { 'api.js': { side: '後端', layer: '入口' }, 'ui.js': { side: '前端', layer: '流程' } },
+    edges: [...callers.map(node => ({ type: 'CALLS', source: node.id, target: target.id })),
+      { type: 'CALLS', source: 'other', target: callers[0].id },
+      ...['HANDLES', 'READS', 'WRITES', 'TESTS'].map(type => ({ type, source: target.id, target: callers[0].id }))] };
+  const flow = answerImpact({ commit: project.commit,
+    candidates: [{ path: ref.path, symbol: 'save', classification: '必須修改', evidence: [ref] }],
+    additions: [{ path: 'new.js', anchors: [ref] }] }, project, new Map(nodes.map(node => [node.id, node])));
+  expect(flow.nodes.filter(node => node.kind === 'related').map(node => node.id)).toEqual(callers.slice(0, 6).map(node => node.id));
+  expect(flow.columns).toEqual(['前端', '入口']);
+  expect(flow.edges.filter(edge => edge.type !== 'CALLS').map(edge => edge.type)).toEqual(['ANCHOR', 'HANDLES', 'READS', 'WRITES']);
+  expect(flow.edges[0]).toMatchObject({ target: 'save', source: flow.positions[1].item.id });
+  for (const width of [420, 860]) {
+    const { paths, boxes } = layoutImpact(flow, width);
+    expect(boxes.every(box => box.x > box.half && box.x + box.half < width)).toBe(true);
+    expect(boxes.filter(box => box.x === width * .75).map(box => box.node.kind)).toEqual(['must', 'new']);
+    expect(paths).toHaveLength(10);
+    expect(paths.every(path => path.d.startsWith('M') && !path.d.includes('NaN'))).toBe(true);
+  }
 });

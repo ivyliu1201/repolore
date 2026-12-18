@@ -31,6 +31,46 @@ py -3.13 tests/live/windows_release.py $puaZip --codex $puaCodex
 
 ## 閱讀、來源與問答
 
+### T19 問答與修改規劃（2026-12-18）
+
+使用 Windows、Chromium、合成 Git 專案與模型替身。執行方式見[開發指南](development.md)。本輪不含 ZIP 與真實模型。
+
+- 完整 pytest 通過 333／333。
+- 完整 Playwright 通過 85／85，未跳過或重試。重新整理頁面時測試伺服器曾記錄 `WinError 10053`，接回問題與長回答定位案例均通過。
+- 1440×900 與 1280×800 下，問答頁開關詳情面板均無水平捲軸。從完整檔案返回後保留對話捲動位置，關閉詳情後鍵盤焦點可回到圖上節點。另檢視 390px 的修改位置卡，以及桌面版等待進度與隱私頁長條圖。
+
+Playwright 由 77 項增至 85 項，新增 8 項、修改 8 項，未刪除案例。
+
+<details>
+<summary>新增 8 項</summary>
+
+1. `T19 candidates use the cited declaration range and its indexed node type`
+2. `T19 impact limits direct callers and routes only supported relations across layers`
+3. `T19 plan groups positions, opens anchors and returns to the same conversation position`
+4. `T19 optional-only plan omits empty cards and columns`
+5. `T19 model markup in reasons and proposed paths stays inert`
+6. `T19 ordinary answer preserves evidence and links the collapsed disclosure list`
+7. `T19 progress shows only observed stages, locations and actual counts`
+8. `T19 privacy scales file counts and distinguishes empty exclusions`
+
+</details>
+
+<details>
+<summary>修改 8 項</summary>
+
+| 案例 | 驗證重點 |
+| --- | --- |
+| A12 A13 | 從個別回答的修改位置卡開啟詳情，歷史版本不套用目前圖譜。 |
+| U04 | 「做法與順序」保留連續編號與子項目。 |
+| D08 D12 D13 | 送出後仍可在問題上方看到節點脈絡。 |
+| T05 R16 | 修改位置卡列出程式、測試、文件與新增項目，保留共用引用及窄螢幕排列。 |
+| T07 R14 R15 R19 | 一般回答的證據預覽提供「在詳情查看來源」入口。 |
+| R01 R02 | 修正後的候選以修改位置卡呈現。 |
+| R04 R06 | 桌面與窄螢幕可查閱 12 個修改位置，從詳情開啟完整檔案後可返回原卡片。 |
+| T18 隱私彙總 | 分開檢查目錄長條與送出次數前十名的檔案長條。 |
+
+</details>
+
 ### T18 功能地圖與專案框架（2026-12-18）
 
 使用 Windows、Chromium、合成 Git 專案與模型替身。執行方式見[開發指南](development.md)。本輪不含 ZIP 與真實模型。

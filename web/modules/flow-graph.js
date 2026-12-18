@@ -101,6 +101,57 @@ export function layoutFlow({ sections, edges }) {
     paths: edges.map((edge, index) => ({ ...edge, d: route(boxes.get(edge.source), boxes.get(edge.target), index) })) };
 }
 
+export function layoutImpact({ columns, nodes, edges }, width) {
+  const pitch = width / columns.length;
+  const half = Math.min(75, pitch / 2 - 14);
+  const boxes = new Map(), labels = [];
+  const rows = columns.map(column => nodes.filter(node => node.column === column));
+  const height = 42 + Math.max(...rows.map(row => row.length)) * 48;
+  rows.forEach((row, index) => {
+    const x = pitch * (index + .5);
+    labels.push({ x, y: 17, text: columns[index] });
+    const top = 34 + (height - 42 - row.length * 48) / 2;
+    row.forEach((node, i) => boxes.set(node.id, { node, x, y: top + i * 48, half }));
+  });
+  function connect({ source, target }, index) {
+    const a = boxes.get(source), b = boxes.get(target);
+    if (a === b) return 'M' + (a.x - 10) + ' ' + a.y + 'c-6 -16 26 -16 20 0';
+    if (a.x === b.x) {
+      const down = a.y < b.y;
+      if (Math.abs(a.y - b.y) === 48) return 'M' + a.x + ' ' + (a.y + (down ? 30 : 0)) + 'v' + (down ? 18 : -18);
+      const side = down ? half : -half;
+      return 'M' + (a.x + side) + ' ' + (a.y + 15) + 'h' + (down ? 10 : -10) + 'V' + (b.y + 15) + 'H' + (b.x + side);
+    }
+    const sign = Math.sign(b.x - a.x);
+    const x1 = a.x + sign * half, x2 = b.x - sign * half;
+    const y1 = a.y + 15, y2 = b.y + 15, mid = (x1 + x2) / 2;
+    const start = 'M' + x1 + ' ' + y1;
+    if (Math.abs(a.x - b.x) > pitch * 1.5) {
+      return start + 'h' + sign * 10 + 'V' + (23 + index % 3 * 3) + 'H' + (x2 - sign * 10) + 'V' + y2 + 'H' + x2;
+    }
+    return start + 'C' + mid + ' ' + y1 + ' ' + mid + ' ' + y2 + ' ' + x2 + ' ' + y2;
+  }
+  return { width, labels, boxes: [...boxes.values()], height, paths: edges.map((edge, i) => ({ ...edge, d: connect(edge, i) })) };
+}
+
+export function renderImpact(flow, select) {
+  const graph = document.createElement('div');
+  graph.className = 'graph impact-graph';
+  let width;
+  const observer = new ResizeObserver(([entry]) => {
+    const next = Math.max(Math.floor(entry.contentRect.width), flow.columns.length * 80);
+    if (next === width || !entry.contentRect.width) return;
+    width = next;
+    const canvas = drawFlow(layoutImpact(flow, width), new Set(), select);
+    canvas.style.width = width + 'px';
+    const focused = graph.contains(document.activeElement) && document.activeElement.dataset.node;
+    graph.replaceChildren(canvas);
+    if (focused) canvas.querySelector('[data-node="' + CSS.escape(focused) + '"]')?.focus({ preventScroll: true });
+  });
+  observer.observe(graph);
+  return graph;
+}
+
 function svg(tag, attrs, text) {
   const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [name, value] of Object.entries(attrs)) element.setAttribute(name, value);
@@ -110,8 +161,11 @@ function svg(tag, attrs, text) {
 
 let sequence = 0;
 export function renderFlow(flow, changed, select) {
-  const { labels, boxes, height, paths } = layoutFlow(flow);
-  const canvas = svg('svg', { viewBox: '0 0 420 ' + height });
+  return drawFlow(layoutFlow(flow), changed, select);
+}
+
+function drawFlow({ labels, boxes, height, paths, width }, changed, select) {
+  const canvas = svg('svg', { viewBox: '0 0 ' + (width || 420) + ' ' + height });
   const id = 'arrow-' + ++sequence;
   const marker = svg('marker', { id, markerWidth: 6, markerHeight: 6, refX: 6, refY: 3, orient: 'auto' });
   marker.append(svg('polygon', { points: '0,0 6,3 0,6', fill: '#8998a5' }));
@@ -120,19 +174,20 @@ export function renderFlow(flow, changed, select) {
     canvas.append(svg('text', { x: label.x || 3, y: label.y, class: label.heading ? 'section' : 'lay' }, label.text));
   }
   for (const { type, d, status } of paths) {
-    const path = svg('path', { d, class: type === 'TESTS' ? 'ln test' : 'ln', 'marker-end': 'url(#' + id + ')' });
+    const path = svg('path', { d, class: type === 'TESTS' ? 'ln test' : type === 'ANCHOR' ? 'ln anchor' : 'ln', 'marker-end': 'url(#' + id + ')' });
     path.append(svg('title', {}, (type || 'CALLS') + (status && status !== 'Verified' ? ' · 待確認' : '')));
     canvas.append(path);
   }
-  for (const { node, x, y } of boxes) {
+  for (const { node, x, y, half = 78 } of boxes) {
     const name = node.type === 'File' ? node.path.split('/').at(-1) : node.name;
-    const style = node.self ? 'self' : changed.has(node.path) ? 'changed' : '';
+    const style = width ? node.kind : node.self ? 'self' : changed.has(node.path) ? 'changed' : '';
     const group = svg('g', { class: 'nd ' + style, transform: 'translate(' + x + ' ' + y + ')',
       role: 'button', tabindex: 0, 'aria-label': name });
+    if (width) group.setAttribute('aria-description', node.category + ' · ' + node.path);
     if (node.id) group.dataset.node = node.id;
-    const length = /[^\x00-\x7f]/.test(name) ? 12 : 21;
-    group.append(svg('title', {}, [name, node.path].filter(Boolean).join(' · ')),
-      svg('rect', { x: -78, width: 156, height: 30, rx: 6 }),
+    const length = width ? Math.floor((2 * half - 10) / (/[^\x00-\x7f]/.test(name) ? 12 : 7)) : /[^\x00-\x7f]/.test(name) ? 12 : 21;
+    group.append(svg('title', {}, [width && node.category, name, node.path].filter(Boolean).join(' · ')),
+      svg('rect', { x: -half, width: 2 * half, height: 30, rx: 6 }),
       svg('text', { y: 19, 'text-anchor': 'middle' }, name.length > length ? name.slice(0, length - 1) + '…' : name));
     group.addEventListener('click', () => select(node));
     group.addEventListener('keydown', event => {

@@ -6,7 +6,7 @@ import { renderMap, renderTable } from './modules/map-view.js';
 import { renderStructure } from './modules/structure-panel.js';
 import { createPrivacy } from './modules/privacy-view.js';
 import { confirmSending } from './modules/consent.js';
-import { answerMethods } from './modules/graph-data.js';
+import { answerMethods, answerImpact, evidenceNode } from './modules/graph-data.js';
 import { createDetails } from './modules/detail-panel.js';
 import { createSource } from './modules/source.js';
 import { createChat } from './modules/chat.js';
@@ -20,15 +20,20 @@ const state = {
 let timer, operation = 0;
 const { api, cancelPending } = createApi({ applyProject: project => applyProject(project), getSession: () => state.project?.session_id });
 const { loadModels, resetModels } = createModels({ state, api });
-const { evidenceButton, renderAnswer } = createAnswerRenderer({ loadSource: (...args) => loadSource(...args),
+const readExcerpt = (e, commit) => api('/api/source?' + new URLSearchParams({ commit, path: e.path, start: e.start, end: Math.min(e.end, e.start + 39) }));
+const { loadNodeSource, loadSource, appendSource, renderSource } = createSource({ state, api, runBusy: runSource, notify, showScreen });
+const { evidenceButton, renderAnswer } = createAnswerRenderer({ loadSource, readExcerpt });
+const chatRenderer = createAnswerRenderer({
+  loadSource: (path, start, end, commit) => selectReference({ path, start, end }, commit),
+  readExcerpt, selectReference, getLimit: () => state.project.request_source_chars,
+  getImpact: answer => answerImpact(answer, state.project, state.nodes),
   getAnswerMethods: answer => answerMethods(answer, state.project, state.nodes),
-  readExcerpt: (e, commit) => api('/api/source?' + new URLSearchParams({ commit, path: e.path, start: e.start, end: Math.min(e.end, e.start + 39) })) });
+});
 const applyProject = createProject({ state, resetModels, cancelPending, locateNode: select, renderProject });
 const { renderDetails, loadExplanations } = createDetails({ state, api, runModelWork, notify, titleOf, select,
-  ask: openQuestion, loadNodeSource: node => loadNodeSource(node), renderAnswer, evidenceButton });
-const { loadNodeSource, loadSource, appendSource, renderSource } = createSource({ state, api, runBusy: runSource, notify, showScreen });
+  ask: openQuestion, loadNodeSource, loadSource, renderAnswer, evidenceButton });
 const { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, resumeConversation, newConversation } = createChat({ state, api,
-  runBusy, runModelWork, applyProject, notify, titleOf, renderAnswer, showImpact, showAnswerNode: (_, id) => select(id) });
+  runBusy, runModelWork, applyProject, notify, titleOf, renderAnswer: chatRenderer.renderAnswer });
 const loadPrivacy = createPrivacy({ state, api, runBusy, applyProject, loadExplanations, loadConversation, notify });
 
 function renderProject() {
@@ -48,7 +53,7 @@ function updatePanels() {
   $('#detailPanel').inert = !right;
   $('#toggleStructure').setAttribute('aria-pressed', left);
   $('#toggleDetail').setAttribute('aria-pressed', right);
-  $('#toggleDetail').disabled = reader || !(state.selected || state.impact);
+  $('#toggleDetail').disabled = reader || !(state.selected || state.reference);
   $('#toggleStructure').disabled = reader;
   $('#quickLocate').disabled = reader;
 }
@@ -58,7 +63,7 @@ function showScreen(screen) {
   const returning = previous === 'reader' && screen === state.source?.returnScreen;
   if (screen !== previous && !returning && screen !== 'reader') {
     state.detailOpen = false;
-    state.impact = null;
+    state.reference = null;
     renderTable(state, select);
   }
   state.screen = screen;
@@ -83,7 +88,10 @@ function showScreen(screen) {
 }
 
 function panel(open) {
-  if (open && !state.detailOpen) state.detailReturnFocus = document.activeElement;
+  if (open && !state.detailOpen) {
+    state.detailReturnFocus = document.activeElement;
+    state.detailReturnGraph = document.activeElement.closest('.impact-graph');
+  }
   state.detailOpen = open;
   if (open) renderDetails();
   updatePanels();
@@ -91,23 +99,25 @@ function panel(open) {
   if (open) $('#closeDetail').focus({ preventScroll: true });
   else {
     const trigger = state.detailReturnFocus;
-    const replacement = $$('#featureCatalog button').find(button => button.dataset.node === trigger?.dataset.node);
+    const replacement = state.detailReturnGraph?.querySelector('[data-node="' + CSS.escape(trigger.dataset.node) + '"]')
+      || $$('#featureCatalog button').find(button => button.dataset.node === trigger?.dataset.node);
     (trigger?.isConnected ? trigger : replacement || $('#toggleDetail')).focus({ preventScroll: true });
   }
 }
-function select(id, feature = null) {
+function select(id, feature = null, reference = null) {
   const node = state.nodes.get(id);
-  if (!node) return;
-  state.selected = id;
-  state.feature = node.type === 'Feature' ? id : feature;
-  state.impact = null;
+  if (!node && !reference) return;
+  state.selected = node?.id || null;
+  state.feature = node?.type === 'Feature' ? id : feature;
+  state.reference = reference;
   if (innerWidth <= 850) state.structureOpen = false;
   panel(true);
 }
-function showImpact(entry) {
-  state.selected = state.feature = null;
-  state.impact = entry;
-  panel(true);
+function selectReference(ref, commit, node) {
+  const current = commit === state.project.commit;
+  const target = current && (node || evidenceNode(ref, state.project));
+  const start = ref.start || ref.line || 1;
+  select(target?.id, null, { commit, path: ref.path, start, end: ref.end || ref.end_line || start });
 }
 function notify(text, error = false) { $('#statusMessage').textContent = text; $('#statusLine').classList.toggle('error', error); }
 function setBusy(busy) {

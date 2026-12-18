@@ -21,7 +21,7 @@ test('R01 R02 repair reaches UI once and a failed question preserves project com
   await page.locator('[data-screen="question"]').click();
   await page.locator('#questionInput').fill('候選修正：新增匯出');
   await page.locator('#questionInput').press('Enter');
-  await expect(page.locator('.candidate-table')).toBeVisible();
+  await expect(page.locator('.tiers')).toBeVisible();
   await expect(page.locator('.user-question')).toHaveCount(1);
   await expect(page.locator('.agent-answer')).toContainText('建議新增');
   await page.locator('#questionInput').fill('測試失敗');
@@ -62,18 +62,20 @@ test('R04 R06 compact impact and ordinary method navigation preserve sources and
   expect(calls).toEqual([]);
   await page.locator('#questionInput').fill('修改需求');
   await page.locator('#questionInput').press('Enter');
-  await page.locator('.impact-button').click();
+  const positions = page.locator('.position-link');
   for (const size of [{ width: 1366, height: 768 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(size);
-    await expect(page.locator('#detailPanel h4')).toHaveCount(12);
-    await expect(page.locator('#detailPanel .sym').first()).toBeInViewport();
+    await expect(positions).toHaveCount(12);
+    await positions.first().scrollIntoViewIfNeeded();
+    await expect(positions.first()).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath('compact-impact-' + size.width + '.png') });
   }
-  await expect(page.locator('#detailPanel')).toContainText('理由 0');
-  await page.locator('#detailPanel .evidence-button').first().click();
+  await expect(page.locator('.tiers')).toContainText('理由 0');
+  await positions.first().click();
+  await page.locator('#viewSource').click();
   await expect(page.locator('#sourcePath')).toHaveText(method.path);
   await page.locator('#closeReader').click();
   await page.keyboard.press('Escape');
-  await expect(page.locator('.impact-button')).toBeFocused();
+  await expect(positions.first()).toBeFocused();
 });
