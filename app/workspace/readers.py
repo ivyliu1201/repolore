@@ -25,16 +25,26 @@ def read_disclosures(repository, database):
             SELECT tool, COUNT(*) AS calls FROM disclosures
             WHERE root=? AND kind='metadata' GROUP BY tool ORDER BY tool
         """, (root,))]
+        actions = [dict(row) for row in connection.execute("""
+            SELECT action, reference, MIN(revision) AS revision, created_at,
+                   COUNT(*) FILTER (WHERE kind!='metadata')
+                     + COUNT(DISTINCT tool) FILTER (WHERE kind='metadata') AS items,
+                   CASE WHEN COUNT(chars)=COUNT(*) THEN SUM(chars) END AS chars
+            FROM disclosures WHERE root=?
+            GROUP BY action, reference, created_at
+            ORDER BY created_at DESC, MAX(id) DESC LIMIT 50
+        """, (root,))]
         files = []
         for row in connection.execute("""
             SELECT path, COUNT(*) AS count, MAX(created_at) AS last_sent_at,
+                   CASE WHEN COUNT(chars)=COUNT(*) THEN SUM(chars) END AS chars,
                    GROUP_CONCAT(DISTINCT kind) AS kinds, GROUP_CONCAT(DISTINCT revision) AS commits
             FROM disclosures WHERE root=? AND path IS NOT NULL AND kind!='metadata'
             GROUP BY path ORDER BY count DESC, path
         """, (root,)):
             files.append({**row, 'kinds': sorted(row['kinds'].split(',')),
                           'commits': sorted(row['commits'].split(','))})
-    return {'disclosures': {'files': files, 'metadata': metadata, 'total': total}}
+    return {'disclosures': {'files': files, 'metadata': metadata, 'total': total, 'actions': actions}}
 
 
 def read_conversation(repository, database):

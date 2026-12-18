@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 
+from .disclosure import sent_chars
+
 
 class QuestionProgress:
     def __init__(self, database, message_id, attempt):
@@ -23,6 +25,36 @@ class QuestionProgress:
             pass
 
 
+def _receipt_progress(log, offset, commit):
+    receipts = []
+    files = set()
+    ranges = 0
+    limit = latest = None
+    if log.exists():
+        with log.open('rb') as stream:
+            stream.seek(offset)
+            for line in stream:
+                try:
+                    item = json.loads(line)
+                except ValueError:
+                    continue  # A concurrent append may not yet be complete.
+                kind = item.get('kind', 'read')
+                if kind == 'turn':
+                    limit = item.get('limit')
+                    continue
+                if item.get('commit') != commit:
+                    continue
+                receipts.append(item)
+                if kind == 'read':
+                    files.add(item['path'])
+                    ranges += 1
+                if kind in ('read', 'search'):
+                    start = item.get('start')
+                    latest = dict(kind=kind, path=item['path'], start=start, end=item.get('end', start))
+    return dict(files_read=len(files), ranges_read=ranges, chars=sent_chars(receipts),
+                limit=limit, latest=latest)
+
+
 def question_progress(database, message):
     if message['status'] != 'pending':
         return None
@@ -33,19 +65,6 @@ def question_progress(database, message):
             return None
         if data['stage'] not in {'model', 'validation', 'repair'}:
             return None
-        receipts = []
-        log = Path(data['log'])
-        if log.exists():
-            with log.open('rb') as stream:
-                stream.seek(data['offset'])
-                for line in stream:
-                    try:
-                        item = json.loads(line)
-                        if item.get('kind', 'read') == 'read' and item['commit'] == message['commit']:
-                            receipts.append(item)
-                    except (ValueError, KeyError):
-                        continue  # A concurrent append may not yet be complete.
-        return {'stage': data['stage'], 'files_read': len({item['path'] for item in receipts}),
-                'ranges_read': len(receipts)}
+        return {'stage': data['stage'], **_receipt_progress(Path(data['log']), data['offset'], data['commit'])}
     except (OSError, ValueError, KeyError, TypeError):
         return None

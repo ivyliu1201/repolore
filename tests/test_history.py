@@ -261,7 +261,10 @@ def test_explanation_and_progress_count_only_reads(repository):
             info = tools.commit_info(target)
             assert info["message"] == "Initial\n\n[已遮蔽]"
             message = {"id": "question", "updated_at": "attempt", "commit": target, "status": "pending"}
-            assert question_progress(database, message) == {"stage": "model", "files_read": 1, "ranges_read": 1}
+            assert question_progress(database, message) == dict(
+                stage="model", files_read=1, ranges_read=1, limit=tools.send_limit,
+                chars=len("value = 1") + len(info["message"]) + len(info["diff"]),
+                latest=dict(kind="read", path="service.py", start=1, end=1))
             return answer_for(target)
 
     with Storage(database) as store:
