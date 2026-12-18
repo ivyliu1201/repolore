@@ -7,6 +7,7 @@ PROMPTS = {
     'index-cli': 'tasks/index-cli.md',
     'overview-cli': 'tasks/overview-cli.md',
     'overview-web': 'tasks/overview-web.md',
+    'map-update': 'tasks/map-update.md',
     'explain-node': 'tasks/explain-node.md',
     'chat-context': 'tasks/chat-context.md',
     'chat-knowledge': 'tasks/chat-knowledge.md',

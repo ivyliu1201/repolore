@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from app.feature_map import OVERVIEW_READING_VERSION, changed_features, map_status
+from app.feature_map import OVERVIEW_READING_VERSION, changed_features, map_status, new_entries
 from app.storage import Storage
 from app.workspace.knowledge import question_knowledge
 from app.workspace.project import WebProject
@@ -21,6 +21,8 @@ def test_feature_map_compares_every_evidence_blob_and_reading_version():
     assert map_status(overview, snapshot) == 'outdated'
     assert changed_features(overview, snapshot) == {'F1'}
     overview['commit'] = 'B'
+    assert map_status(overview, snapshot) == 'outdated'
+    overview['sources']['b'] = '2'
     assert map_status(overview, snapshot) == 'current'
     del overview['product_reading_version']
     assert map_status(overview, snapshot) == 'outdated'
@@ -65,8 +67,8 @@ def test_new_commit_projects_only_unchanged_implementations_and_rebuilds(reposit
     project, first = prepare(repository, backend)
     with closing(project):
         original = project.dispatch({'action': 'map'})['project']['overview']
-        assert original['sources'] == {path: git('rev-parse', f'{first}:{path}')
-                                       for path in ('service.py', 'other.py')}
+        assert [(f['sources'], f['verified_commit']) for f in original['features']] == [
+            ({path: git('rev-parse', f'{first}:{path}')}, first) for path in ('service.py', 'other.py')]
         write('service.py', 'def replacement():\n    return 3\n')
         second = commit()
         backend.calls.clear()
@@ -100,7 +102,9 @@ def test_legacy_map_and_renamed_evidence(repository, missing_snapshot):
     project, first = prepare(repository, TwoFeatures())
     with closing(project):
         overview = project.dispatch({'action': 'map'})['project']['overview']
-        del overview['sources']
+        for feature in overview['features']:
+            del feature['sources'], feature['verified_commit']
+        del overview['entries'], overview['summary_commit'], overview['claim_sources']
         project.overview_path.write_text(json.dumps(overview), encoding='utf-8')
         (repo / 'other.py').rename(repo / 'renamed.py')
         commit()
@@ -155,3 +159,182 @@ def test_interrupted_map_publication_rolls_back_graph(repository, monkeypatch, p
         assert project.overview_path.exists() is published
         if published:
             assert json.loads(project.overview_path.read_text(encoding='utf-8')) == before['overview']
+
+
+EXPORT = 'class Report {\n    @org.springframework.web.bind.annotation.PostMapping("/export")\n    void export() {}\n}\n'
+
+
+class IncrementalBackend(Backend):
+    def __init__(self):
+        super().__init__(read=False)
+        self.features = [('F1', 'service.py'), ('F2', 'other.py'), ('F3', 'third.py')]
+
+    def run(self, mode, question, tools):
+        result = super().run(mode, question, tools)
+        result.update(summary='Summary ' + tools.revision, risks=['Risk ' + tools.revision], features=[], claims=[])
+        for name, path in self.features:
+            tools.read_source(path, 1, 2)
+            evidence = [dict(path=path, start=1, end=2)]
+            result['features'].append(dict(name=name, description=name + ' at ' + tools.revision, evidence=evidence))
+            result['claims'].append(dict(text=name + ' claim ' + tools.revision, status='Verified', evidence=evidence))
+        return result
+
+
+@pytest.fixture
+def published_map(repository):
+    _, _, write, _, _ = repository
+    write('other.py', 'def other():\n    return 2\n')
+    write('third.py', 'def third():\n    return 3\n')
+    backend = IncrementalBackend()
+    project, _ = prepare(repository, backend)
+    with closing(project):
+        original = project.dispatch(dict(action='map'))['project']['overview']
+        project.dispatch(dict(action='disclosures_clear'))
+        backend.calls.clear()
+        yield project, backend, original
+
+
+def test_incremental_prompt_merge_and_turn_receipts(repository, published_map):
+    _, database, write, commit, git = repository
+    project, backend, old = published_map
+    write('service.py', 'def batch_status():\n    return 4\n')
+    write('Report.java', EXPORT)
+    revision = commit()
+    backend.features = [('F4', 'Report.java'), ('F1', 'service.py')]
+    current = project.dispatch(dict(action='map'))['project']
+    (mode, prompt, pinned), = backend.calls
+    assert (mode, pinned) == ('overview', revision)
+    assert 'other.py' not in prompt and 'third.py' not in prompt
+    assert json.loads(prompt.splitlines()[-1]) == dict(
+        affected_features=[dict(name='F1', description=old['features'][0]['description'], evidence_paths=['service.py'])],
+        new_entries=[dict(type='API', name='POST /export', path='Report.java', line=2)], retained_names=['F2', 'F3'])
+    overview = current['overview']
+    assert current['map'] == dict(status='current', commit=revision, changed_features=[])
+    assert overview['entries'] == [['API', 'Report.java', 'POST /export']]
+    assert [f['name'] for f in overview['features']] == ['F1', 'F2', 'F3', 'F4']
+    assert overview['features'][1:3] == old['features'][1:]
+    for index, path in [(0, 'service.py'), (3, 'Report.java')]:
+        feature = overview['features'][index]
+        assert feature['description'] == feature['name'] + ' at ' + revision
+        assert feature['verified_commit'] == revision
+        assert feature['sources'] == {path: git('rev-parse', f'{revision}:{path}')}
+    assert [n['name'] for n in current['nodes'] if n['type'] == 'Feature'] == ['F1', 'F2', 'F3', 'F4']
+    assert overview['coverage'] == current['coverage']
+    assert overview['summary'] == old['summary'] and overview['risks'] == old['risks']
+    assert overview['summary_commit'] == old['commit']
+    expected = [c['text'] for c in old['claims'][1:]] + ['F4 claim ' + revision, 'F1 claim ' + revision]
+    assert [c['text'] for c in overview['claims']] == expected
+    assert [c['text'] for c in overview['reading']['claims']] == expected
+    assert [e['claim'] for e in overview['evidence']] == expected
+    paths = ['Report.java', 'service.py']
+    assert overview['sent']['items'] == [dict(kind='read', path=p, start=1, end=2) for p in paths]
+    with Storage(database) as store:
+        rows = store.connection.execute('SELECT action, revision, path FROM disclosures ORDER BY id')
+        assert [tuple(row) for row in rows] == [('map', revision, p) for p in paths]
+
+
+def test_unrelated_commit_reuses_map_without_sending_and_rebuild_resets_versions(repository, published_map):
+    project, backend, old = published_map
+    repository[2]('README.md', 'unrelated change\n')
+    revision = repository[3]()
+    current = project.dispatch(dict(action='map'))['project']
+    overview = current['overview']
+    assert backend.calls == []
+    assert current['map'] == dict(status='current', commit=revision, changed_features=[])
+    assert overview['commit'] == revision and overview['summary_commit'] == old['commit']
+    assert overview['features'] == old['features'] and overview['sent']['items'] == []
+    assert project.dispatch(dict(action='disclosures'))['disclosures']['total'] == 0
+    rebuilt = project.dispatch(dict(action='map', rebuild=True))['project']['overview']
+    assert len(backend.calls) == 1 and 'affected_features' not in backend.calls[0][1]
+    assert rebuilt['summary_commit'] == revision
+    assert [f['verified_commit'] for f in rebuilt['features']] == [revision] * 3
+
+
+def test_omitted_feature_retries_at_same_commit_and_retained_name_cannot_overwrite(repository, published_map):
+    project, backend, old = published_map
+    repository[2]('service.py', 'def replacement():\n    return 4\n')
+    repository[2]('Report.java', EXPORT)
+    revision = repository[3]()
+    backend.features = [('F2', 'service.py')]
+    current = project.dispatch(dict(action='map'))['project']
+    assert current['map'] == dict(status='outdated', commit=revision, changed_features=['F1'])
+    assert current['overview']['features'] == old['features']
+    node = next(n for n in current['nodes'] if n['name'] == 'F1')
+    assert node['implementation_changed'] and node['evidence_commit'] == old['commit']
+    assert not any(e['type'] == 'IMPLEMENTS' and e['target'] == node['id'] for e in current['edges'])
+    backend.features = [('F1', 'service.py')]
+    retried = project.dispatch(dict(action='map'))['project']
+    changes = json.loads(backend.calls[1][1].splitlines()[-1])
+    assert [f['name'] for f in changes['affected_features']] == ['F1']
+    assert changes['new_entries'] == [] and changes['retained_names'] == ['F2', 'F3']
+    assert retried['map'] == dict(status='current', commit=revision, changed_features=[])
+    assert retried['overview']['features'][0]['verified_commit'] == revision
+
+
+def test_new_entry_uses_stable_identity_and_inclusive_unchanged_evidence():
+    overview = dict(commit='B', product_reading_version=OVERVIEW_READING_VERSION,
+                    entries=[['API', 'a', 'moved']], features=[
+                        dict(name='F1', sources={'a': '1'}, evidence=[dict(path='a', start=2, end=5)])])
+
+    def api(name, line):
+        return dict(type='API', name=name, qualified=name, path='a', line=line, end_line=line + 1)
+
+    snapshot = dict(commit='B', files={'a': {'blob': '1'}}, nodes=[api('moved', 9), api('left', 1), api('right', 5)])
+    assert new_entries(overview, snapshot) == []
+    assert map_status(overview, snapshot) == 'current'
+    snapshot['nodes'].append(api('new', 6))
+    assert new_entries(overview, snapshot) == [dict(type='API', name='new', path='a', line=6)]
+    assert map_status(overview, snapshot) == 'outdated'
+    snapshot['files']['a']['blob'] = '2'
+    assert [n['name'] for n in new_entries(overview, snapshot)] == ['left', 'right', 'new']
+
+
+@pytest.mark.parametrize('missing_snapshot', [False, True])
+def test_legacy_overview_sources_and_entry_baseline(repository, missing_snapshot):
+    repo, database, write, commit, _ = repository
+    write('Report.java', EXPORT)
+    project, first = prepare(repository)
+    with closing(project):
+        old = project.dispatch(dict(action='map'))['project']['overview']
+        old['sources'] = old['features'][0].pop('sources')
+        del old['features'][0]['verified_commit'], old['entries'], old['claim_sources'], old['summary_commit']
+        project.overview_path.write_text(json.dumps(old), encoding='utf-8')
+        write('Report.java', '\n' + EXPORT)
+        write('Other.java', EXPORT.replace('/export', '/other'))
+        commit()
+        project.dispatch(dict(action='index'))
+    if missing_snapshot:
+        with Storage(database) as store, store.connection:
+            store.connection.execute('DELETE FROM snapshots WHERE revision=?', (first,))
+    backend = IncrementalBackend()
+    backend.features = []
+    with closing(WebProject(repo, database, backend)) as reopened:
+        assert reopened.project()['map']['changed_features'] == []
+        assert json.loads(reopened.overview_path.read_text(encoding='utf-8')) == old
+        updated = reopened.dispatch(dict(action='map'))['project']['overview']
+        changes = json.loads(backend.calls[0][1].splitlines()[-1])
+        assert changes['affected_features'] == []
+        expected = {'POST /other', 'POST /export'} if missing_snapshot else {'POST /other'}
+        assert {e['name'] for e in changes['new_entries']} == expected
+        assert updated['summary_commit'] == updated['features'][0]['verified_commit'] == first
+
+
+def test_projection_failure_restores_published_map_and_snapshot(repository, published_map, monkeypatch):
+    project, backend, _ = published_map
+    repository[2]('service.py', 'def replacement():\n    return 5\n')
+    repository[3]()
+    before = project.dispatch(dict(action='index'))['project']
+    original = project.overview_path.read_bytes()
+    backend.features = [('F1', 'service.py')]
+    reconcile = project.catalog.reconcile
+
+    def fail_after_projection():
+        reconcile()
+        raise OSError('Projection failed')
+
+    monkeypatch.setattr(project.catalog, 'reconcile', fail_after_projection)
+    with pytest.raises(OSError, match='Projection failed'):
+        project.dispatch(dict(action='map'))
+    assert project.project() == before
+    assert project.overview_path.read_bytes() == original
+    assert not project.overview_path.with_suffix('.pending.json').exists()

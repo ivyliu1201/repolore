@@ -63,6 +63,11 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     const showVersion = mapCommit && project?.commit && mapCommit !== project.commit;
     $('#mapVersion').hidden = !showVersion;
     $('#mapVersion').textContent = showVersion ? '功能地圖版本 ' + mapCommit.slice(0, 12) + '，目前 ' + project.commit.slice(0, 12) : '';
+    const summaryCommit = project?.overview?.summary_commit;
+    if (summaryCommit && summaryCommit !== mapCommit) {
+      $('#mapVersion').hidden = false;
+      $('#mapVersion').append(textElement('div', '介紹版本 ' + summaryCommit.slice(0, 12)));
+    }
     $('#projectCommit').textContent = project?.commit?.slice(0, 12) || '待分析'; $('#projectCommit').title = project?.commit || '';
     $('#mapWorkspace').hidden = !project?.commit;
     $('#toggleOverview').hidden = !project?.commit;
