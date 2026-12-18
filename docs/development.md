@@ -68,7 +68,7 @@ docker run @puaArgs pua-mvp:local status /repository
 
 ## 重跑測試
 
-每個任務都須通過完整 pytest 與審查。修改前端時另跑相關 Playwright 案例，階段完成時跑完整 Playwright、ZIP 建置與 `packaging/windows/check.py`。規格取代舊行為時，將原有斷言改寫為新行為的有效斷言，不可單純刪除、略過或放寬。
+每個任務都須通過完整 pytest 與審查。個別任務不跑 Playwright，所有任務合併後在階段整合時跑一次完整 Playwright，再做 ZIP 建置與 `packaging/windows/check.py`。目前只驗證桌面網頁版，不驗證手機版面。規格取代舊行為時，將原有斷言改寫為新行為的有效斷言，不可單純刪除、略過或放寬。
 
 | 範圍 | 執行方式 |
 | --- | --- |
