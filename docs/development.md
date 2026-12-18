@@ -83,3 +83,14 @@ docker run @puaArgs pua-mvp:local status /repository
 - **pytest 暫存目錄**　系統共用的 pytest 暫存目錄可能拒絕存取；加 `--basetemp` 指向新建的獨立目錄，跑完刪除。
 - **成品驗收順序**　先 `packaging/windows/build.py` 再 `packaging/windows/check.py`，不要和 Playwright 同時跑。完整 Playwright、ZIP 建置都耗時，放背景執行。
 - **git worktree**　task worktree 放在 `C:\ivy\code\agent-worktrees\<編號-名稱>`，`.venv` 以 junction 指向主資料夾的虛擬環境。移除 worktree 前先讓 PowerShell 離開該目錄，並只刪 junction，不要刪到主資料夾的 `.venv`。
+
+## 待評估的改進
+
+2026-12-16 架構審查（main `8b9de78`）已完成移除舊相容、合併重複邏輯、單一 worker 管道與獨立模型 session。以下尚未做，動手前要先對照現行程式重新評估：
+
+- **CI**　目前只在打 `v*` tag 時跑；建議 push 時也跑完整 pytest（一個 Windows job）。
+- **搜尋**　改用 Python 逐行比對，索引與搜尋改用 `git cat-file --batch`，可移除內附 ripgrep；忽略大小寫的語意和 rg 略有差異。
+- **快取**　snapshot 依 revision 快取在記憶體，ask 一次少解碼兩次整份 JSON。
+- **持久化**　說明類 JSON 檔改存 SQLite，取得交易原子性（需一次性匯入舊檔）。
+- **coordinator**　手寫同步改單執行緒優先佇列；取消與切換語意要重驗，風險中～高。
+- **前端改版可參考的小功能**　複製引用與答案、斷線時中文說明與重試、背景分頁標題提示回答完成、停止目前回答（需後端取消）、空白頁列出最近專案（需新端點）。
