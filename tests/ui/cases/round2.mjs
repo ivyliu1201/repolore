@@ -7,11 +7,14 @@ test('R06 method links require named, unique, supported current positions', () =
   const node = { id: 'one', type: 'Symbol', name: 'save', qualified: 'save', path: 'a.py', line: 1, end_line: 3 };
   const nodes = new Map([[node.id, node]]);
   const answer = { commit: 'now', unread: [], summary: 'save 負責存檔', claims: [{ text: 'save 負責存檔', evidence: [{ path: 'a.py', start: 1, end: 3 }] }] };
-  expect(answerMethods(answer, project, nodes)).toEqual([node]);
-  expect(answerMethods({ ...answer, commit: 'old' }, project, nodes)).toEqual([]);
-  expect(answerMethods({ ...answer, summary: 'autosave', claims: [] }, project, nodes)).toEqual([]);
-  nodes.set('two', { ...node, id: 'two' });
-  expect(answerMethods(answer, project, nodes)).toEqual([]);
+  expect(answerMethods(answer, project, nodes)).toEqual(new Map([['save', node]]));
+  expect(answerMethods({ ...answer, commit: 'old' }, project, nodes).size).toBe(0);
+  expect(answerMethods({ ...answer, summary: 'autosave', claims: [] }, project, nodes).size).toBe(0);
+  const other = { ...node, id: 'two', qualified: 'Store.save' };
+  nodes.set('two', other);
+  expect(answerMethods(answer, project, nodes).size).toBe(0);
+  expect(answerMethods({ ...answer, summary: 'Store.save 與 save' }, project, nodes))
+    .toEqual(new Map([['Store.save', other]]));
 });
 
 test('R01 R02 repair reaches UI once and a failed question preserves project completion', async ({ page }) => {
@@ -50,7 +53,8 @@ test('R04 R06 compact impact and ordinary method navigation preserve sources and
   await page.locator('[data-screen="question"]').click();
   await page.locator('#questionInput').fill('說明方法');
   await page.locator('#questionInput').press('Enter');
-  const link = page.locator('.answer-methods button');
+  await expect(page.locator('.answer-methods')).toHaveCount(0);
+  const link = page.locator('.answer-summary .symbol-link');
   await expect(link).toHaveCount(1);
   const calls = [];
   page.on('request', r => { if (/\/api\/(ask|explanations|explain|index)$/.test(r.url())) calls.push(r.url()); });

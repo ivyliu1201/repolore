@@ -43,26 +43,34 @@ export function nodePreview(node, answer, commit) {
       if (behavior) return compact(plain(behavior.text).replace(/^流程／\s*(?:\d+[.、]\s*)?/, ''));
     }
   }
-  return useful(description) ? compact(description) : '用途尚待確認，點開查看來源與說明。';
+  return useful(description) ? compact(description) : '用途尚待確認。';
 }
 
 export function answerMethods(answer, project, nodes) {
-  if (!project || answer.commit !== project.commit) return [];
-  const claims = answer.reading?.claims || answer.claims || [];
-  const passages = [{ text: answer.summary || '', evidence: answer.evidence || claims.flatMap(c => c.evidence || []) }, ...claims];
-  const found = new Map(), symbols = [...nodes.values()].filter(n => n.type === 'Symbol');
-  for (const passage of passages) {
-    if (passage.status === 'Unresolved') continue;
-    const names = new Set(symbols.flatMap(n => [n.name, n.qualified].filter(Boolean)));
-    for (const name of names) {
-      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      if (!new RegExp('(?<![\\p{L}\\p{N}_$])' + escaped + '(?![\\p{L}\\p{N}_$])', 'u').test(passage.text)) continue;
-      const matches = symbols.filter(n => (n.name === name || n.qualified === name) && (passage.evidence || []).some(e =>
-        e.path === n.path && e.start >= 1 && e.end >= e.start && e.end <= (project.files.find(f => f.path === e.path)?.line_count || 0) && n.line <= e.end && n.end_line >= e.start));
-      if (matches.length === 1) found.set(matches[0].id, matches[0]);
+  const found = new Map();
+  if (!project || answer.commit !== project.commit) return found;
+  const claims = [...(answer.reading?.claims || []), ...(answer.claims || [])];
+  const references = [...(answer.evidence || []), ...claims.flatMap(c => c.evidence || [])];
+  const passages = [answer.summary, ...claims.map(c => c.text), ...['recommendations', 'impact', 'risks', 'verification'].flatMap(key => answer[key] || [])];
+  const text = passages.join('\n');
+  const matches = new Map();
+  for (const node of nodes.values()) {
+    if (!['Symbol', 'Test', 'DataModel', 'API'].includes(node.type)) continue;
+    for (const name of new Set([node.name, node.qualified])) {
+      if (!name || !text.includes(name)) continue;
+      if (!matches.has(name)) matches.set(name, []);
+      matches.get(name).push(node);
     }
   }
-  return [...found.values()];
+  for (const [name, choices] of matches) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (!new RegExp('(?<![\\w$])' + escaped + '(?![\\w$])').test(text)) continue;
+    const supported = choices.filter(node => references.some(ref => overlaps(node, ref)
+      && ref.start >= 1 && ref.end >= ref.start && ref.end <= project.files.find(file => file.path === ref.path)?.line_count));
+    const match = supported.length === 1 ? supported[0] : choices.length === 1 ? choices[0] : null;
+    if (match) found.set(name, match);
+  }
+  return found;
 }
 
 function overlaps(node, ref) {

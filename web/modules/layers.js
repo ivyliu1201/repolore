@@ -4,7 +4,7 @@ const overrides = { API: '入口', Test: '測試', DataModel: '資料' };
 
 export function classify(node, project) {
   const { side, layer } = project.layers?.[node.path] || {};
-  const rank = layers.indexOf(overrides[node.type] || layer);
+  const rank = layers.indexOf(project.symbol_layers?.[node.id] || overrides[node.type] || layer);
   const label = rank < 0 ? '未分類' : (side === '前端' ? frontend : layers)[rank];
   return { ...node, side, label, rank: rank < 0 ? layers.length : rank };
 }
@@ -56,8 +56,27 @@ export function projectLayers(project, nodes) {
     if (row.changed || node.implementation_changed) paths.add(node.path);
     row.implementations.set(item.id, item);
   }
+  const endpoints = new Map();
+  for (const node of project.nodes) {
+    if (node.type !== 'API') continue;
+    if (!endpoints.has(node.path)) endpoints.set(node.path, []);
+    endpoints.get(node.path).push(node);
+  }
+  for (const { feature, implementations } of rows.values()) {
+    if (feature.evidence_commit && feature.evidence_commit !== project.commit) continue;
+    for (const ref of feature.evidence || []) {
+      for (const api of endpoints.get(ref.path) || []) {
+        if (ref.start <= api.line && api.line <= ref.end) implementations.set(api.id, place(api));
+      }
+    }
+  }
   for (const row of rows.values()) {
-    row.cells = columns.map(column => [...row.implementations.values()].filter(item => item.column === column));
+    const items = [...row.implementations.values()];
+    row.cells = columns.map(column => {
+      const cell = items.filter(item => item.column === column);
+      const apis = cell.filter(item => item.type === 'API');
+      return column === '入口' && apis.length ? apis : cell;
+    });
   }
   return { columns, rows, paths, changed, verified };
 }

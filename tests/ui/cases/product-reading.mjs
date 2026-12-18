@@ -33,6 +33,20 @@ test('R03 adjacent semantic claims share a heading while preserving order and so
     .toEqual(['pinned:service.py:1:1', 'pinned:service.py:2:2', 'pinned:service.py:3:3', 'pinned:service.py:4:4', 'pinned:service.py:5:5']);
 });
 
+test('R03 numbered points use the first line as a heading without repeating its number', async ({ page }) => {
+  await indexedProject(page); await page.goto('/');
+  await page.evaluate(async () => {
+    const { createAnswerRenderer } = await import('/modules/formatting.js');
+    const target = document.createElement('article'); target.id = 'numbered-reading'; document.body.append(target);
+    const render = createAnswerRenderer({ loadSource() {}, readExcerpt: async () => ({}) });
+    for (const text of ['🔴 1. 避免重複記帳\n逐筆寫入可能部分成功。', '**2. 提高金額精確度**\n改用整數。', '影響範圍／只改報表。', '單行重點沒有標題。']) {
+      target.append(render.renderClaim({ text, status: 'Verified', kind: 'code', evidence: [{ path: 'service.py', start: 1, end: 2 }] }, 'pinned', true, new Map(), true));
+    }
+  });
+  await expect(page.locator('#numbered-reading .claim-heading')).toHaveText(['🔴 避免重複記帳', '提高金額精確度', '影響範圍', '重點']);
+  await expect(page.locator('#numbered-reading .answer-point > div')).toHaveText(['逐筆寫入可能部分成功。', '改用整數。', '只改報表。', '單行重點沒有標題。']);
+});
+
 for (const edited of [false, true]) test('R06 new conversation resets context and ' + (edited ? 'preserves a draft typed while waiting' : 'clears only the unchanged old draft'), async ({ page }) => {
   const project = await indexedProject(page), feature = project.nodes.find(node => node.type === 'Feature');
   await page.goto('/');

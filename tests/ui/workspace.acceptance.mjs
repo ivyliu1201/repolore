@@ -17,7 +17,11 @@ try {
   const nodes = new Map(project.nodes.map(node => [node.id, node]));
   const candidates = features.map(feature => {
     const ids = new Set(project.edges.filter(edge => edge.type === 'IMPLEMENTS' && edge.target === feature.id).map(edge => edge.source));
-    const method = [...ids].map(id => nodes.get(id)).find(node => node.type === 'Symbol');
+    const endpoints = project.nodes.filter(node => node.type === 'API' && feature.evidence?.some(
+      ref => ref.path === node.path && ref.start <= node.line && node.line <= ref.end));
+    for (const api of endpoints) ids.add(api.id);
+    const method = [...ids].map(id => nodes.get(id)).find(node => node.type === 'Symbol' &&
+      (!endpoints.length || (project.symbol_layers?.[node.id] || project.layers[node.path]?.layer) !== '入口'));
     return { feature, ids, method };
   }).filter(row => row.method).sort((a, b) => b.ids.size - a.ids.size);
   expect(candidates.length, 'A mapped method is required').toBeGreaterThan(0);
@@ -31,11 +35,16 @@ try {
     await expect(table.locator('.fname')).toHaveCount(features.length);
     const row = table.locator('tr').filter({ has: page.getByRole('button', { name: feature.name, exact: true }).and(page.locator('.fname')) });
     const rendered = await row.locator('.sym').evaluateAll(nodes => nodes.map(node => node.dataset.node));
-    expect(new Set(rendered)).toEqual(ids);
+    for (const id of rendered) expect(ids.has(id)).toBe(true);
+    for (const id of ids) if (!rendered.includes(id)) {
+      const node = nodes.get(id);
+      expect(project.symbol_layers?.[id] || project.layers[node.path]?.layer).toBe('入口');
+      await expect(row.locator('[data-column="入口"] .sym').first()).toBeVisible();
+    }
     await page.screenshot({ path: path.join(output, `overview-${size.width}.png`) });
     await row.locator('.fname').click();
     await expect(page.locator('#detailTitle')).toHaveText(feature.name);
-    await expect(row.locator('.dots i')).toHaveCount(ids.size);
+    await expect(row.locator('.dots i')).toHaveCount(rendered.length);
     const graph = page.locator('#featureFlow .graph');
     const files = new Set([...ids].map(id => nodes.get(id).path));
     await expect(graph.locator('.nd')).toHaveCount(ids.size > 14 ? files.size : ids.size);
@@ -46,8 +55,8 @@ try {
     await page.locator('#closeDetail').click();
     const index = rendered.indexOf(method.id);
     await row.locator('.sym').nth(index).click();
-    await expect(page.locator('#detailTitle')).toContainText(method.name);
-    await expect(page.locator('.src summary')).toHaveText(method.path);
+    await expect(page.locator('.selection-card h4').first()).toContainText(method.name);
+    await expect(page.locator('.selection-card .label').first()).toContainText(method.path);
     await expect(page.locator('.src pre i').first()).toHaveText(String(method.line));
     await page.locator('#viewSource').click();
     await expect(page.locator('#sourceCommit')).toHaveAttribute('title', project.commit);

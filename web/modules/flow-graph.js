@@ -24,14 +24,42 @@ export function featureFlow(row, project, files) {
   for (const side of ['前端', '後端', null]) {
     const members = [...items.values()].filter(item => (item.side || null) === side);
     if (!members.length) continue;
-    const rows = new Map();
-    for (const node of members.sort((a, b) => a.rank - b.rank)) {
-      if (!rows.has(node.label)) rows.set(node.label, []);
-      rows.get(node.label).push(node);
-    }
-    sections.push({ title: side || '未指定端', rows });
+    sections.push({ title: side || '未指定端', rows: depthRows(members, edges.values()) });
   }
   return { sections, edges: [...edges.values()], grouped };
+}
+
+// HANDLES is stored handler → API. Reading starts at the API.
+function depthRows(members, edges) {
+  const next = new Map(members.map(node => [node.id, []]));
+  const targets = new Set();
+  for (const edge of edges) {
+    const { source, target } = edge.type === 'HANDLES' ? { source: edge.target, target: edge.source } : edge;
+    if (!next.has(source) || !next.has(target) || source === target || edge.type === 'TESTS') continue;
+    next.get(source).push(target);
+    targets.add(target);
+  }
+  const depths = new Map();
+  function visit(roots) {
+    const queue = roots.map(node => [node.id, 0]);
+    for (const [id, depth] of queue) {
+      if (depths.has(id)) continue;
+      depths.set(id, depth);
+      for (const target of next.get(id)) queue.push([target, depth + 1]);
+    }
+  }
+  members.sort((a, b) => a.rank - b.rank);
+  visit(members.filter(node => node.type === 'API' || (!targets.has(node.id) && next.get(node.id).length)));
+  // Disconnected cycles and isolated implementations still need a row.
+  for (const node of members) if (!depths.has(node.id) && next.get(node.id).length) visit([node]);
+  const rows = new Map();
+  const last = Math.max(...depths.values(), -1) + 1;
+  for (const node of members) {
+    const depth = depths.get(node.id) ?? (node.rank === 0 ? 0 : last);
+    if (!rows.has(depth)) rows.set(depth, []);
+    rows.get(depth).push(node);
+  }
+  return new Map([...rows].sort(([a], [b]) => a - b));
 }
 
 export function neighborhood(node, project, nodes) {
@@ -56,10 +84,19 @@ export function neighborhood(node, project, nodes) {
   peers('呼叫端', [...incoming.values()], true);
   rows.set('此節點', [{ ...node, self: true }]);
   peers('它呼叫', [...outgoing.values()], false);
-  return { sections: [{ rows }], edges, tests: [...tests.values()] };
+  return { sections: [{ rows }], edges, incoming: [...incoming.values()], outgoing: [...outgoing.values()], tests: [...tests.values()] };
 }
 
 function route(a, b, index) {
+  if (a.half && (a.y === b.y || Math.abs(a.y - b.y) > 60)) {
+    if (a.y === b.y) {
+      const offset = a === b ? a.half / 2 : 0;
+      return 'M' + (a.x - offset) + ' ' + a.y + 'v-10H' + (b.x + offset) + 'V' + b.y;
+    }
+    const down = b.y > a.y;
+    const end = b.y + (down ? 0 : 30), gap = down ? 9 : -9;
+    return 'M' + a.x + ' ' + (a.y + (down ? 30 : 0)) + 'v' + gap + 'H4V' + (end - gap) + 'H' + b.x + 'V' + end;
+  }
   if (a === b) return 'M' + (a.x + 24) + ' ' + a.y + 'c25 -20 30 4 18 0';
   if (a.y === b.y) {
     const d = Math.sign(b.x - a.x);
@@ -88,6 +125,12 @@ export function layoutFlow({ sections, edges }) {
       y += 22;
     }
     for (const [text, nodes] of rows) {
+      if (typeof text === 'number') {
+        const pitch = 400 / nodes.length;
+        nodes.forEach((node, i) => boxes.set(node.id, { node, x: 10 + pitch * (i + .5), y, half: pitch / 2 - 4 }));
+        y += 52;
+        continue;
+      }
       labels.push({ text, y: y + 19 });
       if (!nodes.length) labels.push({ text: '—', x: 226, y: y + 19 });
       for (let i = 0; i < nodes.length; i++) {
@@ -174,8 +217,12 @@ function drawFlow({ labels, boxes, height, paths, width }, changed, select) {
   for (const label of labels) {
     canvas.append(svg('text', { x: label.x || 3, y: label.y, class: label.heading ? 'section' : 'lay' }, label.text));
   }
-  for (const { type, d, status } of paths) {
+  for (const { type, d, status, source, target } of paths) {
     const path = svg('path', { d, class: type === 'TESTS' ? 'ln test' : type === 'ANCHOR' ? 'ln anchor' : 'ln', 'marker-end': 'url(#' + id + ')' });
+    if (source && target) {
+      path.dataset.source = source;
+      path.dataset.target = target;
+    }
     path.append(svg('title', {}, (relationNames[type] || relationNames.CALLS) + (status && status !== 'Verified' ? ' · 待確認' : '')));
     canvas.append(path);
   }
@@ -186,10 +233,19 @@ function drawFlow({ labels, boxes, height, paths, width }, changed, select) {
       role: 'button', tabindex: 0, 'aria-label': name });
     if (width) group.setAttribute('aria-description', node.category + ' · ' + node.path);
     if (node.id) group.dataset.node = node.id;
-    const length = width ? Math.floor((2 * half - 10) / (/[^\x00-\x7f]/.test(name) ? 12 : 7)) : /[^\x00-\x7f]/.test(name) ? 12 : 21;
-    group.append(svg('title', {}, [width && node.category, name, node.path].filter(Boolean).join(' · ')),
+    const feature = !width && node.rank != null;
+    const tag = feature && half >= 65 ? Math.max(38, node.label.length * 14 + 8) : 0;
+    const charWidth = /[^\x00-\x7f]/.test(name) ? (feature ? 14 : 12) : (feature ? 9 : 7);
+    const length = Math.max(1, Math.floor((2 * half - 10 - tag) / charWidth));
+    group.append(svg('title', {}, [feature && node.label, width && node.category, name, node.path].filter(Boolean).join(' · ')),
       svg('rect', { x: -half, width: 2 * half, height: 30, rx: 6 }),
-      svg('text', { y: 19, 'text-anchor': 'middle' }, name.length > length ? name.slice(0, length - 1) + '…' : name));
+      svg('text', { x: tag / 2, y: 19, 'text-anchor': 'middle' }, name.length > length ? name.slice(0, length - 1) + '…' : name));
+    if (feature) {
+      group.dataset.layer = node.label;
+      group.style.setProperty('--layer', ['#3d6fb6', '#2f7d6b', '#8052a4', '#915c22', '#5e6b78'][node.rank] || '#68717b');
+      group.append(svg('rect', { class: 'stripe', x: -half, width: tag || 4, height: 30, rx: 3 }));
+      if (tag) group.append(svg('text', { class: 'tag', x: -half + tag / 2, y: 19, 'text-anchor': 'middle' }, node.label));
+    }
     group.addEventListener('click', () => select(node));
     group.addEventListener('keydown', event => {
       if (['Enter', ' '].includes(event.key)) { event.preventDefault(); select(node); }

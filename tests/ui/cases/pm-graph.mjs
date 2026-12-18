@@ -22,11 +22,11 @@ test('PM-G05 previews use supported current purpose and never infer purpose from
     claims: [{ text: purpose, status: 'Verified', evidence: [{ path: 'service.py', start: 1, end: 2 }] }] };
   expect(nodePreview(node, answer, 'current')).toBe(purpose);
   expect(nodePreview(node, { ...answer, summary: '**這個方法是什麼**\n' + purpose + '沒有執行背景工作。' }, 'current')).toBe(purpose);
-  expect(nodePreview(node, answer, 'other')).toBe('用途尚待確認，點開查看來源與說明。');
-  expect(nodePreview(node, { ...answer, claims: [{ ...answer.claims[0], status: 'Inferred' }] }, 'current')).toBe('用途尚待確認，點開查看來源與說明。');
-  expect(nodePreview(node, { ...answer, claims: [{ ...answer.claims[0], evidence: [] }] }, 'current')).toBe('用途尚待確認，點開查看來源與說明。');
+  expect(nodePreview(node, answer, 'other')).toBe('用途尚待確認。');
+  expect(nodePreview(node, { ...answer, claims: [{ ...answer.claims[0], status: 'Inferred' }] }, 'current')).toBe('用途尚待確認。');
+  expect(nodePreview(node, { ...answer, claims: [{ ...answer.claims[0], evidence: [] }] }, 'current')).toBe('用途尚待確認。');
   expect(nodePreview({ ...node, description: '回傳批次是否就緒。' }, null, 'current')).toBe('回傳批次是否就緒。');
-  expect(nodePreview({ ...node, description: 'function batch_status' }, null, 'current')).toBe('用途尚待確認，點開查看來源與說明。');
+  expect(nodePreview({ ...node, description: 'function batch_status' }, null, 'current')).toBe('用途尚待確認。');
   const declaration = { ...node, line:1, end_line:2 };
   const behavior = { text:'將狀態寫入回應。', status:'Verified', evidence:[{path:'service.py', start:2, end:2}] };
   expect(nodePreview(declaration, { ...answer, claims:[behavior] }, 'current')).toBe(behavior.text);

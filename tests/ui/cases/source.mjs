@@ -72,7 +72,7 @@ test('T07 R05 R10 R11 R12 R13 source, cache, cancellation and timing regression'
   await page.locator('#indexButton').click(); await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   expect(indexes).toBe(1); await expect(page.locator('.fname')).toHaveCount(9);
   const rebuilding = page.waitForRequest('**/api/map');
-  await page.getByRole('button', { name: '重新建立功能地圖', exact: true }).click();
+  await page.getByRole('button', { name: '重新建立', exact: true }).click();
   expect((await rebuilding).postDataJSON().rebuild).toBe(true);
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   expect(indexes).toBe(1);

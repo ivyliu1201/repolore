@@ -7,6 +7,7 @@ test('T20 stopping an explanation from the status bar leaves it available to gen
   await expect(page.locator('#mapButton')).toBeEnabled();
   await openFeatureReading(page, 'Batch status');
   await page.getByRole('button', { name: 'batch_status', exact: true }).click();
+  await page.locator('.node-more > summary').click();
   const generate = page.getByRole('button', { name: '產生說明', exact: true });
   await generate.click();
   const stop = page.locator('#statusLine').getByRole('button', { name: '停止' });
@@ -14,7 +15,7 @@ test('T20 stopping an explanation from the status bar leaves it available to gen
   await stop.press('Enter');
   await expect(page.locator('#statusMessage')).toContainText('已停止');
   await expect(generate).toBeEnabled();
-  await expect(page.locator('.explain')).toContainText('尚未產生');
+  await expect(page.locator('.explain')).toHaveText('產生說明');
 });
 
 test('A09 cold project does not report an empty cache as completed', async ({ page }) => {
@@ -72,13 +73,14 @@ test('P01 U01 opening a method is local and one explicit explanation survives re
     await openFeatureReading(page, 'Batch status');
 
     await page.getByRole('button', { name: 'batch_status', exact: true }).click();
+    await page.locator('.node-more > summary').click();
   };
   const load = { path: '/api/explanations', body: { commit: project.commit } };
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
   await open();
   expect(calls).toEqual([load]);
-  await expect(page.locator('.explain')).toContainText('尚未產生');
+  await expect(page.locator('.explain')).toHaveText('產生說明');
   await page.locator('#detailPanel').getByRole('button', { name: '產生說明', exact: true }).click();
   await expect(page.locator('#nodeExplanation')).toContainText('處理流程');
   const original = await page.locator('#nodeExplanation').textContent();

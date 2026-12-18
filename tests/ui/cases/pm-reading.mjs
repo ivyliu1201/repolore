@@ -25,8 +25,8 @@ test('PM02 reading questions carry the selected node into an editable draft', as
 
   // Merely navigating back to this node must not replace an edited draft.
   await page.locator('#questionInput').fill('保留這份尚未送出的草稿');
-  await page.getByRole('button', { name: '回到功能介紹', exact: true }).click();
-  await expect(page.locator('#featureFlow .flow-ask')).toBeFocused();
+  await expect(page.getByRole('button', { name: '回到功能介紹' })).toHaveCount(0);
+  await page.getByRole('button', { name: '功能地圖', exact: true }).click();
   await openFeatureReading(page, feature.name);
   await page.locator('#featureFlow .flow-ask').click();
   await expect(page.locator('#questionInput')).toHaveValue('保留這份尚未送出的草稿');
@@ -62,25 +62,24 @@ test('PM03 method reading and answer followups preserve explicit context without
   await expect(next).not.toContainText('從開始到完成會經過哪些步驟');
   // The fixture returns a plain fact, and the new first question is not a flow request.
   await expect(next).toContainText('對應哪些實作');
-  await expect(next).toContainText('哪些部分尚未確認');
+  await expect(next.locator('.followup-question').last()).toHaveAttribute('title', /哪些部分尚未確認/);
   await page.locator('#questionContext').click();
   await expect(page.locator('#questionContext')).toBeHidden();
-  const followup = await next.locator('.followup-question').last().textContent();
-  await expect(next.locator('.followup-question').last()).toBeHidden();
-  await next.locator('summary').click();
+  const followup = await next.locator('.followup-question').last().getAttribute('title');
+  await expect(next.locator('.followup-question').last()).toBeVisible();
   await next.locator('.followup-question').last().click();
   await expect(page.locator('#questionInput')).toHaveValue(followup);
-  await expect(page.locator('#questionContext')).toContainText('batch_status');
+  await expect(page.locator('#questionContext')).toBeHidden();
   await expect(page.locator('.user-question')).toHaveCount(1);
   expect(requests).toBe(1);
   await page.locator('#questionInput').press('Enter');
   await expect(page.locator('.agent-answer')).toHaveCount(2);
   await expect(page.locator('.agent-answer').last()).toContainText('Batch status returns ready.', { timeout: 90000 });
-  expect(requestNodes).toEqual([method.id, method.id]);
+  expect(requestNodes).toEqual([method.id, null]);
   await expect(page.locator('.answer-next-questions')).toHaveCount(1);
   await expect(page.locator('.agent-answer').first().locator('.answer-next-questions')).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator('.answer-next-questions > summary').click();
+  await expect(page.locator('.composer .answer-next-questions')).toBeVisible();
   await page.locator('.followup-question').first().scrollIntoViewIfNeeded();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath('method-followup-mobile.png') });

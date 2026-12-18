@@ -5,23 +5,26 @@ import { featureFlow, neighborhood, renderFlow } from './flow-graph.js';
 export function createDetails({ state, api, runModelWork, notify, titleOf, select, ask, loadNodeSource, loadSource, renderAnswer, evidenceButton }) {
   const body = $('.detail-body');
 
+  function version(commit, prefix = '', suffix = '') {
+    const label = el('span', prefix + commit.slice(0, 7) + suffix);
+    label.title = commit;
+    return label;
+  }
+
   function explanation(node) {
     const item = state.explanations.get(node.id);
     const section = el('section', '', 'explain');
     const header = el('div', '', 'label');
-    header.append(el('strong', '白話說明'));
+
     const content = el('div', '');
     content.id = node.type === 'Feature' ? 'featureDescription' : 'nodeExplanation';
     if (item) {
       const origin = item.generated_commit || item.answer.commit;
       const model = item.model || ({ rules: '本機規則', derived: '本機衍生' }[item.provenance] || '模型未記錄');
-      header.append(el('span', '生成於 ' + origin.slice(0, 12) + ' · ' + model));
+      header.append(el('strong', '白話說明'), version(origin, '生成於 ', ' · ' + model));
       if (item.source_changed || item.answer.commit !== state.project.commit || node.implementation_changed ||
           state.layers.paths.has(node.path) && origin !== state.project.commit) header.append(el('span', '來源已變動', 'flag'));
       renderAnswer(item.answer, content);
-    } else {
-      header.append(el('span', '尚未產生'));
-      content.append(el('p', 'Codex 會讀取相關片段，說明用途、輸入、輸出與流程。'));
     }
     const button = actionButton(item ? '重新產生' : '產生說明', () => explain(node, button, Boolean(item)), 'btn send flow-refresh');
     button.id = 'retryExplanation';
@@ -75,6 +78,7 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
     return button;
   }
 
+  let clearSelection;
   function featurePanel(node) {
     const row = state.layers.rows.get(node.id);
     const flow = featureFlow(row, state.project, state.files);
@@ -82,17 +86,55 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
     section.id = 'featureFlow';
     if (row.changed) section.append(el('p', '實作有變動，請更新功能地圖以重新查證。', 'flag'));
     section.append(el('p', node.description), el('h4', flow.grouped ? '功能流程 · 依檔案合併' : '功能流程'));
-    if (flow.sections.length) section.append(graph(flow));
-    else section.append(el('p', '目前版本沒有可確認的實作關係。'));
+    const box = el('div', '', 'graph'), card = el('section', '', 'selection-card');
+    if (flow.sections.length) {
+      box.append(renderFlow(flow, state.layers.paths, peer => choose(peer.id === state.selected ? node.id : peer.id)));
+      section.append(box);
+    } else section.append(el('p', '目前版本沒有可確認的實作關係。'));
+    section.append(card);
+    function choose(id) {
+      state.selected = id;
+      const active = id !== node.id;
+      const related = new Set([id]);
+      for (const line of box.querySelectorAll('.ln')) {
+        const { source, target } = line.dataset;
+        const connected = source === id || target === id;
+        if (connected) related.add(source === id ? target : source);
+        line.classList.toggle('dim', active && !connected);
+      }
+      const selected = state.nodes.get(id);
+      const peers = active && neighborhood(selected, state.project, state.nodes);
+      if (active) for (const peer of [...peers.incoming, ...peers.outgoing]) related.add(peer.id);
+      for (const block of box.querySelectorAll('.nd')) {
+        block.setAttribute('aria-pressed', block.dataset.node === id);
+        block.classList.toggle('dim', active && !related.has(block.dataset.node));
+        block.classList.toggle('related', active && related.has(block.dataset.node));
+      }
+      card.replaceChildren();
+      card.hidden = !active;
+      if (active) card.dataset.node = id;
+      else delete card.dataset.node;
+      body.querySelector(':scope > .explain')?.remove();
+      if (active) nodePanel(selected, { card, peers, choose, row });
+      else body.append(explanation(node));
+    }
+    clearSelection = () => {
+      const block = box.querySelector('[aria-pressed=true]') || box.querySelector('.nd');
+      choose(node.id);
+      block?.focus();
+    };
     if (node.evidence?.length) {
       const citations = el('details', '', 'feature-sources');
       const commit = node.evidence_commit || state.project.commit;
-      citations.append(el('summary', '功能依據 · ' + commit.slice(0, 12)));
+      const heading = el('summary', '功能依據');
+      if (commit !== state.project.commit) heading.append(version(commit, ' · 舊版 '));
+      citations.append(heading);
       for (const item of node.evidence) citations.append(evidenceButton(item, commit));
       section.append(citations);
     }
-    section.append(actionButton('就這個功能提問', ask, 'btn brand flow-ask'));
+    section.append(actionButton('詢問此功能', () => ask(node.id), 'btn brand flow-ask'));
     body.append(section);
+    choose(state.selected);
   }
 
   async function readSnippet(node, code, history) {
@@ -120,13 +162,13 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
       const commits = new Map(segments.map(item => [item.commit, item]));
       for (const item of [...commits.values()].sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).slice(0, 5)) {
         const row = el('li', '');
-        row.append(el('code', item.commit.slice(0, 7)), el('span', item.summary + ' · ' + item.date.slice(0, 10)));
+        row.append(version(item.commit), el('span', item.summary + ' · ' + item.date.slice(0, 10)));
         history.append(row);
       }
     } catch (error) { history.textContent = error.message; }
   }
 
-  function nodePanel(node) {
+  function nodePanel(node, selection) {
     const ref = state.reference;
     const source = el('details', '', 'src'), code = el('pre', '讀取中…'), history = el('ul', '讀取中…', 'hist');
     source.open = true;
@@ -134,13 +176,40 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
     const open = actionButton('開啟完整檔案', () => ref ? loadSource(ref.path, 1, ref.end, ref.commit, ref.start) : loadNodeSource(node), 'link');
     open.id = 'viewSource';
     if (!node.id) {
-      body.append(el('p', (ref.commit !== state.project.commit ? '歷史版本 · ' : '') + 'commit ' + ref.commit.slice(0, 12), 'label'), source, open);
+      body.append(version(ref.commit, ref.commit !== state.project.commit ? '歷史版本 · commit ' : 'commit '), source, open);
       readSnippet(node, code, history);
       return;
     }
-    const flow = neighborhood(node, state.project, state.nodes);
-    const question = actionButton('詢問此節點', ask, 'btn brand');
+    const flow = selection?.peers || neighborhood(node, state.project, state.nodes);
+    const question = actionButton('詢問此節點', () => ask(node.id), 'btn brand');
     question.id = 'askNode';
+    if (selection) {
+      const { card, choose, row } = selection;
+      const peerButton = peer => {
+        const button = actionButton(titleOf(peer), () => {
+          choose(peer.id);
+          card.querySelector('h4').focus({ preventScroll: true });
+        }, 'sym');
+        button.classList.toggle('external', !row.implementations.has(peer.id));
+        button.title = peer.path;
+        return button;
+      };
+      const title = el('h4', titleOf(node));
+      title.tabIndex = -1;
+      card.append(title, el('div', node.path + (node.line ? ':' + node.line : ''), 'label'));
+      for (const [label, peers] of [['被誰呼叫', flow.incoming], ['呼叫了誰', flow.outgoing]]) {
+        const line = el('div', '', 'peers');
+        line.append(el('span', label), ...(peers.length ? peers.map(peerButton) : ['—']));
+        card.append(line);
+      }
+      const more = el('details', '', 'node-more');
+      more.append(el('summary', '最近修改 · 測試 · 白話說明'), history, el('h4', '相關測試'),
+        ...(flow.tests.length ? flow.tests.map(peerButton) : [el('p', '未找到已連結的測試')]), explanation(node));
+      source.querySelector('summary').textContent = '原始碼片段';
+      card.append(source, open, more, question);
+      readSnippet(node, code, history);
+      return;
+    }
     body.append(el('p', nodeTypeLabel(node) + ' · ' + node.path + (node.line ? ':' + node.line : ''), 'label'),
       ...(node.signature ? [el('code', node.signature)] : []),
       question, el('h4', '上下游'), graph(flow), el('h4', '相關測試'),
@@ -150,18 +219,26 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
   }
 
   function renderDetails() {
+    const previous = body.querySelector('.selection-card[data-node]');
+    const sameSelection = previous && previous.dataset.node === state.selected && state.feature;
+    const expanded = sameSelection && previous.querySelector('.node-more').open;
+    const scroll = sameSelection ? body.scrollTop : 0;
+    clearSelection = null;
     body.replaceChildren();
-    body.scrollTop = 0;
     const node = state.nodes.get(state.selected) || (state.reference && { type: 'File', path: state.reference.path });
     if (!node) return;
     const feature = state.nodes.get(state.feature);
-    if (feature && feature !== node) body.append(actionButton('‹ ' + feature.name, () => select(feature.id), 'link'));
-    const title = el('h3', titleOf(node));
+    const title = el('h3', titleOf(feature || node));
     title.id = 'detailTitle';
     body.append(title);
-    if (node.type === 'Feature') featurePanel(node);
-    else nodePanel(node);
-    if (node.id) body.append(explanation(node));
+    if (feature) {
+      featurePanel(feature);
+      if (expanded) body.querySelector('.node-more').open = true;
+    } else {
+      nodePanel(node);
+      if (node.id) body.append(explanation(node));
+    }
+    body.scrollTop = scroll;
   }
-  return { renderDetails, loadExplanations };
+  return { renderDetails, loadExplanations, clearSelection: () => clearSelection?.() };
 }
