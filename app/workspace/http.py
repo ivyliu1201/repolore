@@ -47,7 +47,9 @@ def create_server(port=8766, workspace=None):
                 return self.perform({**params, 'action': 'source'})
             assets = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
             assets.update({f'/modules/{name}.js': (f'modules/{name}.js', 'text/javascript')
-                           for name in ('api', 'dom', 'formatting', 'project', 'graph', 'details', 'source', 'chat', 'models', 'graph-data')})
+                           for name in ('api', 'dom', 'formatting', 'project', 'source', 'chat', 'models', 'graph-data',
+                                      'map-view', 'layers', 'flow-graph', 'detail-panel', 'structure-panel',
+                                      'privacy-view', 'consent')})
             if url.path not in assets:
                 return self.send_json(404, {'error': '找不到此頁面'})
             filename, mime = assets[url.path]
@@ -101,5 +103,3 @@ def create_server(port=8766, workspace=None):
     server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
     server.workspace = workspace
     return server
-
-

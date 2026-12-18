@@ -198,6 +198,7 @@ def test_reuse_revalidates_current_commit_and_invalidates_changed_source(reposit
             assert answers[target]['model'] == backend.model
             assert answers[target]['reasoning_effort'] == backend.reasoning_effort
             assert answers[target]['provenance'] == 'revalidated'
+            assert answers[target]['generated_commit'] == first
         assert len(backend.calls) == before
         repository[2]('service.py', "def batch_status():\n    return 'changed'\n")
         third = repository[3]()

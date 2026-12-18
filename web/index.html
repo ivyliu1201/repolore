@@ -10,39 +10,21 @@
 </head>
 <body>
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <symbol id="i-map" viewBox="0 0 24 24"><rect x="3" y="8" width="6" height="8" rx="2"/><path d="M9 12h5m0-7v14m0-14h4m-4 14h4"/><circle cx="20" cy="5" r="2"/><circle cx="20" cy="19" r="2"/></symbol>
-    <symbol id="i-home" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11a8 8 0 0 1-8 8H8l-5 3V11a9 9 0 0 1 18 0Z"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H5v18h14V8zM14 3v6h5M8 13h8M8 17h6"/></symbol>
-    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
     <symbol id="i-code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5m-4-14-2 18"/></symbol>
-    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11a8 8 0 0 1-8 8H8l-5 3V11a9 9 0 0 1 18 0Z"/><path d="M7 10h10M7 14h6"/></symbol>
     <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="6" r="2"/><path d="M6 7v10m0-5h5a7 7 0 0 0 7-4"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
-    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="m4 11 16-7-6 17-3-7-7-3Z M11 14l9-10"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V5h7l3 3h8v12H3V7Z"/></symbol>
-    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M6.5 6.5a8 8 0 0 1 13 3M4.5 14.5a8 8 0 0 0 13 3"/></symbol>
-    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
-    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   </svg>
-  <header class="topbar">
-    <a class="brand" href="./"><span class="brand-mark"><svg><use href="#i-map"/></svg></span>RepoLore</a>
-    <div class="project-identity" hidden><span class="identity-dot"></span><strong id="currentProject">尚未選擇專案</strong><span id="projectPath" class="identity-caption"></span></div>
-    
-    <div id="modelControl" class="model-control" hidden>
-      <span id="modelLabel">模型</span><button type="button" id="modelSelect" aria-label="模型與推理程度" aria-haspopup="menu" aria-expanded="false" aria-controls="modelMenu">Codex 預設 · 預設 ▾</button>
-      <div id="modelMenu" class="model-menu" data-stage="models" hidden>
-        <div class="model-panel"><div class="model-menu-heading">選擇模型</div><div id="modelOptions" role="menu" aria-label="模型"></div><p id="modelHint" class="model-hint"></p></div>
-        <div id="effortPanel" class="effort-panel" hidden><button type="button" id="backToModels">‹ 返回模型</button><div id="effortHeading" class="model-menu-heading">推理程度</div><div id="effortOptions" role="menu" aria-label="推理程度"></div><p class="model-hint">較高程度可能增加等待時間</p></div>
-      </div>
-      <span id="modelFeedback" class="sr-only" role="status" aria-live="polite"></span>
-    </div>
-    <div id="projectSwitch" class="project-switch" hidden><button type="button" id="projectSwitchButton" class="folder-button" aria-expanded="false" aria-controls="projectSwitchMenu">切換專案 ▾</button><div id="projectSwitchMenu" hidden><button type="button" class="return-button" id="leaveButton" hidden>返回專案選擇</button></div></div>
-  </header>
-  <div id="statusLine" class="status-line" role="status" aria-live="polite"><span id="statusMessage">正在開啟工作區</span><span id="elapsed"></span></div>
   <section id="emptyPage" class="empty-page" hidden>
     <svg aria-hidden="true"><use href="#i-map"/></svg>
     <h1>開啟專案</h1>
@@ -50,39 +32,50 @@
     <p>唯讀分析已提交內容，不修改或執行專案。</p>
     <button type="button" class="folder-button" id="folderButton"><svg aria-hidden="true"><use href="#i-folder"/></svg>選擇本機資料夾</button>
   </section>
-  <div id="appShell" class="app-shell" hidden>
-  <nav id="mainNavigation" class="main-navigation" aria-label="專案導覽" hidden>
-    <button type="button" id="toggleNavigation" aria-label="收合導覽" title="收合導覽" aria-expanded="true"><svg><use href="#i-menu"/></svg><span class="nav-label">導覽</span></button>
-    <p class="navigation-caption">工作區</p><button type="button" data-screen="map" aria-current="page" aria-label="功能地圖" title="功能地圖"><svg><use href="#i-map"/></svg><span class="nav-label">功能地圖</span></button>
-    <button type="button" data-screen="question" aria-label="問答" title="問答"><svg><use href="#i-chat"/></svg><span class="nav-label">問答</span><span id="questionStatus" class="question-status"></span></button>
-    <div class="navigation-note"><svg aria-hidden="true"><use href="#i-branch"/></svg><strong>唯讀分析</strong><span>只讀取已提交的版本</span></div>
-  </nav>
-  <div class="app-layout" id="appLayout">
-    <main class="workspace">
-      <div class="main-content">
-        <section id="mapPage" class="map-card" aria-label="功能地圖" hidden>
-          <div class="project-overview">
-            <div class="overview"><div class="overview-title"><h1 id="projectTitle"></h1></div><div class="overview-actions"><button type="button" id="mapButton" class="folder-button" hidden>建立功能地圖</button><details id="analysisDetails"><summary>分析狀態 · <span id="projectCommit"></span></summary><div id="cacheState"></div><div id="readingState"></div><div id="languages" class="tech-list"></div><div id="coverage"></div><button type="button" id="indexButton" class="folder-button" hidden>檢查更新</button></details><button id="toggleOverview" type="button" aria-controls="overviewContent" aria-expanded="false" aria-label="展開專案資訊與技術標籤" title="展開專案資訊與技術標籤"><svg aria-hidden="true"><use href="#i-chevron"/></svg></button></div></div>
-            <div id="mapVersion" class="coverage-warning" hidden></div>
-            <div id="overviewContent"><div class="project-description"></div><details id="overviewMore"><summary>完整介紹與限制</summary><section id="overviewIntroduction"><h2>專案介紹</h2><div id="overviewFull"></div></section><section id="overviewLimitations"><h2>限制與未確認</h2><div id="coverageNotice" role="status"></div><div id="overviewRisks"></div></section></details><div id="techStack" aria-label="技術棧"></div><div id="versionNotice" role="status"></div></div>
+
+  <div id="appShell" class="app" hidden>
+    <nav id="mainNavigation" class="rail" aria-label="專案導覽">
+      <span class="logo" aria-hidden="true"></span>
+      <button data-screen="map"><svg class="i"><use href="#i-map"/></svg>功能地圖</button>
+      <button data-screen="question" aria-label="問答"><svg class="i"><use href="#i-chat"/></svg>問答<span id="questionStatus"></span></button>
+      <span class="spacer"></span>
+      <button data-screen="privacy"><svg class="i"><use href="#i-shield"/></svg>隱私</button>
+    </nav>
+    <aside id="structurePanel" class="side" aria-label="程式結構" inert>
+      <header><h2>程式結構</h2><small>本機</small><button id="closeStructure" class="iconbtn" aria-label="收合程式結構"><svg class="i"><use href="#i-left"/></svg></button></header>
+      <div class="filters"><button id="allFiles" class="pill">全部</button><button id="changedFiles" class="pill">有變動</button></div>
+      <div id="fileTree" class="tree"></div>
+    </aside>
+    <main class="work" id="appLayout">
+      <header class="bar">
+        <button class="toggle" id="toggleStructure" aria-controls="structurePanel"><svg class="i"><use href="#i-left"/></svg>結構</button>
+        <div id="projectSwitch" class="pj">
+          <button id="projectSwitchButton" aria-label="切換專案" aria-expanded="false" aria-controls="projectSwitchMenu"><strong id="currentProject"></strong> ▾</button>
+          <div id="projectSwitchMenu" hidden>
+            <button id="indexButton" class="btn">檢查更新</button>
+            <details><summary>分析狀態</summary><div id="coverage"></div></details>
+            <button id="leaveButton" class="btn">返回專案選擇</button>
           </div>
-          <div class="map-workspace" id="mapWorkspace"><div class="map-surface">
-          <div class="map-heading"><nav class="breadcrumb" id="breadcrumbs" aria-label="目前位置"></nav><div class="map-actions"><div class="quick-locate"><label class="sr-only" for="quickLocate">快速定位功能或方法</label><input id="quickLocate" type="search" placeholder="搜尋功能、方法或用途" autocomplete="off" aria-controls="locateResults" aria-expanded="false" aria-keyshortcuts="Control+k Meta+k"><div id="locateResults" hidden></div></div><button type="button" id="relationsButton" class="icon-button tertiary-button" aria-label="定位選取節點" title="定位選取節點" disabled><svg aria-hidden="true"><use href="#i-fit"/></svg></button></div></div>
-          <div id="catalogHeading" class="catalog-heading"><div><h2>功能</h2><p id="catalogMeta"></p></div><button type="button" id="toggleCatalogGraph" aria-pressed="false">查看關係圖</button></div>
-          <div class="canvas-heading" id="featureSummary" hidden><h2 id="featureTitle" tabindex="-1"></h2><div id="featureDescription"></div></div>
-          <section id="featureFlow" class="feature-flow" aria-label="功能流程導覽" hidden></section>
-          <section id="impactScope" class="impact-scope" aria-label="回答影響範圍" hidden></section>
-          <section id="featureCatalog" aria-label="功能清單"></section>
-          <details id="implementationGraph" open><summary>實作關係圖</summary>
-          <div class="graph-viewport" id="graphViewport" aria-label="可拖曳探索的功能圖表" tabindex="0">
-            <div id="graphEmpty" class="graph-empty"><svg><use href="#i-folder"/></svg><strong>尚未選擇專案</strong></div><div class="diagram-extent" id="diagramExtent"><div class="diagram" id="diagram"></div></div>
-          </div>
-          <div class="map-footer"><div class="legend" id="graphLegend"></div><div class="zoom-controls"><button type="button" id="zoomOut" aria-label="縮小圖表" title="縮小"><svg><use href="#i-minus"/></svg></button><input id="zoomScale" type="range" min="50" max="200" value="100" aria-label="圖譜縮放比例"><output id="zoomValue" for="zoomScale" aria-live="polite">100%</output><button type="button" id="zoomIn" aria-label="放大圖表" title="放大"><svg><use href="#i-plus"/></svg></button><span class="tool-divider"></span><button type="button" id="fitMap" aria-label="調整圖表大小" title="回到閱讀比例並置中"><svg><use href="#i-fit"/></svg></button></div></div>
-          <section id="impactDetails" class="impact-details" aria-label="影響理由與來源" hidden></section>
-          <details id="supplementaryRelations" hidden></details>
-          </details>
-          </div></div>
-        </section>
+        </div>
+        <span id="projectCommit" class="chip mono"></span>
+        <div class="find quick-locate">
+          <input id="quickLocate" aria-label="搜尋功能、檔案、符號" placeholder="搜尋功能、檔案、符號（本機）" aria-expanded="false" aria-controls="locateResults" autocomplete="off">
+          <kbd>Ctrl K</kbd>
+          <div id="locateResults" hidden></div>
+        </div>
+    <div id="modelControl" class="model-control" hidden>
+      <span class="sr-only" id="modelLabel">模型</span><button type="button" id="modelSelect" aria-label="模型與推理程度" aria-haspopup="menu" aria-expanded="false" aria-controls="modelMenu">Codex 預設 · 預設 ▾</button>
+      <div id="modelMenu" class="model-menu" data-stage="models" hidden>
+        <div class="model-panel"><div class="model-menu-heading">選擇模型</div><div id="modelOptions" role="menu" aria-label="模型"></div><p id="modelHint" class="model-hint"></p></div>
+        <div id="effortPanel" class="effort-panel" hidden><button type="button" id="backToModels">‹ 返回模型</button><div id="effortHeading" class="model-menu-heading">推理程度</div><div id="effortOptions" role="menu" aria-label="推理程度"></div><p class="model-hint">較高程度可能增加等待時間</p></div>
+      </div>
+      <span id="modelFeedback" class="sr-only" role="status" aria-live="polite"></span>
+    </div>
+
+        <button class="toggle" id="toggleDetail" aria-controls="detailPanel">詳情<svg class="i"><use href="#i-right"/></svg></button>
+      </header>
+      <section id="mapPage" class="scroll" aria-label="功能地圖" hidden></section>
+      <section id="privacyPage" class="scroll" aria-label="隱私" hidden></section>
         <section id="questionPage" class="question-page" aria-label="專案問答" hidden>
           <div class="question-heading"><h1>專案問答</h1><button id="questionContext" class="context-label" type="button" title="移除功能脈絡" hidden></button><button id="questionGraph" type="button" class="return-button" hidden>返回關係圖</button><button id="newConversation" type="button" class="icon-button tertiary-button" aria-label="開始新對話" title="開始新對話"><svg aria-hidden="true"><use href="#i-plus"/></svg></button></div>
           <p id="conversationNotice" role="status" hidden></p>
@@ -93,18 +86,14 @@
           <div class="reader-toolbar"><button id="closeReader" type="button" class="return-button">返回閱讀前位置</button><div><button id="readerMode" type="button">顯示原文與行號</button><button id="wrapSource" type="button" aria-pressed="true">自動換行</button></div></div>
           <div class="reader-scroll"><div class="reader-content"><h1 id="sourcePath"></h1><div class="source-version"><span id="sourceCommit"></span><span id="sourceExplanation"></span></div><article id="documentContent"></article><pre id="sourceCode" aria-label="來源程式碼內容"></pre><button type="button" id="nextSource" class="folder-button" hidden>繼續讀取</button></div></div>
         </section>
-      </div>
-    </main>
 
-    <dialog id="detailPanel" class="detail-panel" aria-labelledby="detailTitle" hidden>
-      <div class="detail-top"><div><p id="detailContext"></p><span id="detailKind">節點詳情</span><h2 id="detailTitle"></h2></div><button class="icon-button" id="closeDetail" aria-label="關閉詳情" title="關閉詳情（Esc）" autofocus><svg><use href="#i-close"/></svg></button><button id="askNode" type="button" class="folder-button"><svg><use href="#i-chat"/></svg>詢問此節點</button></div>
-      <div class="detail-body">
-        <p id="nodeStatus" role="status"></p>
-        <section id="descriptionTab" aria-label="功能說明"><p id="detailSummary"></p><div id="nodeExplanation"></div><button id="retryExplanation" type="button" hidden>重試說明</button><div id="relatedCalls"></div><section id="implementationSources"><h3>實作來源</h3><p id="sourcePairingNotice" hidden>這份說明尚未逐步對應來源；以下保留可查閱的來源清單。</p><div id="flowList"></div></section><details id="technicalDetails"><summary>技術細節與來源</summary><p id="detailDescription"></p><button id="viewSource" type="button" class="folder-button">查看來源</button><div class="related-heading"><h3>相關來源</h3><span id="sourceCount"></span></div><div id="sourceList" class="source-list"></div><p id="nodeGeneration" class="feature-generation"></p><div class="detail-bottom"><svg><use href="#i-branch"/></svg><span id="detailCommit"></span></div></details></section>
-      </div>
-    </dialog>
+    </main>
+    <aside id="detailPanel" class="detail" aria-label="詳情" inert>
+      <header class="top"><h2>詳情</h2><button class="iconbtn" id="closeDetail" aria-label="關閉詳情" title="關閉詳情（Esc）"><svg class="i"><use href="#i-close"/></svg></button></header>
+      <div class="body detail-body"></div>
+    </aside>
   </div>
-  </div>
+  <div id="statusLine" class="status-line" role="status" aria-live="polite"><span id="statusMessage">正在開啟工作區</span><span id="elapsed"></span></div>
   <div id="answerNotification" class="answer-notification" role="status" aria-live="polite" hidden><button type="button">回答已完成・查看回答</button></div>
 </body>
 </html>

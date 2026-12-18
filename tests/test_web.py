@@ -10,6 +10,7 @@ import pytest
 from app.agent.session import SendingNotConfirmed
 from app.agent.validation import CandidateValidationError
 from app.storage import Storage
+from app.settings import resolve_send_limit
 from app.workspace.project import WebProject
 from tests.support.fake_backend import Backend
 from app.workspace.coordinator import Workspace
@@ -27,13 +28,13 @@ def test_only_product_modules_are_served():
         with pytest.raises(HTTPError) as error:
             urlopen(request)
         assert error.value.code == 404
-        for module in ('api', 'dom', 'formatting', 'project', 'graph', 'details', 'source', 'chat',
-                       'models', 'graph-data'):
+        for module in ('api', 'dom', 'formatting', 'project', 'source', 'chat', 'models', 'graph-data',
+                       'layers', 'flow-graph', 'map-view', 'detail-panel', 'structure-panel', 'privacy-view', 'consent'):
             with urlopen(base + '/modules/' + module + '.js') as response:
                 assert response.headers['Content-Type'].startswith('text/javascript')
                 assert 'export ' in response.read().decode('utf-8')
         for path in ('/modules/', '/modules/../app.js', '/modules/%2e%2e/spec.md', '/modules/unknown.js',
-                     '/modules/preparation.js', '/spec.md', '/app/workspace/http.py'):
+                     '/modules/graph.js', '/modules/details.js', '/modules/preparation.js', '/spec.md', '/app/workspace/http.py'):
             with pytest.raises(HTTPError) as error:
                 urlopen(base + path)
             assert error.value.code == 404
@@ -65,6 +66,10 @@ def test_unconfirmed_project_keeps_local_work_and_restores_consent(repository):
                 project.dispatch({'action': 'consent', **payload})
         local = project.dispatch({'action': 'index'})['project']
         assert local['commit'] == sha and local['overview'] is None
+        assert local['sending_confirmed_at'] is None
+        assert local['request_source_chars'] == resolve_send_limit()
+        history = project.dispatch(dict(action='source', path='service.py', commit=sha, start=1, end=2, history='1'))
+        assert history['segments'][0]['commit'] == sha
         assert local['map'] == {'status': 'missing', 'commit': None, 'changed_features': []}
         assert not local['needs_index']
         with pytest.raises(SendingNotConfirmed):
@@ -83,7 +88,8 @@ def test_unconfirmed_project_keeps_local_work_and_restores_consent(repository):
         assert project.dispatch({**explain, 'node': cached[0]['node']})['answer'] == cached[0]['answer']
         assert project.dispatch({'action': 'disclosures'})['disclosures']['total'] == 0
         assert backend.calls == []
-        assert project.dispatch(dict(action='consent', accepted=True))['project']['sending_confirmed'] is True
+        confirmed = project.dispatch(dict(action='consent', accepted=True))['project']
+        assert confirmed['sending_confirmed'] is True and confirmed['sending_confirmed_at']
         overview = project.dispatch({'action': 'map'})['project']['overview']
         assert overview['sent']['items'] == [dict(kind='read', path='service.py', start=1, end=2)]
         answer = project.dispatch(explain)['answer']

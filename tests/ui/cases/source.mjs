@@ -1,13 +1,13 @@
 import { test, expect } from '../runtime.mjs';
-import { generateIfMissing, projectAction, mockNodeExplanations, indexedProject, expandGroups, openEvidenceParents, openFeatureReading } from '../helpers.mjs';
+import { generateIfMissing, projectAction, indexedProject, openEvidenceParents, openFeatureReading } from '../helpers.mjs';
 
 test('P19 paired claim previews exact committed lines and returns from full source', async ({ page }) => {
   await page.goto('/');
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await openFeatureReading(page, 'Batch status');
-  await generateIfMissing(page, '#featureFlow');
-  const citation = page.locator('#featureFlow .claim-evidence').first();
+  await generateIfMissing(page, '#detailPanel');
+  const citation = page.locator('#featureDescription .claim-evidence').first();
   await openEvidenceParents(citation);
   await citation.locator('summary').click();
   await expect(citation.locator('.evidence-excerpt')).toContainText('return');
@@ -21,102 +21,21 @@ test('P19 paired claim previews exact committed lines and returns from full sour
   await expect(full).toBeFocused();
 });
 
-test('P20 mismatched excerpt stays unreadable and technology versions remain distinct', async ({ page }) => {
+test('P20 mismatched excerpt stays unreadable', async ({ page }) => {
   const project = await indexedProject(page);
   project.overview.claims = [{ text: '技術棧／前端：Vue 2、vue 3、VUE 3、Postgres 15、PostgreSQL 15、PostgreSQL 16、TypeScript、typescript', status: 'Verified', evidence: [{ path:'README.md',start:1,end:2 }] }];
   await page.route('**/api/project', route => route.fulfill({ json:{ project } }));
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout:90000 });
-  await page.locator('#toggleOverview').click();
-  await expect(page.locator('#techStack .badge-name')).toHaveText(['Vue 2','Vue 3','PostgreSQL 15','PostgreSQL 16','typescript']);
   await openFeatureReading(page, 'Batch status');
-  await generateIfMissing(page, '#featureFlow');
+  await generateIfMissing(page, '#detailPanel');
   await page.route('**/api/source?*', route => route.fulfill({ json:{ commit:'wrong',path:'service.py',start:1,end:2,text:'WRONG VERSION' } }));
-  const citation = page.locator('#featureFlow .claim-evidence').first();
+  const citation = page.locator('#featureDescription .claim-evidence').first();
   await openEvidenceParents(citation);
   await citation.locator('summary').click();
   await expect(citation).toContainText('來源版本或位置不符');
   await expect(citation.locator('.evidence-excerpt')).toHaveCount(0);
   await expect(citation).not.toContainText('WRONG VERSION');
-});
-
-test('D01 D02 D05 D10 plus opens a wide dialog without losing the extended map or source position', async ({ page }, info) => {
-  await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
-  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  let explanations = 0;
-  page.on('request', request => { if (request.url().endsWith('/api/explain')) explanations++; });
-  await page.getByRole('button', { name: 'Batch status', exact: true }).click();
-  await expect(page.locator('#detailPanel')).toBeHidden();
-  expect(explanations).toBe(0);
-  await expandGroups(page);
-  await page.locator('#zoomScale').fill('125');
-  const plus = page.getByRole('button', { name: '查看 batch_status 說明', exact: true });
-  await plus.scrollIntoViewIfNeeded();
-  const before = await page.evaluate(() => ({ y: scrollY, x: document.querySelector('#graphViewport').scrollLeft }));
-  await plus.click();
-  const dialog = page.getByRole('dialog', { name: 'batch_status', exact: true });
-  await expect(dialog).toBeVisible();
-  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
-  expect((await dialog.boundingBox()).width).toBeGreaterThan(900);
-  expect(await dialog.evaluate(n => n.contains(document.activeElement))).toBe(true);
-  expect(explanations).toBe(0);
-  await generateIfMissing(page, '#detailPanel');
-  await expect(page.locator('#nodeExplanation')).toContainText('處理流程');
-  await page.locator('#technicalDetails > summary').click();
-  await page.locator('.detail-body').evaluate(n => n.scrollTop = n.scrollHeight);
-  const reading = await page.locator('.detail-body').evaluate(n => n.scrollTop);
-  await page.locator('#viewSource').click();
-  await expect(page.locator('#detailPanel')).toBeHidden();
-  await expect(page.locator('#sourceCode .highlight')).toHaveAttribute('data-line', '1');
-  await page.locator('#closeReader').click();
-  await expect(dialog).toBeVisible();
-  expect(await page.locator('.detail-body').evaluate(n => n.scrollTop)).toBe(reading);
-  await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
-  await expect(plus).toBeFocused();
-  await expect(page.locator('#zoomValue')).toHaveText('125%');
-  expect(await page.evaluate(() => ({ y: scrollY, x: document.querySelector('#graphViewport').scrollLeft }))).toEqual(before);
-  expect(await page.locator('#graphViewport').evaluate(n => n.scrollHeight <= n.clientHeight + 1)).toBe(true);
-  expect(await page.evaluate(() => document.documentElement.scrollHeight > innerHeight)).toBe(true);
-  await page.screenshot({ path: info.outputPath('extended-map.png'), fullPage: true });
-});
-
-test('D03 D04 D11 long explanations keep flow, limits and exact source references readable', async ({ page }, info) => {
-  await page.goto('/');
-  if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
-  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  const { project } = await (await page.request.get('/api/project')).json();
-  const evidence = { path: 'service.py', start: 1, end: 2 };
-  await mockNodeExplanations(page, route => route.fulfill({ json: { answer: route.request().postDataJSON().node === project.nodes.find(n => n.type === 'File' && n.path === 'service.py').id ? { ...project.overview, claims: [], reading: undefined, summary: '既有檔案說明。', evidence: [], risks: [] } : { ...project.overview, claims: [], reading: undefined,
-    summary: '**這個方法是什麼**\n取得固定批次狀態。\n\n**資料輸入**\n無輸入參數。\n\n**資料輸出**\n回傳 ready 字串。\n\n**處理流程**\n1. 進入方法。\n2. 回傳固定狀態，來源 `service.py:1–2`。\n3. 再確認（service.py:1-2）；未查證的 other/service.py:1-2 保留原文。\n\n' + '完整說明內容，不截斷來源與條件。'.repeat(120),
-    evidence: [evidence, evidence], risks: ['未確認外部服務；此限制必須直接可見。'] } } }));
-  await page.reload();
-  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  await page.getByRole('button', { name: 'Batch status', exact: true }).click(); await expandGroups(page);
-  await page.getByRole('button', { name: '查看 batch_status 說明', exact: true }).click();
-  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
-  await expect(page.locator('#nodeExplanation .method-contract')).not.toHaveAttribute('open', '');
-  await page.locator('#nodeExplanation .method-contract > summary').click();
-  await expect(page.locator('#nodeExplanation').getByRole('heading', { name: '處理流程', exact: true })).toBeVisible();
-  await expect(page.locator('#nodeExplanation')).toContainText('完整說明內容，不截斷來源與條件。'.repeat(120));
-  await expect(page.locator('#detailContext')).toContainText('Batch status');
-  await expect(page.locator('#nodeExplanation').getByRole('button', { name: 'service.py:1–2', exact: true })).toHaveCount(2);
-  await expect(page.locator('#flowList').getByRole('button', { name: 'service.py:1–2', exact: true })).toHaveCount(0);
-  await expect(page.locator('#sourcePairingNotice')).toBeHidden();
-  await expect(page.locator('#nodeExplanation')).toContainText('other/service.py:1-2');
-  await page.locator('.detail-body').evaluate(n => n.scrollTop = n.scrollHeight);
-  await expect(page.locator('#nodeExplanation')).toContainText('未確認外部服務');
-  expect(await page.locator('#nodeExplanation').evaluate(n => n.scrollWidth <= n.clientWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath('long-explanation.png') });
-  await page.keyboard.press('Escape');
-  // Earlier cached prose may lack structured sections; it must remain readable without invented fields.
-  await page.getByRole('button', { name: '查看 service.py 說明', exact: true }).click();
-  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
-  await expect(page.locator('#nodeExplanation')).toHaveText('既有檔案說明。');
-  await expect(page.locator('#nodeExplanation')).not.toContainText('資料輸入');
-  await expect(page.locator('#sourcePairingNotice')).toBeVisible();
-  await expect(page.locator('#sourcePairingNotice')).toContainText('尚未逐步對應來源');
 });
 
 test('T07 R05 R10 R11 R12 R13 source, cache, cancellation and timing regression', async ({ page }, info) => {
@@ -125,16 +44,10 @@ test('T07 R05 R10 R11 R12 R13 source, cache, cancellation and timing regression'
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: '分類圖表', exact: true }).click();
-  await expect(page.locator('#featureDescription')).toContainText('文件支持，實作未確認');
-  await expect(page.locator('#detailPanel')).toBeHidden();
-  await expect(page.locator('.graph-node.file')).toHaveCount(1);
-  await expect(page.locator('.graph-node.method')).toHaveCount(0);
-  await expect(page.locator('.connections .inferred')).toHaveCount(1);
-  await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: '查看 README.md 說明', exact: true }).click();
-  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
-  await page.locator('#technicalDetails > summary').click();
-  await page.getByRole('button', { name: '查看來源', exact: true }).click();
+  await expect(page.locator('#featureFlow')).toContainText('文件支持，實作未確認');
+  await page.locator('#toggleStructure').click();
+  await page.locator('.tree .file').filter({ hasText: 'README.md' }).click();
+  await page.locator('#viewSource').click();
   await expect(page.locator('#documentContent h1')).toHaveText('批次查詢說明');
   while (await page.locator('#nextSource').isVisible()) {
     await page.locator('#nextSource').click();
@@ -145,8 +58,7 @@ test('T07 R05 R10 R11 R12 R13 source, cache, cancellation and timing regression'
   expect(await page.locator('#documentContent').evaluate(n => n.scrollWidth <= n.clientWidth + 1)).toBe(true);
   await page.screenshot({ path: info.outputPath('document.png'), fullPage: true });
   await page.locator('#closeReader').click();
-  await expect(page.getByRole('dialog', { name: 'README.md' })).toBeVisible();
-  await expect(page.locator('#technicalDetails')).toHaveAttribute('open', '');
+  await expect(page.locator('#detailTitle')).toHaveText('README.md');
   await page.keyboard.press('Escape');
   const commit = await page.locator('#projectCommit').textContent();
   await projectAction(page, '#leaveButton');
@@ -156,17 +68,15 @@ test('T07 R05 R10 R11 R12 R13 source, cache, cancellation and timing regression'
   await expect(page.locator('#projectCommit')).toHaveText(commit);
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
   expect(indexes).toBe(0); await expect(page.locator('.agent-answer')).toHaveCount(0);
-  await page.locator('#analysisDetails summary').first().click();
+  await page.locator('#projectSwitchButton').click();
   await page.locator('#indexButton').click(); await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  expect(indexes).toBe(1); await expect(page.locator('.graph-node.feature')).toHaveCount(9);
-  await page.locator('#analysisDetails summary').first().click();
-  page.once('dialog', dialog => dialog.accept());
+  expect(indexes).toBe(1); await expect(page.locator('.fname')).toHaveCount(9);
   const rebuilding = page.waitForRequest('**/api/map');
   await page.getByRole('button', { name: '重新建立功能地圖', exact: true }).click();
   expect((await rebuilding).postDataJSON().rebuild).toBe(true);
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   expect(indexes).toBe(1);
-  await expect(page.locator('.graph-node.feature')).toHaveCount(9);
+  await expect(page.locator('.fname')).toHaveCount(9);
   await page.route('**/api/select-folder', route => route.fulfill({ json: { cancelled: true } }));
   await projectAction(page, '#folderButton'); await expect(page.locator('#projectCommit')).toHaveText(commit);
   await page.unroute('**/api/select-folder');

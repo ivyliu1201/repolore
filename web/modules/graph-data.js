@@ -1,42 +1,4 @@
 // Pure graph projections: preserve evidence and never mutate the indexed graph.
-import { edgeNames, nodeTypeLabel } from './dom.js';
-
-export function nodeRelations(id, edges, nodes) {
-  const groups = new Map();
-  function add(direction, edge, target) {
-    const verified = edge.status === 'Verified' && (edge.type !== 'CALLS' || edge.path && Number.isInteger(edge.line) && edge.line > 0);
-    const label = direction + (verified ? '' : '（待確認）');
-    if (!groups.has(label)) groups.set(label, new Map());
-    groups.get(label).set(target.id, target);
-  }
-  for (const edge of edges) {
-    if (edge.source !== id && edge.target !== id) continue;
-    if (!['CALLS','IMPORTS','HANDLES','READS','WRITES','TESTS'].includes(edge.type)) continue;
-    const outgoing = edge.source === id;
-    const target = nodes.get(outgoing ? edge.target : edge.source);
-    if (!target) continue;
-    const direction = edge.type === 'CALLS' ? (outgoing ? '它呼叫誰' : '誰呼叫它') : (outgoing ? '' : '被') + edgeNames[edge.type];
-    add(direction, edge, target);
-    if (edge.type === 'CALLS' && edge.source === edge.target) add('誰呼叫它', edge, target);
-  }
-  return groups;
-}
-
-export function featurePreview(description = '') {
-  if (!description) return '';
-  // Older descriptions attach examples and the screen evidence in one clause.
-  const boundary = description.indexOf('；');
-  if (boundary > 0) {
-    const scope = description.slice(boundary + 1);
-    if (/(?:為文件支持，畫面實作未確認|後端行為已確認，畫面操作未確認)[。.]?$/.test(scope)
-      && !/均為|皆為|[。；].+/.test(scope)) return description.slice(0, boundary) + '。畫面實作待確認。';
-  }
-  // Keep qualifications attached to a long introduction; details retain the full text.
-  if (description.length <= 90) return description;
-  const [purpose, ...rest] = description.split(/(?<=[。！？])\s*|(?<=[.!?])\s+/u);
-  const limits = rest.filter(sentence => /未|僅|限|只有|必須|需要|無法|不會|失敗|除非|前提|待確認|待查證|\b(?:only|unless|requires?|cannot|unverified|not)\b/i.test(sentence));
-  return [purpose, ...limits].join(/[a-z][.!?]$/i.test(purpose) ? ' ' : '');
-}
 
 // Reuse only the current explanation's supported purpose; otherwise keep the
 // indexed description and make a missing purpose explicit.
@@ -82,16 +44,6 @@ export function nodePreview(node, answer, commit) {
   return useful(description) ? compact(description) : '用途尚待確認，點開查看來源與說明。';
 }
 
-export function groupRelations(edges, reason) {
-  const groups = new Map();
-  for (const edge of edges) {
-    const key = JSON.stringify([edge.source, edge.target, edge.type, edge.status, edge.path, edge.line, edge.commit, reason(edge)]);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(edge);
-  }
-  return [...groups.values()];
-}
-
 export function answerMethods(answer, project, nodes) {
   if (!project || answer.commit !== project.commit) return [];
   const claims = answer.reading?.claims || answer.claims || [];
@@ -109,48 +61,6 @@ export function answerMethods(answer, project, nodes) {
     }
   }
   return [...found.values()];
-}
-
-export function featureGraph(feature, { files, nodes, edges: actual, flow, located }) {
-  const seeds = new Set(files.map(node => node.id));
-  if (!flow.length) for (const edge of actual) if (edge.type === 'IMPLEMENTS' && edge.target === feature.id) seeds.add(edge.source);
-  const spans = flow.length ? flow.flatMap(c => c.evidence) : feature.evidence || [];
-  for (const node of nodes.values()) if (['Symbol', 'API', 'DataModel'].includes(node.type) &&
-    spans.some(e => e.path === node.path && node.line <= e.end && node.end_line >= e.start)) seeds.add(node.id);
-  if (located && nodes.has(located)) seeds.add(located);
-  const related = actual.filter(edge => !['CONTAINS', 'IMPLEMENTS'].includes(edge.type) && (seeds.has(edge.source) || seeds.has(edge.target)));
-  const reason = edge => {
-    if (edge.type === 'TESTS' || [edge.source, edge.target].some(id => nodes.get(id)?.type === 'Test')) return '測試關係';
-    if (edge.type === 'IMPORTS') return '一般匯入';
-    if (edge.status !== 'Verified') return '未查證';
-    if (!edge.path || !Number.isInteger(edge.line) || edge.line < 1) return '缺少來源位置';
-    if (!['CALLS', 'HANDLES', 'READS', 'WRITES'].includes(edge.type)) return '補充關係';
-    if (![edge.source, edge.target].every(id => nodes.has(id))) return '缺少端點';
-    return '';
-  };
-  const edges = related.filter(edge => !reason(edge)), extra = related.filter(edge => reason(edge));
-  const ids = new Set([...seeds].filter(id => nodes.get(id)?.type !== 'Test'));
-  for (const edge of edges) { ids.add(edge.source); ids.add(edge.target); }
-  const children = [...ids].map(id => nodes.get(id)).filter(node => node && node.type !== 'Feature');
-  const groups = new Map();
-  function addMember(node, primary) {
-    const name = node.type === 'File' ? /\.(md|markdown|txt|rst)$/i.test(node.path) ? '文件' : '原始碼檔案' : nodeTypeLabel(node);
-    if (!groups.has(name)) groups.set(name, { id: '@group:' + feature.id + ':' + name, name, members: [], primaryCount: 0 });
-    const group = groups.get(name);
-    group.members.push(node);
-    if (primary) group.primaryCount++;
-  }
-  for (const node of children) addMember(node, true);
-  // Secondary members stay behind their own kind's disclosure.
-  for (const node of nodes.values()) if (flow.length && !ids.has(node.id) && ['Symbol', 'API', 'DataModel'].includes(node.type) &&
-    (feature.evidence || []).some(e => e.path === node.path && node.line <= e.end && node.end_line >= e.start)) {
-    addMember(node, false);
-  }
-  const fullIds = new Set([...groups.values()].flatMap(g => g.members.map(n => n.id)));
-  const fullEdges = actual.filter(edge => !['CONTAINS', 'IMPLEMENTS'].includes(edge.type) && fullIds.has(edge.source) && fullIds.has(edge.target));
-  const supplementary = [...new Set([...extra, ...fullEdges.filter(edge => reason(edge))])];
-  const confirmed = fullEdges.filter(edge => !reason(edge));
-  return { children, edges: confirmed, extra: supplementary, reason, seeds, groups: [...groups.values()], dense: children.length > 10 };
 }
 
 export function impactItems(answer, project, nodes) {

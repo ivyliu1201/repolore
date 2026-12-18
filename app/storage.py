@@ -72,9 +72,12 @@ class Storage:
         self.connection.close()
 
     def sending_confirmed(self, root):
-        return self.connection.execute(
-            'SELECT 1 FROM project_settings WHERE root=? AND sending_confirmed_at IS NOT NULL',
-            (root,)).fetchone() is not None
+        return self.sending_confirmed_at(root) is not None
+
+    def sending_confirmed_at(self, root):
+        row = self.connection.execute(
+            'SELECT sending_confirmed_at FROM project_settings WHERE root=?', (root,)).fetchone()
+        return row[0] if row else None
 
     def confirm_sending(self, root):
         with self.connection:
@@ -231,4 +234,3 @@ class Storage:
                     if len(result) >= min(limit, 50):
                         break
         return result
-

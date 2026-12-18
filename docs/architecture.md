@@ -47,7 +47,8 @@ HTTP 層驗證 loopback 來源並轉換請求。協調器依專案工作階段�
 | 模型限制與輸出品質 | `app/agent/runtime_policy.py` 強制唯讀與工具範圍；`schema.py` 定義格式；`validation.py` 驗證 commit、來源、既有候選與建議新增項目的接入位置，合併回報修改規劃錯誤。`prompts/system.md` 管共用指令，`prompts/tasks/` 管各任務；`prompt_loader.py` 只載入產品允許的名稱。 | `tests/test_runtime_policy.py`、`tests/test_agent.py` |
 | 節點說明與知識重用 | `app/agent/explanations.py` 產生節點提示、規則與衍生說明，並驗證來源。`app/workspace/cache.py` 驗證依賴指紋與原子保存，`knowledge.py` 依本題選取同版摘要。 | `tests/test_explanations.py`、`tests/test_knowledge.py` |
 | 儲存、進度與效能 | `app/questions.py` 共用問題驗證與訊息 ID 比對，`app/storage.py` 管 SQLite 快照／FTS／會話／訊息，`app/agent/progress.py` 對應單題暫存進度，`telemetry.py` 記錄階段耗時與實際數量。 | `tests/test_storage.py`、`tests/test_conversations.py`、`tests/test_performance.py` |
-| 畫面與操作 | `web/app.js` 管跨頁狀態、事件與焦點，`runModelWork` 在送出類操作前以 `window.confirm` 顯示送出告知與本次說明（排除規則與累計送出紀錄目前只有 `/api/exclusions`、`/api/disclosures`，沒有畫面）；`web/modules/` 依問答、說明、圖譜、來源、模型選擇拆分。`graph-data.js` 依宣告種類分組並整理已查證的呼叫方向。`graph.js` 在選取卡片顯示呼叫端與對象，`details.js` 提供完整清單、載入快取並處理使用者要求的單一節點說明與更新。 | `tests/ui/frontend.spec.mjs` 與 `tests/ui/cases/` |
+| 畫面與操作 | `web/app.js` 管跨頁狀態、開關面板與焦點。`web/modules/project.js` 套用快照與處理本機搜尋，`layers.js` 將實作關係投影為分層表，`map-view.js` 與 `structure-panel.js` 共用變動路徑。`detail-panel.js` 組合 `flow-graph.js` 的 SVG、說明快取及 `source.js` 的來源閱讀器。 | `tests/ui/frontend.spec.mjs` 與 `tests/ui/cases/` |
+| 送出與隱私畫面 | `web/app.js` 的 `runModelWork` 統一處理地圖、說明與 `chat.js` 的送出。首次送出由 `consent.js` 顯示專案的 `request_source_chars`，確認成功後才執行原操作。`privacy-view.js` 組合 `sending_confirmed_at`、目錄比例、送出紀錄與完整排除清單。 | `tests/ui/cases/shell.mjs`、`tests/ui/cases/chat.mjs` |
 
 ## 邊界與資料擁有者
 
@@ -58,7 +59,7 @@ HTTP 層驗證 loopback 來源並轉換請求。協調器依專案工作階段�
 - **對話與說明。** 同一專案有一個目前會話，先保存問題，再執行模型。工作階段建立成功時保存 thread ID，驗證後才保存答案。一般概述與說明在隔離環境執行，開新對話重置 thread 與證據紀錄，保留索引和歷史。唯讀查詢不建立專案物件，也不改寫 pending 訊息。專案切換以 session ID 隔離過期請求與回應。
 - **送出關口。** `AgentSession.ask` 與 `build_map` 在呼叫模型前檢查專案已同意送出，未同意即拋出 `SendingNotConfirmed`，本機索引與瀏覽不受影響。網頁經 `POST /api/consent` 保存同意，CLI 用 `--accept-sending`。每次模型請求開始時寫入一筆 `turn` 收據設定上限；結束時不論成功或失敗，都把該次收據寫入 `disclosures`。清除紀錄走獨立的 `POST /api/disclosures/clear`。
 - **索引與快取。** 功能地圖（概述）只在使用者按「建立／更新功能地圖」或 CLI `map` 時由模型建立，載入專案與建立索引都不呼叫模型。載入專案時，`POST /api/explanations` 只讀已索引版本，依序重新驗證可沿用的說明、補規則與衍生說明，再回傳快取與待處理節點。使用者按「產生說明」或更新時，`POST /api/explain` 才可呼叫模型。兩者都不改寫圖譜。SQLite 保存結構與歷史，專案外的 JSON 保存相容概述與說明。已驗證知識可作為新題定位起點，不能充當新題已讀來源。原生版以正規化專案路徑隔離資料庫；同專案同時只允許一個原生 worker 持鎖。
-- **呈現與資料。** 前端在目前工作階段與固定 commit 內合併相同來源請求；失敗不進快取、切專案清除。UI 儲存閱讀定位與草稿，完整來源及答案由後端取得。圖譜投影、關係分組與影響標示只改變顯示，不回寫節點或邊。
+- **呈現與資料。** 前端在目前工作階段與固定 commit 內合併相同來源請求；失敗不進快取、切專案清除。UI 儲存閱讀定位與草稿。節點的最近修改由 `GET /api/source` 加上 `history=1` 取得固定片段的 Git blame，沿用來源排除與遮蔽。跨版本重新查證的說明以 `generated_commit` 保留生成版本，引用仍指向重新查證的版本。圖譜投影、關係分組與影響標示只改變顯示，不回寫節點或邊。
 - **模組入口。** 保留 `python -m app.main`、`python -m app.web`、`python -m app.tools` 與 `python -m app.web_worker`。Docker 啟動時由主機與 worker 共用 `app/build_info.py` 計算原始碼指紋，通過比對才建立專案。
 
 公開行為、欄位、時間門檻與驗收集中於[產品規格](../spec.md)。本機開發、驗收命令與實測限制見[開發指南](development.md)及[驗證紀錄](verification.md)。

@@ -48,13 +48,9 @@ test('PM03 method reading and answer followups preserve explicit context without
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.locator('#quickLocate').fill('batch_status');
   await page.locator('#locateResults button').first().click();
-  await page.locator('.graph-node.selected .node-explain').click();
-  await expect(page.locator('#detailNextQuestions')).toContainText('哪些呼叫端與測試需要一併確認');
-  await expect(page.locator('#detailNextQuestions')).not.toContainText('輸入、輸出與主要流程');
-  await expect(page.locator('#detailNextQuestions')).toContainText('在哪些條件下會失敗');
-  await expect(page.locator('#detailNextQuestions')).not.toContainText('服務誰');
-  await page.locator('#detailNextQuestions > summary').click();
-  await page.locator('#detailNextQuestions .detail-question').first().click();
+  await page.locator('#askNode').click();
+  await expect(page.locator('.suggested-question').first()).toContainText('哪些呼叫端與測試需要一併確認');
+  await page.locator('.suggested-question').first().click();
   await expect(page.locator('.suggested-question')).toHaveCount(3);
   await expect(page.locator('.suggested-question').last()).toContainText('失敗');
   await page.locator('#questionInput').press('Enter');

@@ -11,6 +11,8 @@ from app.agent.progress import question_progress
 
 def read_source(repository, database, request):
     source = SourceTools(repository, database, request['commit'])
+    if request.get('history') == '1':
+        return source.blame(request['path'], int(request.get('start', 1)), int(request.get('end', 1)))
     result = source.read_source(request['path'], int(request.get('start', 1)), int(request.get('end', 100)))
     return {**result, 'total_lines': source.snapshot['files'][request['path']]['line_count']}
 
@@ -73,4 +75,3 @@ def read_conversation(repository, database):
         return {'conversation': {**conversation, 'messages': messages, 'resume_error': None}}
     finally:
         connection.close()
-

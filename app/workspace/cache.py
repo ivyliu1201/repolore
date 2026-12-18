@@ -109,6 +109,8 @@ class ExplanationCache:
     def cached_answers(self, revision):
         return [{'node': node, 'answer': record['answer'], 'model': record['model'],
                  'reasoning_effort': record['reasoning_effort'],
+                 **({'generated_commit': record['metadata']['generated_commit']}
+                    if 'generated_commit' in (record['metadata'] or {}) else {}),
                  'provenance': (record['metadata'] or {}).get('provenance', 'model')}
                 for (commit, node), record in self.records.items() if commit == revision]
 
@@ -140,10 +142,10 @@ class ExplanationCache:
                     if checked['errors']:
                         continue
                     result = answer_result(checked['answers'][0]['answer'], node_prompt(node), source.snapshot)
+                    expected['generated_commit'] = metadata.get('generated_commit', commit)
                     reused.append({'node': node_id, 'answer': result, 'model': record['model'],
                                    'reasoning_effort': record['reasoning_effort'], 'metadata': expected})
                     break
                 except (ValueError, KeyError):
                     continue
         return reused
-

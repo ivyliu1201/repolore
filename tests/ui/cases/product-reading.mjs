@@ -1,34 +1,5 @@
 import { test, expect } from '../runtime.mjs';
-import { indexedProject, mockNodeExplanations } from '../helpers.mjs';
-
-test('R01 feature has one reading surface with sources and refresh', async ({ page }) => {
-  const project = await indexedProject(page), feature = project.nodes.find(n => n.type === 'Feature');
-  const evidence = [{ path: 'service.py', start: 1, end: 2 }];
-  const claims = [{ text: '流程／查詢後回傳目前狀態。', status: 'Verified', kind: 'code', flow: true, evidence }];
-  await mockNodeExplanations(page, route => route.fulfill({ json: { answer: { commit: project.commit, summary: '讀取批次狀態。', claims, reading: { version: 1, claims }, evidence, risks: [] } } }));
-  await page.goto('/');
-  await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
-  await page.getByRole('button', { name: feature.name, exact: true }).click();
-  await expect(page.locator('#featureFlow > ol > li')).toHaveCount(1);
-  await expect(page.getByRole('button', { name: '完整節點資料', exact: true })).toHaveCount(0);
-  await expect(page.locator('#featureFlow .flow-refresh')).toBeVisible();
-  await expect(page.locator('#diagram .graph-node.root')).toHaveCount(0);
-  await page.locator('#featureFlow > ol > li details > summary').click();
-  await expect(page.locator('#featureFlow .evidence-button').first()).toBeVisible();
-  await page.locator('.node-explain[data-explain="' + feature.id + '"]').click();
-  await expect(page.locator('#detailPanel')).toBeHidden();
-  await expect(page.locator('#featureFlow > ol > li')).toHaveCount(1);
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event('pagehide'));
-    const saved = JSON.parse(sessionStorage.getItem('pua-reading'));
-    saved.panelOpen = true; // A saved position from the previous feature-dialog UI.
-    sessionStorage.setItem('pua-reading', JSON.stringify(saved));
-  });
-  await page.reload();
-  await expect(page.locator('#featureTitle')).toHaveText(feature.name);
-  await expect(page.locator('#detailPanel')).toBeHidden();
-  await expect(page.locator('#featureFlow > ol > li')).toHaveCount(1);
-});
+import { indexedProject } from '../helpers.mjs';
 
 test('R03 known claim labels become readable headings without altering sources', async ({ page }) => {
   await indexedProject(page); await page.goto('/');
@@ -44,19 +15,6 @@ test('R03 known claim labels become readable headings without altering sources',
   await expect(page.locator('#reading-fixture')).not.toContainText('生效條件／');
   await expect(page.locator('#reading-fixture')).toContainText('/api/test 不應被當作標題');
   await expect(page.locator('#reading-fixture [data-evidence="pinned:service.py:1:2"]')).toHaveCount(5);
-});
-
-test('R06 common toolbar actions have named icons', async ({ page }) => {
-  const project = await indexedProject(page); await page.goto('/');
-  await page.getByRole('button', { name: project.nodes.find(node => node.type === 'Feature').name, exact: true }).click();
-  const button = page.getByRole('button', { name: '定位選取節點', exact: true });
-  await expect(button.locator('svg')).toHaveCount(1);
-  await page.getByRole('button', { name: '問答', exact: true }).click();
-  await expect(page.getByRole('button', { name: '開始新對話', exact: true }).locator('svg')).toHaveCount(1);
-  expect(await page.evaluate(async () => {
-    const { nodeTypeLabel } = await import('/modules/dom.js');
-    return [{type:'Symbol',kind:'class'}, {type:'Symbol',kind:'method'}, {type:'Symbol'}].map(nodeTypeLabel);
-  })).toEqual(['類別', '方法', '種類未辨識']);
 });
 
 test('R03 adjacent semantic claims share a heading while preserving order and source pairs', async ({ page }) => {

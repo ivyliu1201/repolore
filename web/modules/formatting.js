@@ -85,7 +85,6 @@ export function readingClaims(answer) {
   return [...grouped.values()];
 }
 export function flowText(text) { return text.replace(/^流程／/, '').replace(/^\s*[0-9０-９]+(?:[.．](?![0-9０-９])|[、)）])\s*/, ''); }
-export function summaryHasFlow(summary) { return /(?:\*\*|#{1,6}\s*)[^\n]*流程|^\s*\d+[.、]\s+/m.test(summary); }
 export function summaryStatements(summary = '') {
   return new Set([summary.trim(), ...summary.split(/\n|(?<=[。！？])\s*/u).map(line => line.trim())]);
 }
@@ -278,6 +277,16 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     const evidence = uniqueEvidence([...(answer.evidence || []), ...claims.flatMap(claim => claim.evidence || []), ...(answer.candidates || []).flatMap(item => item.evidence || [])]);
     evidence.filter(item => !citations.has([answer.commit, item.path, item.start, item.end].join(':')))
       .forEach(item => details.append(evidenceButton(item, answer.commit))); container.append(details);
+    if (answer.sent) {
+      const sent = textElement('details', '', 'sent-list');
+      sent.append(textElement('summary', '讀取 ' + answer.sent.items.length + ' 項 · ' + (answer.sent.chars ?? '—') + ' 字元'));
+      for (const item of answer.sent.items) {
+        const range = item.start ? ':' + item.start + '–' + item.end : item.line ? ':' + item.line : '';
+        sent.append(textElement('p', [item.tool || item.kind, item.path && item.path + range, item.target, item.calls && item.calls + ' 次']
+          .filter(Boolean).join(' · ')));
+      }
+      container.append(sent);
+    }
   }
   return { evidenceButton, renderAnswer, renderClaim };
 }
