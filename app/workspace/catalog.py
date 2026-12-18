@@ -3,19 +3,12 @@ from functools import partial
 import json
 
 from app.agent.prompt_loader import load_prompt
+from app.agent.session import SendingNotConfirmed
+from app.feature_map import OVERVIEW_READING_VERSION, changed_features, evidence_sources, map_status, needs_reading_update
 from app.graph import add_features
 from app.indexer import index_repository, snapshot_current, status_summary
 from app.source_policy import ExclusionPolicy
 from app.storage import Storage
-
-
-# Overview copy can evolve without invalidating individual node explanations.
-OVERVIEW_READING_VERSION = 4
-
-
-def needs_reading_update(overview):
-    version = (overview or {}).get('product_reading_version')
-    return overview is not None and (type(version) is not int or version < OVERVIEW_READING_VERSION)
 
 
 def preserve_feature_catalog(answer, snapshot, original):
@@ -47,23 +40,31 @@ class ProjectCatalog:
         self.database = database
         self.overview_path = self.database.with_suffix('.overview.json')
         self.overview = json.loads(self.overview_path.read_text(encoding='utf-8')) if self.overview_path.exists() else None
+        if self.overview and 'sources' not in self.overview:
+            with Storage(self.database) as store:
+                original = store.snapshot(str(self.repository.root), self.overview['commit'])
+            self.overview['sources'] = evidence_sources(self.overview, original) if original else {}
 
     def reconcile(self):
-        """Repair catalogs saved by earlier versions without running the model."""
+        """Project the published map onto the selected snapshot without running the model."""
         if not self.overview:
             return
         with Storage(self.database) as store:
             root = str(self.repository.root)
-            saved = store.snapshot(root, self.overview['commit'])
+            saved = store.snapshot(root)
             policy = ExclusionPolicy(store.exclusions(root))
             if not policy.matches_snapshot(saved):
                 return
             previous_catalog = (saved['nodes'], saved['edges'])
-            add_features(saved, [feature for feature in self.overview['features']
-                                 if not policy.evidence_excluded(feature)])
-            if previous_catalog != (saved['nodes'], saved['edges']) or saved['semantic_state'] != 'complete':
+            same_commit = self.overview['commit'] == saved['commit']
+            features = [feature for feature in self.overview['features'] if not policy.evidence_excluded(feature)]
+            add_features(saved, features, changed=() if same_commit else changed_features(self.overview, saved),
+                         evidence_commit=self.overview['commit'])
+            repair = same_commit and saved['semantic_state'] != 'complete'
+            if repair:
                 # Older versions let a failed question overwrite a successful overview.
                 saved['semantic_state'] = 'complete'
+            if repair or previous_catalog != (saved['nodes'], saved['edges']):
                 store.save(saved, select=False)
 
     def update_exclusions(self, patterns):
@@ -95,12 +96,12 @@ class ProjectCatalog:
             patterns = store.exclusions(root)
         policy = ExclusionPolicy(patterns)
         revision = snapshot['commit'] if snapshot else None
-        overview = None
-        if self.overview and self.overview['commit'] == revision:
-            overview = policy.mark_evidence(self.overview)
+        overview = policy.mark_evidence(self.overview) if self.overview else None
+        feature_map = {'status': map_status(overview, snapshot), 'commit': overview and overview['commit'],
+                       'changed_features': sorted(changed_features(overview, snapshot))}
         state = {'commit': revision, 'head': head, 'sending_confirmed': confirmed, 'exclusions': patterns,
-                 'overview': overview, 'needs_index': (revision != head or not snapshot_current(snapshot, policy)
-                                                       or overview is None or needs_reading_update(overview))}
+                 'overview': overview, 'map': feature_map,
+                 'needs_index': revision != head or not snapshot_current(snapshot, policy)}
         if not policy.matches_snapshot(snapshot):
             return {**state, 'coverage': None, 'nodes': [], 'edges': [], 'files': []}
         return {**state, 'coverage': status_summary(snapshot),
@@ -108,46 +109,59 @@ class ProjectCatalog:
                 'files': [{'path': path, 'language': data['language'], 'line_count': data['line_count']}
                           for path, data in snapshot['files'].items()]}
 
-    def refresh(self, current, session, *, refresh_overview=False, retry_parser=False, model=None, reasoning_effort=None):
-        """Return whether the caller should reread the project after indexing."""
-        if not current['needs_index'] and not refresh_overview and not retry_parser:
-            return False
+    def refresh(self, current, timings, *, retry_parser=False):
+        if not current['needs_index'] and not retry_parser:
+            return current
         revision = current['head']
-        policy = ExclusionPolicy(current['exclusions'])
         with Storage(self.database) as store:
             previous = store.snapshot(str(self.repository.root))
-            cached = store.snapshot(str(self.repository.root), revision)
         try:
-            if not snapshot_current(cached, policy) or retry_parser:
-                with session.timings.measure('index', commit=revision):
-                    index_repository(self.repository.root, self.database, revision, retry=retry_parser is True)
-            elif previous is None or previous['commit'] != revision:
-                with Storage(self.database) as store:
-                    store.select_snapshot(str(self.repository.root), revision)
-            upgrade = self.overview and self.overview['commit'] == revision and needs_reading_update(self.overview)
-            if refresh_overview or not self.overview or self.overview['commit'] != revision or upgrade:
-                if not current['sending_confirmed']:
-                    return True
-                prompt = load_prompt('overview-web')
-                check = None
-                if upgrade and not policy.evidence_excluded(self.overview):
-                    original = self.overview['features']
-                    reference = {key: self.overview[key] for key in ('commit', 'summary', 'claims', 'risks') if key in self.overview}
-                    prompt += '\n' + json.dumps({'existing_features': original, 'existing_overview': reference}, ensure_ascii=False)
-                    check = partial(preserve_feature_catalog, original=original)
-                answer = session.ask('overview', prompt, revision=revision, check_overview=check,
-                                     model=model, reasoning_effort=reasoning_effort)
-                answer.update(model=session.model, reasoning_effort=session.reasoning_effort,
-                              product_reading_version=OVERVIEW_READING_VERSION)
-                pending = self.overview_path.with_suffix('.pending.json')
-                pending.write_text(json.dumps(answer, ensure_ascii=False), encoding='utf-8')
-                pending.replace(self.overview_path)
-                self.overview = answer
-            else:
-                self.reconcile()
+            with timings.measure('index', commit=revision):
+                # The indexer selects a cached snapshot when its parser and exclusions match.
+                index_repository(self.repository.root, self.database, revision, retry=retry_parser is True)
+            self.reconcile()
         except Exception:
-            if previous and (previous['commit'] != revision or current['overview']):
+            if previous:
                 with Storage(self.database) as store:
                     store.save(previous)
             raise
-        return True
+        return self.state()
+
+    def build_map(self, current, general_session, *, rebuild=False, model=None, reasoning_effort=None):
+        if not current['sending_confirmed']:
+            raise SendingNotConfirmed()
+        if not rebuild and current['map']['status'] == 'current':
+            return current
+        revision = current['commit']
+        prompt, check = self._map_request(revision, rebuild, ExclusionPolicy(current['exclusions']))
+        with Storage(self.database) as store:
+            snapshot = store.snapshot(str(self.repository.root), revision)
+        try:
+            with general_session() as session:
+                answer = session.ask('overview', prompt, revision=revision, check_overview=check,
+                                     model=model, reasoning_effort=reasoning_effort)
+                answer.update(model=session.model, reasoning_effort=session.reasoning_effort,
+                              product_reading_version=OVERVIEW_READING_VERSION,
+                              sources=evidence_sources(answer, snapshot))
+            pending = self.overview_path.with_suffix('.pending.json')
+            pending.write_text(json.dumps(answer, ensure_ascii=False), encoding='utf-8')
+            pending.replace(self.overview_path)
+            self.overview = answer
+        except Exception:
+            # AgentSession writes the graph before the overview file is published.
+            if not self.overview:
+                snapshot['semantic_state'] = 'failed'
+            with Storage(self.database) as store:
+                store.save(snapshot, select=False)
+            raise
+        return self.state()
+
+    def _map_request(self, revision, rebuild, policy):
+        prompt = load_prompt('overview-web')
+        if (rebuild or not self.overview or self.overview['commit'] != revision
+                or not needs_reading_update(self.overview) or policy.evidence_excluded(self.overview)):
+            return prompt, None
+        original = self.overview['features']
+        reference = {key: self.overview[key] for key in ('commit', 'summary', 'claims', 'risks') if key in self.overview}
+        prompt += '\n' + json.dumps({'existing_features': original, 'existing_overview': reference}, ensure_ascii=False)
+        return prompt, partial(preserve_feature_catalog, original=original)

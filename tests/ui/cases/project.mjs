@@ -1,5 +1,5 @@
 import { test, expect } from '../runtime.mjs';
-import { projectAction, mockNodeExplanations, indexedProject, expandGroups } from '../helpers.mjs';
+import { projectAction, mockNodeExplanations, indexedProject, expandGroups, openFeatureReading } from '../helpers.mjs';
 
 test('A04 A14 reading restoration and single switch entry work at five viewport sizes', async ({ page }, info) => {
   await indexedProject(page);
@@ -50,7 +50,7 @@ test('P17 product overview keeps purpose visible while detail and technology sta
   await expect(page.locator('.user-question')).toHaveCount(0);
 });
 
-for (const stage of ['index', 'explanations', 'ask']) {
+for (const stage of ['index', 'map', 'explanations', 'ask']) {
   for (const action of ['leave', 'select']) {
     test(`R13 ${action} remains available during ${stage} and discards delayed results`, async ({ page }) => {
       const project = await indexedProject(page), errors = [];
@@ -65,6 +65,10 @@ for (const stage of ['index', 'explanations', 'ask']) {
         await route.fulfill({ json: { project: { ...project, name: '不得顯示的舊結果' }, answers: [{ node: project.nodes[0].id, answer: { commit: project.commit, summary: '過期說明' } }], total: project.nodes.length, pending: [], answer: { summary: '過期回答', evidence: [], risks: [] } } }).catch(() => {});
       });
       await page.goto('/');
+      if (stage === 'map') {
+        page.once('dialog', dialog => dialog.accept());
+        await page.locator('#mapButton').click();
+      }
       if (stage === 'ask') {
         await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
         await page.getByRole('button', { name: '問答', exact: true }).click();
@@ -226,4 +230,80 @@ test('U01 S06 S07 S09 collapsible overview, left navigation and zoom scale', asy
   await slider.fill('125');
   await expect(page.locator('#zoomValue')).toHaveText('125%');
   await expect(slider).toHaveValue('125');
+});
+
+test('T11 local graph precedes consent and explicit map creation', async ({ page, request }) => {
+  const opened = await request.post('/__fixture/unmapped');
+  expect(opened.ok()).toBe(true);
+  const calls = [], notices = [];
+  page.on('request', req => {
+    const path = new URL(req.url()).pathname;
+    if (['/api/index', '/api/consent', '/api/map'].includes(path)) calls.push([path, req.postDataJSON()]);
+  });
+  page.on('dialog', dialog => {
+    notices.push(dialog.message());
+    return notices.length === 1 ? dialog.dismiss() : dialog.accept();
+  });
+  try {
+    const indexed = page.waitForResponse('**/api/index');
+    await page.goto('/');
+    const local = (await (await indexed).json()).project;
+    expect(local.map.status).toBe('missing');
+    expect(local.overview).toBeNull();
+    await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
+    const button = page.locator('#mapButton');
+    await expect(button).toHaveText('建立功能地圖');
+    await expect(button).toBeEnabled();
+    await expect(page.locator('.graph-node.file').first()).toBeVisible();
+    await expect(page.locator('.graph-node.feature, .catalog-item')).toHaveCount(0);
+    await expect(page.locator('#questionInput')).toBeEnabled();
+    expect(notices).toHaveLength(0);
+    await button.click();
+    await expect(page.locator('#statusMessage')).toContainText('已取消送出');
+    expect(calls.map(([path]) => path)).toEqual(['/api/index']);
+    expect(notices[0]).toContain('ChatGPT');
+    await button.click();
+    await expect(button).toHaveText('重新建立功能地圖', { timeout: 15000 });
+    await expect(page.locator('#featureCatalog')).toContainText('Batch status');
+    expect(calls.map(([path]) => path)).toEqual(['/api/index', '/api/consent', '/api/map']);
+    expect(calls[1][1]).toEqual({ accepted: true });
+    expect(calls[2][1].rebuild).toBe(false);
+    await button.click();
+    await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 15000 });
+    expect(calls.map(([path]) => path)).toEqual(['/api/index', '/api/consent', '/api/map', '/api/map']);
+    expect(calls[3][1].rebuild).toBe(true);
+    expect(notices).toHaveLength(3);
+    expect(notices[2]).not.toContain('ChatGPT');
+    for (const notice of notices) {
+      expect(notice).toContain('模型會自行選擇讀取哪些片段');
+      expect(notice).toContain('單次請求有送出上限');
+      expect(notice).toContain('/api/disclosures');
+    }
+  } finally {
+    await request.post('/api/select-folder', { data: {}, headers: { 'X-PUA-Request': '1' } });
+  }
+});
+
+test('T11 changed implementation uses map commit and no current symbol links', async ({ page }) => {
+  const project = await indexedProject(page);
+  const original = project.commit;
+  project.commit = project.head = 'b'.repeat(40);
+  const feature = project.nodes.find(node => node.name === 'Batch status');
+  Object.assign(feature, { implementation_changed: true, evidence_commit: original });
+  project.map = { status: 'outdated', commit: original, changed_features: [feature.name] };
+  project.edges = project.edges.filter(edge => edge.target !== feature.id);
+  await page.route('**/api/project', route => route.fulfill({ json: { project } }));
+  await page.route('**/api/explanations', route => route.fulfill({ json: { answers: [], pending: [] } }));
+  await page.goto('/');
+  await expect(page.locator('#mapVersion')).toHaveText('功能地圖版本 ' + original.slice(0, 12) + '，目前 bbbbbbbbbbbb');
+  await expect(page.locator('#mapButton')).toHaveText('更新功能地圖');
+  await expect(page.locator('#featureCatalog .catalog-item').filter({ hasText: feature.name })).toContainText('實作有變動');
+  await openFeatureReading(page, feature.name);
+  await expect(page.locator('#featureDescription')).toContainText('實作有變動');
+  await expect(page.locator('.graph-node.method, .graph-node.file')).toHaveCount(0);
+  await page.locator('.feature-sources summary').click();
+  const source = page.waitForRequest('**/api/source?*');
+  await page.locator('.feature-sources .evidence-button').first().click();
+  expect(new URL((await source).url()).searchParams.get('commit')).toBe(original);
+  await expect(page.locator('#sourceCode')).toContainText('batch_status');
 });

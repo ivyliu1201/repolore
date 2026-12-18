@@ -130,7 +130,8 @@ def test_old_feature_reading_remains_available_until_verified_replacement(reposi
     backend = Backend()
     project, revision = prepare(repository, backend)
     with closing(project):
-        nodes = project.dispatch({'action': 'index'})['project']['nodes']
+        project.dispatch({'action': 'index'})
+        nodes = project.dispatch({'action': 'map'})['project']['nodes']
         feature = next(node['id'] for node in nodes if node['type'] == 'Feature')
         single = {'action': 'explain', 'commit': revision, 'node': feature}
         project.dispatch(single)
@@ -170,7 +171,8 @@ def test_reuse_revalidates_current_commit_and_invalidates_changed_source(reposit
     repository[2]('separate/other.py', 'def other():\n    return 2\n')
     first = repository[3]()
     with closing(project):
-        current = project.dispatch({'action': 'index'})['project']
+        project.dispatch({'action': 'index'})
+        current = project.dispatch({'action': 'map'})['project']
         target = next(n['id'] for n in current['nodes'] if n['type'] == 'Symbol' and n['path'] == 'service.py')
         original = project.dispatch({'action': 'explain', 'commit': first, 'node': target})
         path = project.explanations_path
@@ -186,6 +188,7 @@ def test_reuse_revalidates_current_commit_and_invalidates_changed_source(reposit
         repository[2]('separate/other.py', 'def other():\n    return 3\n')
         second = repository[3]()
         project.dispatch({'action': 'index'})
+        project.dispatch({'action': 'map'})
         result = project.load_explanations(second)
         answers = {item['node']: item for item in result['answers']}
         if legacy:
@@ -199,6 +202,7 @@ def test_reuse_revalidates_current_commit_and_invalidates_changed_source(reposit
         repository[2]('service.py', "def batch_status():\n    return 'changed'\n")
         third = repository[3]()
         project.dispatch({'action': 'index'})
+        project.dispatch({'action': 'map'})
         result = project.load_explanations(third)
         assert target in result['pending'] and all(item['node'] != target for item in result['answers'])
         assert (first, target) in project.explanations

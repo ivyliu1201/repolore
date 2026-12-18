@@ -31,7 +31,8 @@ def test_model_catalog_and_selection_reach_each_request(repository):
     try:
         catalog = project.dispatch({'action': 'models'})
         assert [model['id'] for model in catalog['models']] == ['synthetic-a', 'synthetic-b']
-        indexed = project.dispatch({'action': 'index', 'model': 'synthetic-b'})['project']
+        project.dispatch({'action': 'index'})
+        indexed = project.dispatch({'action': 'map', 'model': 'synthetic-b'})['project']
         assert backend.used_models == ['synthetic-b']
         project.dispatch({'action': 'ask', 'question': 'Explain', 'model': 'synthetic-a'})
         node = next(n['id'] for n in indexed['nodes'] if n['type'] == 'Symbol')
@@ -49,6 +50,7 @@ def test_unavailable_model_keeps_index_without_fallback(repository):
     project, sha = prepare(repository, backend)
     try:
         project.dispatch({'action': 'index'})
+        project.dispatch({'action': 'map'})
         with pytest.raises(ValueError, match='模型'):
             project.dispatch({'action': 'ask', 'question': 'Explain', 'model': 'missing-model'})
         assert project.project()['commit'] == sha

@@ -41,7 +41,8 @@ def run():
                 project = WebProject(repo, database)
                 before = sum(1 for line in project.session.timings.path.read_text().splitlines() if json.loads(line)['stage'] == 'model') if project.session.timings.path.exists() else 0
                 try:
-                    current = project.dispatch({'action': 'index'})['project']
+                    project.dispatch({'action': 'consent', 'accepted': True})
+                    current = project.dispatch({'action': 'map'})['project']
                     revision = current['commit']
                     with Storage(database) as store:
                         source_bytes = sum(item['size'] for item in store.snapshot(str(repo.resolve()), revision)['files'].values())

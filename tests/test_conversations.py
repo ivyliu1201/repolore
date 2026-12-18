@@ -41,13 +41,14 @@ def test_reusable_analysis_does_not_inherit_or_replace_chat(repository, action, 
     project, sha = prepare(repository, backend, backend_factory=general_backend)
     try:
         project.dispatch({'action': 'index'})
+        project.dispatch({'action': 'map'})
         project.dispatch({'action': 'ask', 'question': '刪除審核功能'})
         chat_thread = backend.thread_id
         original_log = project.session._temporary.name
         with Storage(repository[1]) as store:
             saved = store.current_conversation(str(repository[0].resolve()))
         node = next(n for n in project.project()['nodes'] if n['type'] == 'Symbol')
-        request = {'action': 'index', 'refresh_overview': True} if action == 'overview' else {
+        request = {'action': 'map', 'rebuild': True} if action == 'overview' else {
             'action': 'explain', 'commit': sha, 'node': node['id'], 'refresh': True}
         backend.fail_analysis = fail
         if fail:
@@ -99,7 +100,8 @@ def test_general_sessions_release_resources_and_preserve_chat(repository, outcom
     repo, database, _, _, _ = repository
     first, revision = prepare(repository, TrackedBackend(), backend_factory=factory)
     with closing(first):
-        indexed = first.dispatch({'action': 'index'})['project']
+        first.dispatch({'action': 'index'})
+        indexed = first.dispatch({'action': 'map'})['project']
         first.dispatch({'action': 'ask', 'question': 'Start a conversation'})
 
     chat = TrackedBackend()
@@ -134,7 +136,7 @@ def test_general_sessions_release_resources_and_preserve_chat(repository, outcom
         assert explanation.close_count == 1 and not explanation.log.parent.exists()
 
         project.dispatch({'action': 'index'})
-        overview = project.dispatch({'action': 'index', 'refresh_overview': True})['project']['overview']
+        overview = project.dispatch({'action': 'map', 'rebuild': True})['project']['overview']
         assert (overview['model'], overview['reasoning_effort']) == ('synthetic-b', 'high')
         assert general[-1] is not explanation and general[-1].close_count == 1
         assert not general[-1].log.parent.exists()
@@ -158,6 +160,7 @@ def test_question_progress_counts_only_current_reads_and_hides_completed(reposit
             return super().run(mode, question, tools, model)
     project, sha = prepare(repository, ReadingBackend())
     project.dispatch({'action': 'index'})
+    project.dispatch({'action': 'map'})
     project.dispatch({'action': 'ask', 'question': 'Earlier', 'message_id': 'earlier'})
     results = []
     thread = threading.Thread(target=lambda: results.append(project.ask({'question': 'Progress', 'message_id': 'progress'})))
@@ -417,6 +420,7 @@ def test_failed_message_insert_never_calls_model_or_damages_snapshot(repository)
     project, sha = prepare(repository, backend)
     try:
         project.dispatch({'action': 'index'})
+        project.dispatch({'action': 'map'})
         with Storage(repository[1]) as store:
             store.connection.execute("CREATE TRIGGER fail_message BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'synthetic disk failure'); END")
         with pytest.raises(sqlite3.DatabaseError):

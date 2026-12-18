@@ -423,7 +423,7 @@ test('T07 R14 R15 R19 composition, duplicate prevention, retry and reading posit
   await input.fill('短'); expect((await input.boundingBox()).height).toBeLessThanOrEqual(48);
 });
 
-test('B04 B05 queued question follows remote status and a follow-up can start immediately', async ({ page }) => {
+for (const action of ['explain', 'map']) test(`B04 B05 queued question follows remote status and a follow-up can start immediately (${action})`, async ({ page }) => {
   const project = await indexedProject(page);
   await page.goto('/');
   await expect(page.locator('.send-button')).toBeEnabled();
@@ -431,7 +431,7 @@ test('B04 B05 queued question follows remote status and a follow-up can start im
   let queued = true, release;
   const gate = new Promise(resolve => release = resolve);
   await page.route('**/api/conversation', route => route.fulfill({ json: {
-    conversation: { messages: [] }, work: { alive: true, queued, action: queued ? 'explain' : 'ask' },
+    conversation: { messages: [] }, work: { alive: true, queued, action: queued ? action : 'ask' },
   } }));
   await page.route('**/api/ask', async route => {
     await gate;
@@ -442,7 +442,7 @@ test('B04 B05 queued question follows remote status and a follow-up can start im
   await input.fill('如何查詢狀態？');
   await input.press('Enter');
   try {
-    await expect(page.locator('.pending-answer')).toContainText('等待目前分析完成');
+    await expect(page.locator('.pending-answer')).toContainText(action === 'map' ? '等待功能地圖完成' : '等待目前分析完成');
     queued = false;
     await expect(page.locator('.pending-answer')).toContainText('等待查證進度回報');
   } finally { release(); }

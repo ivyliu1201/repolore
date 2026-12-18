@@ -7,6 +7,7 @@ export function createProject({ state, viewport, renderConversation, renderDetai
   function fileNode(path) { return allNodes().find(node => node.type === 'File' && node.path === path); }
   function titleOf(node) { return node.type === 'File' ? node.path.split('/').at(-1) : node.name; }
   function featureFiles(feature) {
+    if (feature?.implementation_changed) return [];
     const paths = new Set((feature?.evidence || []).map(item => item.path));
     for (const edge of state.project?.edges || []) if (edge.type === 'IMPLEMENTS' && edge.target === feature?.id) {
       const related = state.nodes.get(edge.source); if (related) paths.add(related.path);
@@ -54,11 +55,18 @@ export function createProject({ state, viewport, renderConversation, renderDetai
     $('#projectPath').textContent = project?.path || ''; $('#projectPath').title = project?.path || '';
     $('#folderButton').innerHTML = icon('folder') + (project ? '更換專案' : '選擇本機資料夾');
     $('#leaveButton').hidden = !project; $('#indexButton').hidden = !project;
-    $('#indexButton').textContent = project?.needs_index ? '重試索引與概述' : '重新分析概述';
+    $('#indexButton').textContent = project?.coverage?.state === 'partial' ? '重試部分解析' : '檢查更新';
+    $('#mapButton').hidden = !project?.commit;
+    const mapLabels = { missing: '建立功能地圖', outdated: '更新功能地圖', current: '重新建立功能地圖' };
+    $('#mapButton').textContent = mapLabels[project?.map?.status] || mapLabels.missing;
+    const mapCommit = project?.map?.commit || project?.overview?.commit;
+    const showVersion = mapCommit && project?.commit && mapCommit !== project.commit;
+    $('#mapVersion').hidden = !showVersion;
+    $('#mapVersion').textContent = showVersion ? '功能地圖版本 ' + mapCommit.slice(0, 12) + '，目前 ' + project.commit.slice(0, 12) : '';
     $('#projectCommit').textContent = project?.commit?.slice(0, 12) || '待分析'; $('#projectCommit').title = project?.commit || '';
     $('#mapWorkspace').hidden = !project?.commit;
     $('#toggleOverview').hidden = !project?.commit;
-    const description = project?.overview?.summary || (project?.commit ? '專案介紹尚未完成。' : '首次整理完成後會自動顯示專案介紹與功能清單。');
+    const description = project?.overview?.summary || (project?.commit ? '尚未建立功能地圖，可先瀏覽檔案、搜尋方法或提問。' : '正在建立本機索引。');
     const introduction = description.split(/(?<=[。！？])\s*/u)[0];
     markdown($('.project-description'), introduction);
     renderWarnings($('.project-description'), project?.overview);
@@ -90,7 +98,7 @@ export function createProject({ state, viewport, renderConversation, renderDetai
         badge.style.backgroundColor = colors[name.toLowerCase()] || '#545c8c'; summary.append(badge);
       }
       item.append(summary, textElement('p', text), textElement('strong', statuses[claim.status]));
-      claim.evidence.forEach(e => item.append(evidenceButton(e, project.commit))); $('#techStack').append(item);
+      claim.evidence.forEach(e => item.append(evidenceButton(e, mapCommit || project.commit))); $('#techStack').append(item);
     }
     const coverage = project?.coverage;
     $('#languages').replaceChildren(...(coverage?.languages || []).map(language => textElement('span', '解析語言 · ' + language)));

@@ -184,7 +184,7 @@ def test_http_leave_cancels_parallel_index_and_never_returns_old_project(reposit
         workspace.close()
 
 
-@pytest.mark.parametrize('active', ['explain', 'index'])
+@pytest.mark.parametrize('active', ['explain', 'index', 'map'])
 def test_question_waits_for_current_analysis(repository, active):
     import time
     workspace, workers = workspace_fixture(repository)

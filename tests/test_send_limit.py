@@ -126,7 +126,8 @@ def test_web_and_cli_return_usage_after_rejection(source, monkeypatch, capsys):
 
     root, database = source.repository.root, source.database
     with closing(WebProject(root, database, Limited())) as project:
-        indexed = project.dispatch({'action': 'index'})['project']
+        project.dispatch({'action': 'index'})
+        indexed = project.dispatch({'action': 'map'})['project']
         node = next(n['id'] for n in indexed['nodes'] if n['type'] == 'Feature')
         explanation = project.dispatch(dict(action='explain', commit=source.revision, node=node))['answer']
         chat = project.dispatch(dict(action='ask', question='Status?', message_id='limited'))['answer']

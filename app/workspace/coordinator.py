@@ -120,7 +120,7 @@ class Workspace:
                         return {'message_id': message_id, 'status': 'pending'}
                     if self.waiting_question:
                         raise RuntimeError('已有問題等待目前分析完成')
-                if request['action'] == 'ask' and self.active_action in {'explain', 'index'}:
+                if request['action'] == 'ask' and self.active_action in {'explain', 'index', 'map'}:
                     self.remember_question(request)
                     self.waiting_question = True
                     while operation_lock.locked():

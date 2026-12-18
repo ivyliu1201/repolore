@@ -73,7 +73,7 @@ class WebProject:
         selected = next((n for n in current['nodes'] if n['id'] == request.get('node')), None)
         context = {key: selected[key] for key in ('id', 'type', 'name', 'path', 'line', 'end_line') if key in selected} if selected else None
         if context:
-            context['commit'] = current['commit']
+            context['commit'] = selected.get('evidence_commit', current['commit'])
         with Storage(self.database) as store:
             message = store.begin_message(self.saved_conversation['id'], message_id, question, context,
                                           self.repository.head(), request.get('model'), request.get('reasoning_effort'))
@@ -89,6 +89,8 @@ class WebProject:
                           characters=len(json.dumps(knowledge, ensure_ascii=False)) if knowledge else 0)
         self.active_message = message_id
         try:
+            if current['commit'] and current['needs_index']:
+                self.catalog.refresh(current, self.session.timings)
             answer = self.session.ask('chat', prefix + question, model=request.get('model'), reasoning_effort=request.get('reasoning_effort'),
                                       progress=QuestionProgress(self.database, message_id, message['updated_at']),
                                       knowledge=knowledge, reference=message_id)
@@ -203,14 +205,17 @@ class WebProject:
         if action == 'models':
             return {'models': self.session.list_models(), 'default': resolve_model()}
         if action == 'index':
-            current = self.project()
-            with self._general_session() as general:
-                refreshed = self.catalog.refresh(current, general, refresh_overview=request.get('refresh_overview') is True,
-                                                 retry_parser=request.get('retry_parser'), model=request.get('model'),
-                                                 reasoning_effort=effort)
-            if refreshed:
-                current = self.project()
+            if 'refresh_overview' in request:
+                raise ValueError('請改用建立功能地圖')
+            current = self.catalog.refresh(self.project(), self.session.timings, retry_parser=request.get('retry_parser'))
             return {'project': current}
+        if action == 'map':
+            rebuild = request.get('rebuild', False)
+            if not isinstance(rebuild, bool):
+                raise ValueError('rebuild 必須是布林值')
+            current = self.catalog.refresh(self.project(), self.session.timings)
+            return {'project': self.catalog.build_map(current, self._general_session, rebuild=rebuild,
+                                                      model=request.get('model'), reasoning_effort=effort)}
         if action == 'explain':
             revision = request['commit']
             if 'refresh' in request and not isinstance(request['refresh'], bool):
@@ -225,6 +230,9 @@ class WebProject:
             key = (revision, selected['id'])
             if refresh or key not in self.cache.records:
                 question = node_prompt(selected)
+                if selected.get('implementation_changed'):
+                    question += (f"\n此功能的入口與 evidence 僅適用於舊版 {selected['evidence_commit']}。"
+                                 "請重新查證目前版本，不可沿用舊路徑與行號作為依據。")
                 with self._general_session() as general:
                     answer = general.ask('explain', question, revision=revision, model=request.get('model'),
                                          reasoning_effort=effort, reference=selected['id'])

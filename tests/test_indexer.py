@@ -14,7 +14,8 @@ def test_python_declaration_upgrade_preserves_graph_overview_and_explanation_cac
     project = WebProject(repo, database, backend)
     project.dispatch({'action': 'consent', 'accepted': True})
     try:
-        original = project.dispatch({'action': 'index'})['project']
+        project.dispatch({'action': 'index'})
+        original = project.dispatch({'action': 'map'})['project']
         requests = [{'action': 'explain', 'node': item['id'], 'commit': revision} for item in original['nodes']
                     if item['type'] == 'Feature' or item['name'] == 'batch_status']
         explanations = [project.dispatch(request) for request in requests]

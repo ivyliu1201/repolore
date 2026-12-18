@@ -61,7 +61,7 @@ function notify(text, error = false) { $('#statusMessage').textContent = text; $
 function setBusy(busy) {
   state.busy = busy; $('#statusLine').classList.toggle('busy', busy);
   for (const button of $$('#folderButton,#leaveButton,#projectSwitchButton')) button.disabled = state.switching;
-  for (const button of $$('#indexButton,#newConversation')) button.disabled = busy;
+  for (const button of $$('#indexButton,#mapButton,#newConversation')) button.disabled = busy;
   $('#retryExplanation').disabled = busy;
   for (const button of $$('.flow-refresh')) button.disabled = busy;
   const unavailable = busy || !state.project?.commit;
@@ -93,23 +93,27 @@ async function runBusy(message, work) {
   try { await work(); } catch (error) { if (current === operation && error.name !== 'AbortError') notify(error.message, true); }
   finally { clearInterval(workTimer); if (current === operation) { tick(); setBusy(false); } }
 }
-function runModelWork(message, work) {
+function runModelWork(message, work, notice = '') {
   if (state.busy) return;
-  if (state.project?.sending_confirmed !== false) return runBusy(message, work);
-  const accepted = window.confirm([
+  const needsConsent = state.project?.sending_confirmed === false;
+  if (!needsConsent && !notice) return runBusy(message, work);
+  const lines = needsConsent ? [
     '允許此專案透過你的 ChatGPT 帳號將資料送給 Codex 嗎？確認結果會保存在本機。',
-    '提問、產生或更新說明、分析概述時，模型會選取程式碼片段、搜尋命中、檔案與符號資訊及 Git 歷史。確認後，開啟專案時也可能自動更新概述。',
-    '建立本機索引、瀏覽地圖、閱讀來源、已存說明與對話都在本機進行。',
-    '可在本機 /api/disclosures 查看累計送出紀錄。自訂排除設定將於後續版本提供。',
+    '提問、產生或更新說明、建立或更新功能地圖時，模型會選取程式碼片段、搜尋命中、檔案與符號資訊及 Git 歷史。',
+    '建立索引、瀏覽地圖、閱讀來源、已存說明與對話都在本機進行。可透過 /api/exclusions 設定排除路徑。',
     '資料保留及訓練用途依 ChatGPT 方案與設定而定。https://openai.com/policies/'
-  ].join('\n\n'));
+  ] : [];
+  lines.push(notice || '可在本機 /api/disclosures 查看累計送出紀錄。');
+  const accepted = window.confirm(lines.join('\n\n'));
   if (!accepted) {
     notify('已取消送出，本機功能仍可使用');
     return;
   }
   return runBusy(message, async () => {
-    const { project } = await api('/api/consent', { accepted: true });
-    applyProject(project);
+    if (needsConsent) {
+      const { project } = await api('/api/consent', { accepted: true });
+      applyProject(project);
+    }
     await work();
   });
 }
@@ -235,16 +239,11 @@ function closePanel() {
   });
 }
 function overview() { rememberMap(); const feature = state.feature; state.selected = state.feature = state.located = null; showScreen('map', false); if (feature) requestAnimationFrame(() => focusNode(feature)); }
-async function ensureIndex() {
-  if (!state.project?.needs_index) { notify('已載入上次整理的專案介紹'); return; }
-  notify(state.project.commit ? '正在更新專案介紹，目前顯示上次整理的版本' : '正在閱讀專案，整理主要功能');
-  const result = await api('/api/index', modelSelection(state));
+async function indexProject(retryParser = false) {
+  notify('正在建立本機索引');
+  const result = await api('/api/index', { retry_parser: retryParser });
   applyProject(result.project);
-  if (result.project.sending_confirmed === false) {
-    notify('本機索引已完成。首次提問、產生說明或分析概述前會請你確認送出。');
-    return;
-  }
-  notify(result.project.needs_index ? '部分內容尚未整理完成，可在「分析狀態」重試' : '專案介紹已就緒');
+  notify('本機索引已完成，可以開始問答');
 }
 function openQuestion(question) {
   state.context = state.selected; showScreen('question');
@@ -255,9 +254,9 @@ async function restoreProject() {
   const conversation = await resumeConversation();
   if (state.remoteWork?.alive === false) { notify('後端已停止；請重新選取專案後重試', true); return; }
   await loadModels(conversation.model, conversation.reasoning_effort);
-  await ensureIndex();
+  if (state.project.needs_index) await indexProject();
+  else notify('已載入本機索引，可以開始問答');
   await loadExplanations();
-  if (!state.project.needs_index) notify('專案介紹已就緒，可以開始問答');
 }
 $('#newConversation').addEventListener('click', newConversation);
 $('#askNode').addEventListener('click', openQuestion);
@@ -279,15 +278,18 @@ $('#leaveButton').addEventListener('click', () => changeProject('leave'));
 $('#projectSwitchButton').addEventListener('click', () => { const menu=$('#projectSwitchMenu'); menu.hidden=!menu.hidden; $('#projectSwitchButton').setAttribute('aria-expanded',String(!menu.hidden)); });
 document.addEventListener('click', event => { if (!event.target.closest('#projectSwitch')) { $('#projectSwitchMenu').hidden=true; $('#projectSwitchButton').setAttribute('aria-expanded','false'); } });
 $('#projectSwitch').addEventListener('keydown', event => { if(event.key==='Escape') { $('#projectSwitchMenu').hidden=true; $('#projectSwitchButton').setAttribute('aria-expanded','false'); $('#projectSwitchButton').focus(); event.stopPropagation(); } });
-$('#indexButton').addEventListener('click', () => {
-  const retryParser = state.project.coverage?.state === 'partial';
-  const run = retryParser && !state.project.needs_index ? runBusy : runModelWork;
-  return run('更新專案概述中', async () => {
-    const result = await api('/api/index', { refresh_overview: !state.project.needs_index && !retryParser, retry_parser: retryParser, ...modelSelection(state) });
+$('#indexButton').addEventListener('click', () => runBusy('檢查本機索引中', async () => {
+  await indexProject(state.project.coverage?.state === 'partial');
+  await loadExplanations();
+}));
+$('#mapButton').addEventListener('click', () => {
+  const rebuild = state.project.map?.status === 'current';
+  return runModelWork('正在建立功能地圖', async () => {
+    const result = await api('/api/map', { ...modelSelection(state), rebuild });
     applyProject(result.project);
     await loadExplanations();
-    notify(result.project.needs_index ? '部分內容尚未整理完成，可在「分析狀態」重試' : '專案介紹已就緒');
-  });
+    notify('功能地圖已更新');
+  }, '本次建立或更新功能地圖時，模型會自行選擇讀取哪些片段。單次請求有送出上限。完成後可在送出紀錄（/api/disclosures）查看實際送出內容。');
 });
 $$('[data-screen]').forEach(button => button.addEventListener('click', () => button.dataset.screen === 'question' && state.screen === 'map' ? openQuestion() : showScreen(button.dataset.screen)));
 $('#questionForm').addEventListener('submit', event => {

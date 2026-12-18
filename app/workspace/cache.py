@@ -62,7 +62,8 @@ class ExplanationCache:
 
     def cache_metadata(self, source, node, answer, context_paths=()):
         paths = {item['path'] for claim in answer['claims'] for item in claim['evidence']}
-        paths.update(item['path'] for item in source_ranges(node, source.snapshot))
+        if not node.get('implementation_changed'):
+            paths.update(item['path'] for item in source_ranges(node, source.snapshot))
         paths.update(context_paths)
         # Include file-level imports/calls and their transitive dependency
         # component. A changed caller/callee must invalidate even if the cited
