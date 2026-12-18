@@ -117,7 +117,10 @@ class ProjectCatalog:
         if not policy.matches_snapshot(snapshot):
             return {**state, 'coverage': None, 'nodes': [], 'edges': [], 'files': [], 'layers': {}}
         saved = (overview or {}).get('layers', {})
-        sources = (overview or {}).get('claim_sources', {})
+        # Feature evidence decides "implementation changed"; claims and layer labels add the rest.
+        sources = dict((overview or {}).get('claim_sources', {}))
+        for feature in (overview or {}).get('features', []):
+            sources.update(feature.get('sources', {}))
         changed = {path for path, blob in sources.items()
                    if path in snapshot['files'] and snapshot['files'][path]['blob'] != blob}
         changed.update(path for path, item in saved.items()

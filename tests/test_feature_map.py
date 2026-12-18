@@ -60,6 +60,27 @@ class TwoFeatures(Backend):
         return result
 
 
+class FeaturesWithoutClaims(TwoFeatures):
+    def run(self, mode, question, tools):
+        result = super().run(mode, question, tools)
+        result['claims'] = []
+        return result
+
+
+def test_changed_files_include_feature_evidence_not_cited_by_claims(repository):
+    # The structure panel marks files cited by changed features, not only claim sources.
+    repo, database, write, commit, git = repository
+    write('other.py', 'def other():\n    return 2\n')
+    project, first = prepare(repository, FeaturesWithoutClaims())
+    with closing(project):
+        project.dispatch({'action': 'map'})
+        write('service.py', 'def replacement():\n    return 3\n')
+        commit()
+        projected = project.dispatch({'action': 'index'})['project']
+        files = {f['path']: f['implementation_changed'] for f in projected['files']}
+        assert files['service.py'] and not files['other.py']
+
+
 def test_new_commit_projects_only_unchanged_implementations_and_rebuilds(repository):
     repo, database, write, commit, git = repository
     write('other.py', 'def other():\n    return 2\n')
