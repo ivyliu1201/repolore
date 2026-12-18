@@ -1,9 +1,8 @@
 import { $, actionButton, textElement as el, nodeTypeLabel } from './dom.js';
 import { modelSelection } from './models.js';
 import { featureFlow, neighborhood, renderFlow } from './flow-graph.js';
-import { impactItems } from './graph-data.js';
 
-export function createDetails({ state, api, runModelWork, notify, titleOf, select, ask, loadNodeSource, renderAnswer, evidenceButton }) {
+export function createDetails({ state, api, runModelWork, notify, titleOf, select, ask, loadNodeSource, loadSource, renderAnswer, evidenceButton }) {
   const body = $('.detail-body');
 
   function explanation(node) {
@@ -34,7 +33,7 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
 
   function refreshExplanation() {
     const node = state.nodes.get(state.selected);
-    if (node && !state.impact) body.querySelector('.explain')?.replaceWith(explanation(node));
+    if (node) body.querySelector('.explain')?.replaceWith(explanation(node));
   }
 
   async function loadExplanations() {
@@ -97,11 +96,12 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
   }
 
   async function readSnippet(node, code, history) {
-    const { commit, files } = state.project;
-    const lines = files.find(file => file.path === node.path)?.line_count;
-    if (!lines) { code.textContent = '沒有內容'; history.textContent = '—'; return; }
-    const start = node.type === 'File' ? 1 : node.line;
-    const end = Math.min(lines, node.type === 'File' ? 16 : node.end_line, start + 39);
+    const ref = state.reference;
+    const commit = ref?.commit || state.project.commit;
+    const lines = state.project.files.find(file => file.path === node.path)?.line_count;
+    if (!ref && !lines) { code.textContent = '沒有內容'; history.textContent = '—'; return; }
+    const start = ref?.start || (node.type === 'File' ? 1 : node.line);
+    const end = ref ? Math.min(ref.end, start + 39) : Math.min(lines, node.type === 'File' ? 16 : node.end_line, start + 39);
     const params = new URLSearchParams({ path: node.path, commit, start, end });
     try {
       const source = await api('/api/source?' + params);
@@ -113,7 +113,7 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
         code.append(line);
       });
     } catch (error) { code.textContent = error.message; }
-    if (!code.isConnected) return;
+    if (!code.isConnected || !node.id) return;
     try {
       const { segments } = await api('/api/source?' + params + '&history=1');
       history.replaceChildren();
@@ -127,12 +127,18 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
   }
 
   function nodePanel(node) {
-    const flow = neighborhood(node, state.project, state.nodes);
+    const ref = state.reference;
     const source = el('details', '', 'src'), code = el('pre', '讀取中…'), history = el('ul', '讀取中…', 'hist');
     source.open = true;
     source.append(el('summary', node.path), code);
-    const open = actionButton('開啟完整檔案', () => loadNodeSource(node), 'link');
+    const open = actionButton('開啟完整檔案', () => ref ? loadSource(ref.path, 1, ref.end, ref.commit, ref.start) : loadNodeSource(node), 'link');
     open.id = 'viewSource';
+    if (!node.id) {
+      body.append(el('p', (ref.commit !== state.project.commit ? '歷史版本 · ' : '') + 'commit ' + ref.commit.slice(0, 12), 'label'), source, open);
+      readSnippet(node, code, history);
+      return;
+    }
+    const flow = neighborhood(node, state.project, state.nodes);
     const question = actionButton('詢問此節點', ask, 'btn brand');
     question.id = 'askNode';
     body.append(el('p', nodeTypeLabel(node) + ' · ' + node.path + (node.line ? ':' + node.line : ''), 'label'),
@@ -146,18 +152,7 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
   function renderDetails() {
     body.replaceChildren();
     body.scrollTop = 0;
-    if (state.impact) {
-      const answer = state.impact.answer;
-      body.append(el('h3', '回答影響範圍'));
-      for (const item of impactItems(answer, state.project, state.nodes)) {
-        body.append(el('h4', item.classification), item.node ? link(state.nodes.get(item.node)) : el('code', item.path),
-          el('p', item.reason), el('p', item.location));
-        for (const ref of item.evidence || []) body.append(evidenceButton(ref, answer.commit));
-      }
-      for (const item of answer.additions || []) body.append(el('h4', '建議新增'), el('code', item.path), el('p', item.reason));
-      return;
-    }
-    const node = state.nodes.get(state.selected);
+    const node = state.nodes.get(state.selected) || (state.reference && { type: 'File', path: state.reference.path });
     if (!node) return;
     const feature = state.nodes.get(state.feature);
     if (feature && feature !== node) body.append(actionButton('‹ ' + feature.name, () => select(feature.id), 'link'));
@@ -166,7 +161,7 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
     body.append(title);
     if (node.type === 'Feature') featurePanel(node);
     else nodePanel(node);
-    body.append(explanation(node));
+    if (node.id) body.append(explanation(node));
   }
   return { renderDetails, loadExplanations };
 }

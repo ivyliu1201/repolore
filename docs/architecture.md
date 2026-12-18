@@ -47,7 +47,7 @@ HTTP 層驗證 loopback 來源並轉換請求。協調器依專案工作階段�
 | 模型限制與輸出品質 | `app/agent/runtime_policy.py` 強制唯讀與工具範圍；`schema.py` 定義格式；`validation.py` 驗證 commit、來源、既有候選與建議新增項目的接入位置，合併回報修改規劃錯誤。`prompts/system.md` 管共用指令，`prompts/tasks/` 管各任務；`prompt_loader.py` 只載入產品允許的名稱。 | `tests/test_runtime_policy.py`、`tests/test_agent.py` |
 | 節點說明與知識重用 | `app/agent/explanations.py` 產生節點提示、規則與衍生說明，並驗證來源。`app/workspace/cache.py` 驗證依賴指紋與原子保存，`knowledge.py` 依本題選取同版摘要。 | `tests/test_explanations.py`、`tests/test_knowledge.py` |
 | 儲存、進度與效能 | `app/questions.py` 共用問題驗證與訊息 ID 比對，`app/storage.py` 管 SQLite 快照／FTS／會話／訊息，`app/agent/progress.py` 對應單題暫存進度，`telemetry.py` 記錄階段耗時與實際數量。 | `tests/test_storage.py`、`tests/test_conversations.py`、`tests/test_performance.py` |
-| 畫面與操作 | `web/app.js` 管跨頁狀態、開關面板與焦點。`web/modules/project.js` 套用快照與處理本機搜尋，`layers.js` 將實作關係投影為分層表，`map-view.js` 與 `structure-panel.js` 共用變動路徑。`detail-panel.js` 組合 `flow-graph.js` 的 SVG、說明快取及 `source.js` 的來源閱讀器。 | `tests/ui/frontend.spec.mjs` 與 `tests/ui/cases/` |
+| 畫面與操作 | `web/app.js` 管跨頁狀態、開關面板與焦點。`web/modules/project.js` 套用快照與處理本機搜尋，`layers.js` 將實作關係投影為分層表，`map-view.js` 與 `structure-panel.js` 共用變動路徑。`chat.js` 追蹤問答進度，`formatting.js` 呈現回答與送出清單。`graph-data.js` 依回答版本投影影響範圍，與功能地圖共用 `layers.js` 的欄位規則及 `flow-graph.js` 的節點互動。`detail-panel.js` 組合 `flow-graph.js` 的 SVG、說明快取及 `source.js` 的來源閱讀器。 | `tests/ui/frontend.spec.mjs` 與 `tests/ui/cases/` |
 | 送出與隱私畫面 | `web/app.js` 的 `runModelWork` 統一處理地圖、說明與 `chat.js` 的送出。首次送出由 `consent.js` 顯示專案的 `request_source_chars`，確認成功後才執行原操作。`privacy-view.js` 組合 `sending_confirmed_at`、目錄比例、送出紀錄與完整排除清單。 | `tests/ui/cases/shell.mjs`、`tests/ui/cases/chat.mjs` |
 
 ## 邊界與資料擁有者

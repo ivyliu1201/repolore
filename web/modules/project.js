@@ -15,7 +15,8 @@ export function createProject({ state, resetModels, cancelPending, locateNode, r
     if (changed) {
       cancelPending();
       state.explanations.clear();
-      Object.assign(state, { selected: null, feature: null, source: null, impact: null, detailOpen: false,
+      for (const entry of state.chats) entry.rendered = null;
+      Object.assign(state, { selected: null, feature: null, source: null, reference: null, detailOpen: false,
         changedOnly: false, screen: switched || state.screen === 'reader' ? 'map' : state.screen });
       $('#quickLocate').value = '';
       closeSearch();
@@ -36,7 +37,7 @@ export function createProject({ state, resetModels, cancelPending, locateNode, r
     state.nodes = new Map((project?.nodes || []).map(node => [node.id, node]));
     state.files = new Map((project?.nodes || []).filter(n => n.type === 'File').map(n => [n.path, n]));
     for (const key of ['context', 'feature', 'selected']) if (!state.nodes.has(state[key])) state[key] = null;
-    if (!state.selected && !state.impact) state.detailOpen = false;
+    if (!state.selected && !state.reference) state.detailOpen = false;
     document.title = project ? project.name + ' · RepoLore' : 'RepoLore';
     $('#emptyPage').hidden = Boolean(project);
     $('#appShell').hidden = !project;

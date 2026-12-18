@@ -15,7 +15,7 @@ export function suggestedQuestions(node, name) {
   return questions[node?.type] || [`${name} 服務誰、能完成什麼？`, `使用 ${name} 時，從開始到完成會經過哪些步驟？`, `了解 ${name} 時，有哪些限制或尚未確認的地方？`];
 }
 
-export function createChat({ state, api, runBusy, runModelWork, applyProject, notify, titleOf, renderAnswer, showImpact, showAnswerNode }) {
+export function createChat({ state, api, runBusy, runModelWork, applyProject, notify, titleOf, renderAnswer }) {
   const jump = actionButton('閱讀新答案開頭', () => {
     const entry = state.chats.find(item => item.id === jump.dataset.message);
     if (entry) focusAnswer(entry);
@@ -34,10 +34,27 @@ export function createChat({ state, api, runBusy, runModelWork, applyProject, no
     const pending = entry.element?.querySelector('.pending-answer');
     if (!pending) return;
     const progress = entry.progress;
-    const phase = { model: '模型查證中', validation: '正在驗證回答與來源', repair: '正在修正候選來源，完成後重新驗證' }[progress?.stage];
-    const text = progress ? (phase || '等待進度回報') + (progress.files_read ? ' · 本題已讀取 ' + progress.files_read + ' 份來源、' + progress.ranges_read + ' 段內容' : ' · 尚無來源讀取回報')
-      : state.remoteWork?.queued ? (state.remoteWork.action === 'map' ? '問題已送出，等待功能地圖完成' : '問題已送出，等待目前分析完成') : '問題已送出，等待查證進度回報';
-    pending.replaceChildren(textElement('span', '', 'activity-indicator'), document.createTextNode(text));
+    const content = pending.querySelector('.progress-content');
+    if (!progress) {
+      content.textContent = state.remoteWork?.queued ? (state.remoteWork.action === 'map' ? '問題已送出，等待功能地圖完成' : '問題已送出，等待目前分析完成') : '問題已送出，等待查證進度回報';
+      return;
+    }
+    const labels = { model: '讀取來源', validation: '驗證引用', repair: '修正一次' };
+    const { latest, stage, files_read, ranges_read, chars } = progress;
+    const limit = progress.limit ?? state.project.request_source_chars;
+    content.replaceChildren();
+    if (latest) {
+      const location = textElement('div', latest.kind === 'search' ? '搜尋 ' : '讀取 ');
+      location.append(textElement('code', latest.path));
+      if (latest.kind === 'read') location.append(' ' + latest.start + '–' + latest.end);
+      content.append(location);
+    }
+    const usage = chars == null ? '' : ' · ' + chars.toLocaleString('zh-TW') + (limit ? ' / ' + limit.toLocaleString('zh-TW') : '') + ' 字元';
+    content.append(textElement('div', '本題已讀取 ' + files_read + ' 份來源、' + ranges_read + ' 段內容' + usage, 'read-count'));
+    if (labels[stage] && entry.stages.at(-1) !== stage) entry.stages.push(stage);
+    const phases = textElement('div', '', 'phases');
+    entry.stages.forEach((key, i) => phases.append(textElement('span', labels[key], i === entry.stages.length - 1 ? 'now' : 'done')));
+    content.append(phases);
   }
   function restoreConversation(conversation) {
     const container = $('#conversation'), scroll = container.scrollTop;
@@ -50,6 +67,7 @@ export function createChat({ state, api, runBusy, runModelWork, applyProject, no
       context: message.context, status: message.status, answer: message.answer, progress: message.progress,
       model: message.model, reasoningEffort: message.reasoning_effort, error: message.error, commit: message.commit,
       ...(same ? { element: previous.get(message.id)?.element, rendered: previous.get(message.id)?.rendered } : {}),
+      stages: same && previous.get(message.id)?.stages || [],
       started: performance.now() - Math.max(0, Date.now() - Date.parse(message.created_at)),
       finished: message.status === 'pending' ? null : performance.now() - Math.max(0, Date.now() - Date.parse(message.updated_at)),
     }));
@@ -139,7 +157,7 @@ export function createChat({ state, api, runBusy, runModelWork, applyProject, no
     const current = last.answer?.commit === state.project?.commit;
     const node = current ? state.nodes.get(last.node) : null;
     const answer = last.answer || {};
-    const change = answer.candidates?.length || answer.impact?.length;
+    const change = answer.candidates?.length || answer.additions?.length || answer.impact?.length;
     const claims = answer.reading?.claims || answer.claims || [];
     const flow = claims.some(claim => claim.flow || /^流程[／/]/.test(claim.text))
       || /流程|從開始到完成|經過哪些步驟/.test(last.question);
@@ -162,7 +180,7 @@ export function createChat({ state, api, runBusy, runModelWork, applyProject, no
     for (const question of questions.filter(question => question !== last.question)) {
       section.append(actionButton(question, () => fillQuestion(question, node?.id || null), 'followup-question'));
     }
-    last.element.append(section);
+    last.element.insertBefore(section, last.element.querySelector('.sent-list'));
   }
   function renderConversation() {
     const container = $('#conversation');
@@ -181,30 +199,39 @@ export function createChat({ state, api, runBusy, runModelWork, applyProject, no
     for (const entry of state.chats) {
       if (!entry.element) {
         const question = textElement('div', '', 'user-question');
-        question.append(textElement('strong', '你', 'message-role'), textElement('div', entry.question));
+        const message = textElement('div', '');
+        const context = entry.context || state.nodes.get(entry.node);
+        if (context) message.append(textElement('div', '◆ 節點脈絡：' + titleOf(context), 'question-scope'));
+        message.append(textElement('div', entry.question));
+        question.append(textElement('strong', '你', 'message-role'), message);
         entry.element = textElement('div', '', 'agent-answer'); container.append(question, entry.element);
       }
       if (entry.rendered === entry.status) { if (entry.status === 'pending') updatePending(entry); continue; }
-      entry.rendered = entry.status; entry.element.replaceChildren(textElement('strong', 'AI', 'message-role'));
+      entry.rendered = entry.status; entry.element.replaceChildren();
+      const elapsed = textElement('span', formatElapsed((entry.finished ?? performance.now()) - entry.started), 'answer-elapsed');
       if (entry.status === 'pending') {
         const pending = textElement('div', '', 'pending-answer');
         pending.setAttribute('role', 'status');
+        pending.append(elapsed, textElement('div', '', 'progress-content'));
         entry.element.append(pending);
         updatePending(entry);
       } else if (entry.status === 'failed' || entry.status === 'interrupted') {
-        entry.element.append(textElement('p', entry.error), actionButton('重試回答', () => requestAnswer(entry), 'retry-answer folder-button'));
+        entry.element.append(elapsed, textElement('p', entry.error), actionButton('重試回答', () => requestAnswer(entry), 'retry-answer folder-button'));
       } else {
-        renderAnswer(entry.answer, entry.element, entry.question, () => showImpact(entry), id => showAnswerNode(entry, id));
-        if (entry.model) entry.element.append(textElement('span', '模型：' + entry.model + ' · 推理：' + effortLabel(entry.reasoningEffort), 'answer-model'));
+        const plan = entry.answer.candidates?.length || entry.answer.additions?.length;
+        const meta = textElement('div', (plan ? '修改規劃' : '回答') + ' · ' + entry.answer.commit.slice(0, 12) + ' · ', 'label');
+        meta.append(elapsed);
+        if (entry.model) meta.append(textElement('span', '模型：' + entry.model + ' · 推理：' + effortLabel(entry.reasoningEffort), 'answer-model'));
+        entry.element.append(meta);
+        renderAnswer(entry.answer, entry.element, entry.question);
       }
-      const elapsed = textElement('span', '', 'answer-elapsed'); entry.element.append(elapsed);
-      elapsed.textContent = formatElapsed((entry.finished ?? performance.now()) - entry.started);
     }
     renderFollowups();
   }
   function resizeInput() {
     if (state.screen !== 'question') return;
     const input = $('#questionInput'), maximum = Math.max(44, Math.min(6 * 26 + 18, $('#questionPage').clientHeight * .25));
+    input.placeholder = input.clientWidth < 370 ? '輸入專案問題' : '問這個專案：在哪實作、為何這樣寫、想改某功能要動哪裡';
     input.style.height = '44px';
     input.style.height = Math.min(maximum, Math.max(44, input.scrollHeight + 2)) + 'px';
     input.style.overflowY = input.scrollHeight + 2 > maximum ? 'auto' : 'hidden';
@@ -219,7 +246,7 @@ export function createChat({ state, api, runBusy, runModelWork, applyProject, no
         resizeInput();
       }
       entry.status = 'pending'; entry.started = performance.now(); entry.finished = null;
-      entry.progress = null; state.remoteWork = null; jump.hidden = true;
+      entry.progress = null; entry.stages = []; state.remoteWork = null; jump.hidden = true;
       renderConversation();
       if (isNew) $('#conversation').scrollTop = $('#conversation').scrollHeight;
       renderQuestionStatus();

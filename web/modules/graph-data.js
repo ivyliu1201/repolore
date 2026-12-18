@@ -1,3 +1,5 @@
+import { layerColumns } from './layers.js';
+
 // Pure graph projections: preserve evidence and never mutate the indexed graph.
 
 // Reuse only the current explanation's supported purpose; otherwise keep the
@@ -63,15 +65,85 @@ export function answerMethods(answer, project, nodes) {
   return [...found.values()];
 }
 
+function overlaps(node, ref) {
+  const start = ref.start || ref.line;
+  return node.path === ref.path && ['Symbol', 'API', 'Test', 'DataModel'].includes(node.type) &&
+    node.line <= (ref.end || start) && (node.end_line || node.line) >= start;
+}
+
 export function impactItems(answer, project, nodes) {
   const sameVersion = answer.commit === project.commit;
   return (answer.candidates || []).map(candidate => {
     const file = project.files.find(f => f.path === candidate.path);
-    const supported = file && candidate.evidence?.some(e => e.path === candidate.path && e.start >= 1 && e.end >= e.start && e.end <= file.line_count);
-    const matches = sameVersion && supported ? [...nodes.values()].filter(n => n.path === candidate.path && n.type === 'Symbol' &&
-      (n.name === candidate.symbol || n.qualified === candidate.symbol) && candidate.evidence.some(e => e.path === n.path && n.line <= e.end && n.end_line >= e.start)) : [];
+    const ranges = (candidate.evidence || []).filter(e => e.path === candidate.path);
+    const valid = ranges.filter(e => e.start >= 1 && e.end >= e.start && e.end <= file?.line_count);
+    const supported = valid.length > 0;
+    const matches = sameVersion && supported && candidate.symbol ? [...nodes.values()].filter(n =>
+      (n.name === candidate.symbol || n.qualified === candidate.symbol) && valid.some(e => overlaps(n, e))) : [];
     const node = !sameVersion || !supported ? null : candidate.symbol && matches.length === 1 ? matches[0] : [...nodes.values()].find(n => n.type === 'File' && n.path === candidate.path);
     const location = !sameVersion ? '歷史版本 · 不套用目前圖譜' : !file ? '計畫項 · 尚無既有節點' : !supported ? '未定位 · 缺少可靠位置證據' : candidate.symbol && matches.length !== 1 ? '符號未唯一定位 · 改以檔案定位' : node ? '已定位' : '未定位';
-    return { ...candidate, node: node?.id, location };
+    const ref = matches.length === 1 ? valid.find(e => overlaps(node, e)) : valid[0] || ranges[0];
+    return { ...candidate, node: node?.id, location, ref };
   });
+}
+
+export function evidenceNode(ref, project) {
+  const matches = project.nodes.filter(node => overlaps(node, ref));
+  if (matches.length === 1) return matches[0];
+  return project.nodes.find(node => node.type === 'File' && node.path === ref.path);
+}
+
+export const impactKinds = {
+  must: '必須修改', new: '建議新增', maybe: '可能修改', confirm: '需要確認', related: '相關，不在候選內',
+};
+
+export function answerImpact(answer, project, nodes) {
+  const current = answer.commit === project.commit;
+  const { columns, place } = layerColumns(current ? project : {});
+  const items = new Map(), edges = [], positions = [];
+  const required = new Set();
+  function add(node, kind, ref, layerNode = node) {
+    const item = { ...node, kind, category: impactKinds[kind], ref, column: place(layerNode).column };
+    items.set(item.id, item);
+    return item;
+  }
+  for (const candidate of impactItems(answer, project, nodes)) {
+    const kind = Object.keys(impactKinds).find(key => impactKinds[key] === candidate.classification);
+    const node = nodes.get(candidate.node) || { type: 'File', id: 'candidate:' + positions.length, path: candidate.path };
+    const item = add(node, kind, candidate.ref || { path: candidate.path });
+    positions.push({ ...candidate, item });
+    if (kind === 'must' && candidate.node) required.add(candidate.node);
+  }
+
+  function anchorNode(ref) {
+    const node = current && evidenceNode(ref, project);
+    const existing = items.get(node?.id) || [...items.values()].find(item => item.type === 'File' && item.path === ref.path);
+    return existing || add(node || { type: 'File', id: 'anchor:' + ref.path, path: ref.path }, 'related', ref);
+  }
+  for (const addition of answer.additions || []) {
+    const anchors = (addition.anchors || []).map(anchorNode);
+    const index = Math.max(0, anchors.findIndex(node => node.column !== '未分類'));
+    const target = anchors[index];
+    const item = add({ id: 'addition:' + positions.length, name: addition.symbol || addition.path.split('/').at(-1),
+      path: addition.path, anchor: target }, 'new', addition.anchors?.[index], target || {});
+    positions.push({ ...addition, item });
+    for (const id of new Set(anchors.map(anchor => anchor.id))) {
+      edges.push({ source: item.id, target: id, type: 'ANCHOR' });
+    }
+  }
+  if (current) {
+    let callers = 0;
+    for (const edge of project.edges) {
+      if (edge.type !== 'CALLS' || !required.has(edge.target) || items.has(edge.source)) continue;
+      const caller = nodes.get(edge.source);
+      if (!caller) continue;
+      add(caller, 'related');
+      if (++callers === 6) break;
+    }
+    for (const edge of project.edges) {
+      if (items.has(edge.source) && items.has(edge.target) && ['CALLS', 'HANDLES', 'READS', 'WRITES'].includes(edge.type)) edges.push(edge);
+    }
+  }
+  const members = [...items.values()];
+  return { positions, edges, columns: columns.filter(label => members.some(item => item.column === label)), nodes: members };
 }

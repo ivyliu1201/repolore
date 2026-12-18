@@ -200,7 +200,7 @@ test('U04 numbered recommendations render one continuous sequence and retain sub
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: '問答', exact: true }).click();
   await page.locator('#questionInput').fill('新增狀態欄位'); await page.locator('#questionInput').press('Enter');
-  const section = page.locator('.answer-section').filter({ has: page.getByRole('heading', { name: '實作順序', exact: true }) });
+  const section = page.locator('.answer-section').filter({ has: page.getByRole('heading', { name: '做法與順序', exact: true }) });
   await expect(section).toBeVisible({ timeout: 90000 });
   await expect(section.locator('ol')).toHaveCount(1);
   await expect(section.locator('ol > li')).toHaveText(['調整 service.py。保留錯誤處理。', '更新 test_service.py。', '更新 README.md。', '確認第一個入口。', '確認第二個入口。']);
@@ -231,6 +231,7 @@ test('D08 D12 D13 compact chat retains context, navigation notifications and exi
   await page.getByRole('button', { name: '問答', exact: true }).click();
   await expect(page.locator('.agent-answer')).toContainText('Batch status returns ready.');
   await expect(page.locator('#questionStatus')).toHaveText('');
+  await expect(page.locator('.question-scope')).toContainText('Batch status');
   await page.setViewportSize({ width: 390, height: 844 });
   const form = await page.locator('#questionForm').boundingBox();
   expect(form.y + form.height).toBeLessThanOrEqual(844);
@@ -319,20 +320,20 @@ test('T05 R16 visible change plan with code tests and documentation', async ({ p
   await page.getByRole('button', { name: '問答', exact: true }).click();
   await page.locator('#questionInput').fill('新增狀態欄位'); await page.locator('#questionInput').press('Enter');
   await expect(page.locator('.agent-answer')).toContainText('可行性與建議方向');
-  await expect(page.locator('.agent-answer table')).toBeVisible();
-  for (const path of ['service.py', 'test_service.py', 'README.md']) await expect(page.locator('.agent-answer table')).toContainText(path);
-  await expect(page.getByRole('heading', { name: '實作順序', exact: true })).toBeVisible();
-  const additions = page.locator('.answer-section').filter({ has: page.getByRole('heading', { name: '建議新增' }) });
-  await expect(additions.locator('code')).toHaveText(['docs/migration.md', 'service.py', 'format_status']);
-  await expect(additions).toContainText('從專案說明連到遷移指南。');
+  await expect(page.locator('.agent-answer .tiers')).toBeVisible();
+  for (const path of ['service.py', 'test_service.py', 'README.md']) await expect(page.locator('.agent-answer .tiers')).toContainText(path);
+  await expect(page.getByRole('heading', { name: '做法與順序', exact: true })).toBeVisible();
+  const additions = page.locator('.addition');
+  await expect(additions.locator('.position-link code')).toHaveText(['docs/migration.md', 'service.py', 'format_status']);
+  await expect(additions.first()).toContainText('從專案說明連到遷移指南。');
   await expect(additions.locator('.shared-citation')).toBeVisible();
   await additions.locator('.claim-evidence summary').click();
   await expect(additions.locator('.evidence-preview')).toContainText('README.md · commit');
   await expect(page.locator('.agent-answer ol')).not.toContainText('docs/migration.md');
-  await expect(page.getByRole('heading', { name: '驗證方式', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '驗證', exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath('change-plan.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  const cells = page.locator('.candidate-table tr').nth(1).locator('td');
+  const cells = page.locator('.tier .position').first().locator(':scope > *');
   await cells.first().scrollIntoViewIfNeeded();
   const positions = await cells.evaluateAll(items => items.map(item => { const box = item.getBoundingClientRect(); return { x: box.x, width: box.width, y: box.y }; }));
   expect(positions.every(position => Math.abs(position.x - positions[0].x) < 1 && position.width > 190)).toBe(true);
@@ -404,7 +405,7 @@ test('T07 R14 R15 R19 composition, duplicate prevention, retry and reading posit
   await expect(page.locator('.agent-answer').getByRole('button', { name: 'service.py:1–2', exact: true })).toHaveCount(0);
   await expect(page.locator('.agent-answer .claim-evidence')).toHaveCount(1);
   await page.locator('.agent-answer .claim-evidence summary').click();
-  await expect(page.locator('.agent-answer').getByRole('button', { name: '開啟完整來源', exact: true })).toBeVisible();
+  await expect(page.locator('.agent-answer').getByRole('button', { name: '在詳情查看來源', exact: true })).toBeVisible();
   for (let i = 0; i < 4; i++) {
     await input.fill('請繼續說明批次狀態 ' + i); await input.press('Enter');
     await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
@@ -451,4 +452,164 @@ for (const action of ['explain', 'map']) test(`B04 B05 queued question follows r
   await input.press('Enter');
   await expect(page.locator('.answer-summary')).toHaveCount(2);
   await expect(page.locator('.pending-answer')).toHaveCount(0);
+});
+
+const service = { path: 'service.py', start: 1, end: 2 };
+const candidate = { path: service.path, symbol: 'batch_status', classification: '可能修改', reason: '補上狀態。', evidence: [service] };
+
+async function openChat(page, project, answer) {
+  await page.route('**/api/project', route => route.fulfill({ json: { project } }));
+  await page.route('**/api/ask', route => route.fulfill({ json: {
+    status: 'complete', project, answer: { commit: project.commit, ...answer },
+    message_id: route.request().postDataJSON().message_id,
+  } }));
+  await page.goto('/');
+  await expect(page.locator('.send-button')).toBeEnabled();
+  await page.locator('[data-screen=question]').click();
+  await page.locator('#questionInput').fill('如何調整查詢？');
+  await page.locator('#questionInput').press('Enter');
+  await expect(page.locator('.answer-summary')).toHaveText(answer.summary);
+}
+
+test('T19 plan groups positions, opens anchors and returns to the same conversation position', async ({ page }, info) => {
+  const project = await indexedProject(page);
+  const method = project.nodes.find(node => node.name === 'batch_status' && node.type === 'Symbol');
+  const caller = project.nodes.find(node => node.name === 'caller' && node.type === 'Symbol');
+  project.edges = [{ type: 'CALLS', source: caller.id, target: method.id, status: 'Verified', path: caller.path, line: caller.line }];
+  project.layers = { 'service.py': { side: '後端', layer: '流程' }, 'pipeline_0.py': { side: '後端', layer: '規則' } };
+  const other = { path: 'pipeline_0.py', start: 1, end: 2 };
+  await openChat(page, project, {
+    summary: '新增格式轉換，保留現有查詢。', candidates: [
+      { ...candidate, path: other.path, symbol: 'process_0', evidence: [other] },
+      { ...candidate, classification: '需要確認', reason: '確認查詢回傳值。' },
+    ],
+    additions: [{ path: 'format.py', reason: '集中處理格式。', anchors: [service] }],
+    recommendations: ['修改格式。', '執行測試。'], verification: ['核對回傳值。'], risks: ['舊用戶端。'], impact: ['查詢結果格式。'],
+  });
+  const answer = page.locator('.agent-answer');
+  await expect(answer.locator(':scope > .answer-summary + .impact-heading + .impact-graph + .answer-section + .tiers + .plan-steps')).toBeVisible();
+  await expect(answer.locator('.answer-section').first()).toHaveText('查詢結果格式。');
+  await expect(answer.locator('.impact-graph .lay')).toHaveText(['流程', '規則']);
+  await expect(answer.locator('.nd')).toHaveCount(3);
+  for (const kind of ['maybe', 'confirm', 'new']) await expect(answer.locator('.nd.' + kind)).toHaveCount(1);
+  await expect(answer.locator('.nd.new rect')).toHaveCSS('stroke-dasharray', '4px, 3px');
+  await expect(answer.locator('.anchor')).toHaveCSS('stroke-dasharray', '4px, 3px');
+  await expect(answer.locator('.tier h4')).toHaveText(['必須修改1', '可能修改1', '需要確認1']);
+  await expect(answer.locator('.must .position-link')).toHaveText('format.py新增');
+  await expect(answer.locator('.plan-steps h3')).toHaveText(['做法與順序', '驗證', '風險']);
+  const scroll = () => page.locator('#conversation').evaluate(el => el.scrollTop);
+  const fits = () => page.evaluate(() => [document.documentElement, ...document.querySelectorAll('#questionPage,#conversation,.impact-graph')]
+    .every(el => el.scrollWidth <= el.clientWidth + 1));
+  for (const size of [{ width: 1440, height: 900 }, { width: 1280, height: 800 }]) {
+    await page.setViewportSize(size);
+    await expect.poll(fits).toBe(true);
+    await page.locator('#conversation').evaluate(el => el.scrollTop = 35);
+    const top = await scroll();
+    expect(top).toBeGreaterThan(0);
+    await page.screenshot({ path: info.outputPath('plan-' + size.width + '.png') });
+    await answer.locator('.tier.maybe .position-link').click();
+    await expect(page.locator('#detailTitle')).toHaveText('process_0');
+    await expect.poll(fits).toBe(true);
+    expect(await scroll()).toBe(top);
+    await answer.locator('.nd.new').click();
+    await expect(page.locator('#detailTitle')).toHaveText('batch_status');
+    await answer.locator('.nd.maybe').press('Enter');
+    await expect(page.locator('#detailTitle')).toHaveText('process_0');
+    await expect(page.locator('.src pre')).toContainText('return 0');
+    await page.screenshot({ path: info.outputPath('plan-detail-' + size.width + '.png') });
+    await page.locator('#viewSource').click();
+    await expect(page.locator('#sourcePath')).toHaveText(other.path);
+    await page.locator('#closeReader').click();
+    await expect(page.locator('#viewSource')).toBeFocused();
+    expect(await scroll()).toBe(top);
+    await page.keyboard.press('Escape');
+    await answer.locator('.nd.maybe').press('Enter');
+    await expect(page.locator('#detailTitle')).toHaveText('process_0');
+    await page.keyboard.press('Escape');
+    await expect(answer.locator('.nd.maybe')).toBeFocused();
+    expect(await scroll()).toBe(top);
+  }
+});
+
+test('T19 optional-only plan omits empty cards and columns', async ({ page }) => {
+  await openChat(page, await indexedProject(page), { summary: '只需檢查狀態。', candidates: [candidate] });
+  await expect(page.locator('.tier')).toHaveCount(1);
+  await expect(page.locator('.tier.maybe')).toContainText(candidate.reason);
+  await expect(page.locator('.impact-graph .nd')).toHaveCount(1);
+  await expect(page.locator('.plan-steps,.agent-answer .answer-section,.addition')).toHaveCount(0);
+});
+
+test('T19 model markup in reasons and proposed paths stays inert', async ({ page }) => {
+  const payload = '<img src=x onerror=window.unsafePlan=1>';
+  await openChat(page, await indexedProject(page), { summary: '顯示路徑。',
+    candidates: [{ ...candidate, reason: payload, classification: '必須修改' }],
+    additions: [{ path: payload, anchors: [service], reason: '建議位置' }] });
+  await expect(page.locator('.tier .position').first()).toContainText(payload);
+  await expect(page.locator('.addition code')).toHaveText(payload);
+  await expect(page.locator('.impact-graph .new title')).toContainText(payload);
+  await expect(page.locator('.impact-graph .related').filter({ hasText: 'caller' })).toHaveCount(1);
+  await expect(page.locator('.agent-answer img')).toHaveCount(0);
+  expect(await page.evaluate(() => window.unsafePlan)).toBeUndefined();
+});
+
+test('T19 ordinary answer preserves evidence and links the collapsed disclosure list', async ({ page }) => {
+  const project = await indexedProject(page);
+  project.request_source_chars = 4000;
+  await openChat(page, project, { summary: '查詢結果見 service.py。', claims: [{ text: '回傳固定狀態。', status: 'Verified', kind: 'code', evidence: [service] }],
+    sent: { items: [{ kind: 'read', ...service }, { kind: 'search', path: 'service.py', line: 2 },
+      { kind: 'metadata', tool: 'dependencies', calls: 2 }], chars: 1200, limit_reached: true } });
+  const answer = page.locator('.agent-answer');
+  await expect(answer.locator('.impact-graph')).toHaveCount(0);
+  await expect(answer.locator('.claim-status')).toHaveText('程式依據');
+  await answer.locator('.answer-summary').getByRole('button', { name: 'service.py' }).click();
+  await expect(page.locator('#detailTitle')).toHaveText('batch_status');
+  await page.keyboard.press('Escape');
+  await answer.locator('.claim-evidence summary').click();
+  await answer.getByText('在詳情查看來源').click();
+  await expect(page.locator('#detailTitle')).toHaveText('batch_status');
+  await page.keyboard.press('Escape');
+  const sent = answer.locator('.sent-list:last-child');
+  await expect(sent.locator('summary')).toContainText('讀取 3 項 · 1,200 字元');
+  await expect(sent.locator('summary')).toContainText('已達送出上限');
+  await expect(sent.locator('.usage i')).toHaveCSS('width', '24px');
+  await expect(sent.locator('p').first()).toBeHidden();
+  await sent.locator('summary').click();
+  await expect(sent.locator('p')).toHaveText(['read · service.py:1–2', 'search · service.py:2', 'dependencies · 2 次']);
+  await sent.getByText('service.py:2', { exact: true }).click();
+  await expect(page.locator('.src pre i')).toHaveText('2');
+  await expect(page.locator('#questionPage')).toBeVisible();
+});
+
+test('T19 progress shows only observed stages, locations and actual counts', async ({ page }, info) => {
+  await indexedProject(page);
+  await page.goto('/');
+  await expect(page.locator('.send-button')).toBeEnabled();
+  await page.locator('[data-screen=question]').click();
+  let id, release;
+  const gate = new Promise(resolve => release = resolve);
+  const progress = { stage: 'model', latest: { kind: 'read', ...service }, chars: 1234, limit: 8000, ranges_read: 3, files_read: 2 };
+  await page.route('**/api/ask', async route => {
+    id = route.request().postDataJSON().message_id;
+    await gate;
+    await route.continue();
+  });
+  await page.route('**/api/conversation', route => route.fulfill({ json: { conversation: { messages: [{ id, progress }] } } }));
+  await page.locator('#questionInput').fill('查詢哪些來源？');
+  await page.locator('#questionInput').press('Enter');
+  const pending = page.locator('.pending-answer');
+  try {
+    await expect(pending.locator('.phases span')).toHaveText(['讀取來源']);
+    await expect(pending).toContainText('讀取 service.py 1–2');
+    await expect(pending).toContainText('本題已讀取 2 份來源、3 段內容 · 1,234 / 8,000 字元');
+    await expect(pending.locator('.answer-elapsed')).not.toHaveText('已用 0 秒');
+    progress.stage = 'validation';
+    progress.latest = { kind: 'search', path: 'README.md' };
+    await expect(pending.locator('.phases span')).toHaveText(['讀取來源', '驗證引用']);
+    await expect(pending).toContainText('搜尋 README.md');
+    await expect(pending).not.toContainText('%');
+    await page.screenshot({ path: info.outputPath('pending.png') });
+    progress.stage = 'repair';
+    await expect(pending.locator('.phases span')).toHaveText(['讀取來源', '驗證引用', '修正一次']);
+  } finally { release(); }
+  await expect(page.locator('.answer-summary')).toBeVisible();
 });

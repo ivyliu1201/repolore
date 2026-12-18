@@ -5,7 +5,22 @@ const time = value => value ? new Date(value).toLocaleString('zh-TW') : '—';
 const categories = { default: '預設', custom: '自訂', too_large: '過大', sensitive: '機密' };
 const actions = { chat: '問答', ask: '問答', overview: '建立地圖', map: '功能地圖', map_update: '更新地圖', explain: '產生說明' };
 
-function table(heading, labels, rows) {
+function topFiles(files) {
+  const section = el('section', '', 'top-files');
+  section.append(el('h2', '送出最多次的檔案'));
+  const top = [...files].sort((a, b) => b.count - a.count).slice(0, 10);
+  if (!top.length) section.append(el('p', '尚無紀錄'));
+  for (const file of top) {
+    const row = el('div', '', 'brow'), track = el('span', '', 'track'), fill = el('i', '');
+    fill.style.width = 100 * file.count / top[0].count + '%';
+    track.append(fill);
+    row.append(el('code', file.path), track, el('span', file.count, 'num'));
+    section.append(row);
+  }
+  return section;
+}
+
+function table(heading, labels, rows, empty = '尚無紀錄') {
   const section = el('section', ''), table = el('table', '', 'tbl');
   const header = table.createTHead().insertRow();
   for (const label of labels) header.append(el('th', label));
@@ -14,7 +29,7 @@ function table(heading, labels, rows) {
     const row = body.insertRow();
     for (const value of values) row.insertCell().append(value ?? '—');
   }
-  section.append(el('h2', heading), rows.length ? table : el('p', '尚無紀錄'));
+  section.append(el('h2', heading), rows.length ? table : el('p', empty));
   return section;
 }
 
@@ -37,8 +52,7 @@ export function createPrivacy({ state, api, runBusy, applyProject, loadExplanati
     content.append(el('h1', '隱私'), el('p', sending_confirmed_at ? '送出同意時間 ' + time(sending_confirmed_at) : '尚未同意送出'),
       el('h2', '各目錄曾送出檔案數／檔案總數'), directoryBars(state.project.files, new Set(files.map(file => file.path))));
     const columns = el('div', '', 'cols2');
-    const top = [...files].sort((a,b) => b.count - a.count).slice(0, 10);
-    columns.append(table('送出最多次的檔案', ['檔案', '次數'], top.map(file => [el('code', file.path), file.count])),
+    columns.append(topFiles(files),
       table('最近的送出', ['動作', '時間', '字元數'], recent.map(item => [actions[item.action] || item.action, time(item.created_at), item.chars])));
     const rows = patterns.map(pattern => [el('code', pattern), '自訂',
       actionButton('移除', () => save(patterns.filter(value => value !== pattern)), 'link')]);
@@ -69,7 +83,7 @@ export function createPrivacy({ state, api, runBusy, applyProject, loadExplanati
         });
       }, 'btn'));
     content.append(columns, actionButton('清除送出紀錄', () => clear.showModal(), 'btn'), clear,
-      table('排除清單', ['路徑', '來源', ''], rows), add);
+      table('排除清單', ['路徑', '來源', ''], rows, '目前沒有被排除的檔案'), add);
     page.replaceChildren(content);
   }
   async function loadPrivacy() {

@@ -270,9 +270,9 @@ test('T18 privacy aggregates disclosures, saves all patterns and confirms cleari
   });
   await start(page, project);
   await page.locator('[data-screen=privacy]').click();
-  await expect(page.locator('.brow').filter({ hasText: 'src/' })).toContainText('12 / 13');
-  await expect(page.locator('.cols2 table').first().locator('tbody tr')).toHaveCount(10);
-  await expect(page.locator('.cols2 tbody td').first()).toHaveText('src/11.py');
+  await expect(page.locator('.bars .brow').filter({ hasText: 'src/' })).toContainText('12 / 13');
+  await expect(page.locator('.top-files .brow')).toHaveCount(10);
+  await expect(page.locator('.top-files code').first()).toHaveText('src/11.py');
   await expect(page.locator('.cols2 tbody td').last()).toHaveText('—');
   await page.screenshot({ path: info.outputPath('privacy.png') });
   await page.getByLabel('自訂排除').fill('src/local.py');
@@ -303,4 +303,20 @@ test('T18 filenames and model markup remain inert text', async ({ page }) => {
   await expect(page.locator('.graph')).toContainText(payload);
   await expect(page.locator('img')).toHaveCount(0);
   expect(await page.evaluate(() => window.executed)).toBeUndefined();
+});
+
+test('T19 privacy scales file counts and distinguishes empty exclusions', async ({ page }) => {
+  const project = await indexedProject(page);
+  project.exclusions = [];
+  project.coverage.excluded = [];
+  const files = [{ path: 'README.md', count: 2 }, { path: 'service.py', count: 5 }];
+  await page.route('**/api/disclosures', route => route.fulfill({ json: { disclosures: { files, actions: [] } } }));
+  await start(page, project);
+  await page.locator('[data-screen=privacy]').click();
+  const bars = page.locator('.top-files .brow');
+  await expect(bars.locator('code')).toHaveText(['service.py', 'README.md']);
+  await expect(bars.locator('.num')).toHaveText(['5', '2']);
+  await expect(bars.first().locator('i')).toHaveCSS('width', '90px');
+  await expect(bars.last().locator('i')).toHaveCSS('width', '36px');
+  await expect(page.getByText('目前沒有被排除的檔案')).toBeVisible();
 });
