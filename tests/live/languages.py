@@ -65,7 +65,7 @@ def run():
             assert "UNCOMMITTED_SENTINEL" not in json.dumps(answer)
             print(json.dumps({"commit": revision[:12], "summary": answer["summary"],
                               "claims": answer["claims"], "candidates": answer["candidates"],
-                              "additions": answer["additions"], "layers": answer["layers"]},
+                              "additions": answer["additions"], "layers": answer["layers"], "unread": answer["unread"]},
                              ensure_ascii=False), flush=True)
 
         git("init", "--quiet")

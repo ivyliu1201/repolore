@@ -70,8 +70,26 @@ def _turn_reads(tools, reads):
     return [r for r in receipts if r.get("kind", "read") == "read"]
 
 
-def _verified_layers(items, tools, reads):
-    paths = {r["path"] for r in _turn_reads(tools, reads) if r["commit"] == tools.revision}
+def _unread_sources(items, tools, read_paths):
+    if not isinstance(items, list):
+        return []
+    unread = {}
+    for item in items:
+        if not isinstance(item, dict) or item.keys() != {"path", "reason"}:
+            continue
+        path, reason = item["path"], item["reason"]
+        if (not isinstance(path, str) or path in read_paths or path in unread
+                or path not in tools.snapshot["files"] or tools.policy.path_category(path)
+                or not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 30
+                or len(reason.strip().splitlines()) != 1 or sensitive(reason)):
+            continue
+        unread[path] = {"path": path, "reason": reason.strip()}
+        if len(unread) == 10:
+            break
+    return list(unread.values())
+
+
+def _verified_layers(items, tools, paths):
     counts = Counter(item["path"] for item in items
                      if isinstance(item, dict) and isinstance(item.get("path"), str))
     verified = []
@@ -95,9 +113,12 @@ def validate_answer(answer, tools, *, mode="chat"):
         raise ValueError("模型回覆缺少必要欄位或包含未定義欄位")
     if answer["commit"] != tools.revision:
         raise ValueError("模型引用了不同的 commit")
+    reads, commits = tools.session_evidence()
+    turn_reads = _turn_reads(tools, reads)
+    read_paths = {r["path"] for r in turn_reads if r["commit"] == tools.revision}
+    answer = {**answer, "unread": _unread_sources(answer["unread"], tools, read_paths)}
     if not isinstance(answer["summary"], str) or sensitive(json.dumps(answer, ensure_ascii=False)):
         raise ValueError("模型輸出無效或包含疑似敏感內容")
-    reads, commits = tools.session_evidence()
 
     def check_commits(value):
         for prefix in re.findall(r"commit:([0-9a-f]{7,64})(?![0-9a-f])", json.dumps(value).lower()):
@@ -167,7 +188,6 @@ def validate_answer(answer, tools, *, mode="chat"):
     if not isinstance(additions, list):
         candidate_errors.append({"reason": "建議新增欄位 additions 必須為陣列"})
     elif additions:
-        anchor_reads = _turn_reads(tools, reads)
         for item in additions:
             if not isinstance(item, dict):
                 candidate_errors.append({"reason": "建議新增項目必須為物件"})
@@ -176,7 +196,7 @@ def validate_answer(answer, tools, *, mode="chat"):
                 # Store the normalized path so the published plan matches indexed paths.
                 item["path"] = _check_addition(item, tools, mode)
                 check_commits(item)
-                check_evidence(item["anchors"], source_reads=anchor_reads)
+                check_evidence(item["anchors"], source_reads=turn_reads)
             except ValueError as error:
                 candidate_errors.append({"path": item.get("path"), "symbol": item.get("symbol"), "reason": str(error)})
     layers = answer["layers"]
@@ -186,7 +206,7 @@ def validate_answer(answer, tools, *, mode="chat"):
         candidate_errors.append({"reason": "問答與節點說明的 layers 必須為空陣列"})
     elif layers:
         with Timings(tools.database).measure("validation", mode=mode, commit=tools.revision) as timing:
-            verified = _verified_layers(layers, tools, reads)
+            verified = _verified_layers(layers, tools, read_paths)
             timing["layers_dropped"] = len(layers) - len(verified)
             answer = {**answer, "layers": verified}
     for feature in answer["features"]:

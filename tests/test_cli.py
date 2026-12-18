@@ -19,7 +19,7 @@ class Backend:
         evidence = [{"path": "hello.py", "start": 1, "end": 2}]
         return {"commit": tools.revision, "summary": "Greeting module.",
                 "claims": [{"text": "Returns hello.", "status": "Verified", "evidence": evidence}],
-                "candidates": [], "additions": [], "layers": [], "impact": [], "recommendations": [], "risks": [], "verification": [],
+                "candidates": [], "additions": [], "layers": [], "unread": [], "impact": [], "recommendations": [], "risks": [], "verification": [],
                 "features": [{"name": "Greeting", "description": "Produce a greeting", "evidence": evidence}]}
 
 
@@ -83,6 +83,7 @@ def test_map_uses_snapshot_implementations_and_rebuilds_on_request(repository, c
     repo, database, *_ = repository
     invoke, sha, backend = cli
     result = invoke("map", "--accept-sending")
+    assert result["unread"] == []
     assert result["commit"] == sha and result["summary"] == "Greeting module."
     assert result["map"] == invoke("status")["map"] == {"status": "current", "commit": sha, "changed_features": []}
     assert result["sent"]["items"][0]["path"] == "hello.py"
@@ -167,7 +168,7 @@ def test_question_cli_uses_evidence(repository, cli):
     assert result["commit"] == invoke("status")["commit"] == second
     assert result["evidence"][0]["path"] == "hello.py"
     assert result["coverage"]["semantic_state"] == "pending"
-    assert result["sent"]["chars"] == len("def hello():\n    return 'hi'")
+    assert result["sent"]["chars"] == len("1: def hello():\n2:     return 'hi'")
     assert [mode for mode, _ in backend.calls] == ["chat", "chat"]
 
 

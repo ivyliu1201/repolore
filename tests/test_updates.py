@@ -108,7 +108,7 @@ def source_answer(tools):
     return {"commit": tools.revision, "summary": source["text"],
             "claims": [{"text": source["text"], "status": "Verified", "evidence": [
                 {"path": "service.py", "start": 1, "end": 2}]}],
-            "candidates": [], "additions": [], "layers": [], "impact": [], "recommendations": [], "risks": [], "verification": [], "features": []}
+            "candidates": [], "additions": [], "layers": [], "unread": [], "impact": [], "recommendations": [], "risks": [], "verification": [], "features": []}
 
 
 def test_questions_update_and_can_return_to_an_older_commit(repository):

@@ -9,7 +9,7 @@ from app.feature_map import (OVERVIEW_READING_VERSION, changed_features, map_sta
                              new_entries, with_map_metadata)
 from app.graph import add_features
 from app.indexer import index_repository, snapshot_current, status_summary
-from app.layers import resolve_layers
+from app.layers import reading_hints, resolve_layers, symbol_layers
 from app.source_policy import ExclusionPolicy
 from app.settings import resolve_send_limit
 from app.storage import Storage
@@ -111,12 +111,14 @@ class ProjectCatalog:
                        'changed_features': sorted(changed_features(overview, snapshot))}
         state = {'commit': revision, 'head': head, 'sending_confirmed': confirmed_at is not None,
                  'sending_confirmed_at': confirmed_at, 'request_source_chars': resolve_send_limit(),
+                 'map_source_chars': resolve_send_limit(mode='overview'),
                  'exclusions': patterns,
                  'overview': overview, 'map': feature_map,
                  'needs_index': revision != head or not snapshot_current(snapshot, policy)}
         if not policy.matches_snapshot(snapshot):
-            return {**state, 'coverage': None, 'nodes': [], 'edges': [], 'files': [], 'layers': {}}
+            return {**state, 'coverage': None, 'nodes': [], 'edges': [], 'files': [], 'layers': {}, 'symbol_layers': {}}
         saved = (overview or {}).get('layers', {})
+        layers = resolve_layers(snapshot, saved)
         # Feature evidence decides "implementation changed"; claims and layer labels add the rest.
         sources = dict((overview or {}).get('claim_sources', {}))
         for feature in (overview or {}).get('features', []):
@@ -126,7 +128,7 @@ class ProjectCatalog:
         changed.update(path for path, item in saved.items()
                        if path in snapshot['files'] and item.get('blob') != snapshot['files'][path]['blob'])
         return {**state, 'coverage': status_summary(snapshot),
-                'layers': resolve_layers(snapshot, saved),
+                'layers': layers, 'symbol_layers': symbol_layers(snapshot, layers),
                 'nodes': snapshot['nodes'], 'edges': snapshot['edges'],
                 'files': [{'path': path, 'language': data['language'], 'line_count': data['line_count'],
                            'implementation_changed': path in changed}
@@ -169,6 +171,7 @@ class ProjectCatalog:
         incremental = False
         if not existing:
             prompt = load_prompt('overview-web')
+            prompt += '\n' + json.dumps({'reading_hints': reading_hints(snapshot)}, ensure_ascii=False)
         elif affected or entries:
             incremental = True
             prompt = self._update_prompt(affected, entries, policy)
@@ -179,7 +182,8 @@ class ProjectCatalog:
             prompt, check = self._reading_request(policy)
         try:
             if prompt is None:
-                answer = dict(features=[], claims=[], candidates=[], additions=[], layers=[], request='', sent=sent_items([]))
+                answer = dict(features=[], claims=[], candidates=[], additions=[], layers=[], unread=[],
+                              request='', sent=sent_items([]))
             else:
                 with general_session() as session:
                     answer = session.ask('overview', prompt, revision=revision, check_overview=check,

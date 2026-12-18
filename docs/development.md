@@ -36,7 +36,7 @@ py -3.13 -m venv .venv
 
 - `PUA_DATA_DIR` 可指定目標專案外的分析資料目錄，預設位置見 [README 的資料與隱私](../README.md#資料與隱私)。
 - `PUA_MODEL` 用於指定模型，選擇優先序見[規格 §8.1](../spec.md#81-模型選擇)。環境變數範例見 [.env.example](../.env.example)。
-- 單一請求的原始碼送出上限由 `config/agent.toml` 的 `request_source_chars` 設定。
+- `config/agent.toml` 的 `[agent]` 下，`request_source_chars` 設定問答與說明上限，`map_source_chars` 設定地圖與介紹更新上限。兩者均須為正整數，預設值與計算方式見[規格 §3.5](../spec.md#35-送出量限制)。
 
 ## Docker 建置與登入
 

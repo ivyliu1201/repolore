@@ -53,6 +53,29 @@ def prepare(repository, backend=None, *, backend_factory=None):
     return WebProject(repo, database, backend or Backend(), backend_factory=backend_factory), sha
 
 
+def test_project_symbol_layers_only_override_functions_outside_tests(repository):
+    _, _, write, _, _ = repository
+    write('db/transactions.ts', '''
+        function validateType() {}
+        function listRecentTransactions() {}
+        function fetch() {}
+        function issue() {}
+        class CheckInput { verify_cost() {} }
+        const CAN_save = () => true;
+    ''')
+    write('tests/helpers.ts', 'function validateX() {}')
+    write('service/flow.py', 'def save_record(): pass\ndef listener(): pass\n')
+    project, _ = prepare(repository)
+    with closing(project):
+        assert project.project()['symbol_layers'] == {}
+        state = project.dispatch(dict(action='index'))['project']
+        assert state['layers']['db/transactions.ts']['layer'] == '資料'
+        ids = {node['name']: node['id'] for node in state['nodes'] if node['type'] == 'Symbol'}
+        assert {'validateX', 'listRecentTransactions', 'fetch', 'CheckInput', 'issue', 'listener'} <= ids.keys()
+        assert state['symbol_layers'] == {
+            ids['validateType']: '規則', ids['verify_cost']: '規則', ids['CAN_save']: '規則', ids['save_record']: '資料'}
+
+
 def test_unconfirmed_project_keeps_local_work_and_restores_consent(repository):
     repo, database, write, commit, _ = repository
     write('service.py', "def batch_status():\n    return 'ready'\n")
@@ -68,6 +91,7 @@ def test_unconfirmed_project_keeps_local_work_and_restores_consent(repository):
         assert local['commit'] == sha and local['overview'] is None
         assert local['sending_confirmed_at'] is None
         assert local['request_source_chars'] == resolve_send_limit()
+        assert local['map_source_chars'] == resolve_send_limit(mode='overview')
         history = project.dispatch(dict(action='source', path='service.py', commit=sha, start=1, end=2, history='1'))
         assert history['segments'][0]['commit'] == sha
         assert local['map'] == {'status': 'missing', 'commit': None, 'changed_features': []}
@@ -82,7 +106,8 @@ def test_unconfirmed_project_keeps_local_work_and_restores_consent(repository):
         with pytest.raises(SendingNotConfirmed):
             project.dispatch(explain)
         assert project.dispatch({'action': 'conversation'})['conversation']['messages'] == []
-        assert 'ready' in project.dispatch(dict(action='source', path='service.py', commit=sha))['text']
+        assert project.dispatch(dict(action='source', path='service.py', commit=sha))['text'] == (
+            "def batch_status():\n    return 'ready'")
         cached = project.dispatch(dict(action='explanations', commit=sha))['answers']
         assert cached and all('sent' not in item['answer'] for item in cached)
         assert project.dispatch({**explain, 'node': cached[0]['node']})['answer'] == cached[0]['answer']

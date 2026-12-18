@@ -44,6 +44,7 @@ def _saved_layers(items, snapshot):
 def with_map_metadata(overview, snapshot):
     """Use the map's original snapshot for a fresh answer or a legacy map, never the latest index."""
     result = dict(overview)
+    result.setdefault('unread', [])
     if isinstance(result.get('layers'), list):
         result['layers'] = _saved_layers(result['layers'], snapshot)
     sources = result.pop('sources', None)
@@ -117,7 +118,7 @@ def merge_update(overview, answer, affected, snapshot):
     layers = matching_layers(snapshot, overview.get('layers'))
     layers.update(_saved_layers(answer.get('layers', []), snapshot))
     return {**overview, **answer, 'commit': revision, 'features': features, 'entries': _entry_ids(snapshot),
-            'layers': layers,
+            'layers': layers, 'unread': overview.get('unread', []),
             'summary': overview['summary'], 'summary_commit': overview.get('summary_commit', overview['commit']),
             'risks': overview['risks'], 'claims': claims, 'claim_sources': _sources(claims, snapshot)}
 

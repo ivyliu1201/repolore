@@ -172,7 +172,7 @@ def test_question_progress_counts_only_current_reads_and_hides_completed(reposit
         from app.workspace.readers import read_conversation
         conversation = read_conversation(repository[0], repository[1])['conversation']
         progress = conversation['messages'][-1]['progress']
-        source = "def batch_status():\n    return 'ready'"
+        source = "1: def batch_status():\n2:     return 'ready'"
         assert progress == dict(stage='model', files_read=1, ranges_read=1,
                                 chars=len(source) + len("    return 'ready'"), limit=120000,
                                 latest=dict(kind='search', path='service.py', start=2, end=2))

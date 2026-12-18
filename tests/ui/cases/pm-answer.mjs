@@ -14,7 +14,7 @@ test('PM04 answer flow keeps source-backed order and concise followup has only t
   claims.splice(1, 0, claims.pop());
   let calls = 0;
   await page.route('**/api/ask', route => route.fulfill({ json: {
-    answer: { commit: project.commit, summary: '查詢後回傳狀態。', claims, reading: { version: 1, claims }, evidence,
+    answer: { commit: project.commit, unread: [], summary: '查詢後回傳狀態。', claims, reading: { version: 1, claims }, evidence,
       recommendations: calls++ ? ['送出查詢。', '讀取狀態。', '取得結果。'] : [], risks: ['尚未查證外部服務。'] },
     project, message_id: route.request().postDataJSON().message_id, status: 'complete',
   } }));

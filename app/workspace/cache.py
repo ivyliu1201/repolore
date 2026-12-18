@@ -134,7 +134,9 @@ class ExplanationCache:
                     expected = self.cache_metadata(source, node, previous, metadata['sources'])
                     if any(metadata.get(key) != value for key, value in expected.items()):
                         continue
-                    answer = {key: deepcopy(previous[key]) for key in ANSWER_SCHEMA['properties']}
+                    # Local revalidation has no model turn or outstanding budget.
+                    answer = {key: deepcopy(previous[key]) for key in ANSWER_SCHEMA['properties'] if key != 'unread'}
+                    answer['unread'] = []
                     answer['commit'] = source.revision
                     for claim in answer['claims']:
                         reread_evidence(source, claim['evidence'])

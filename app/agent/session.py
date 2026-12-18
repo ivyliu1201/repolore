@@ -129,7 +129,7 @@ class AgentSession:
             with Storage(self.database) as store:
                 store.save(requested)
         log = Path(self._temporary.name) / f"{revision}-{policy.fingerprint}.jsonl"
-        tools = SourceTools(self.repository.root, self.database, revision, log, send_limit=resolve_send_limit())
+        tools = SourceTools(self.repository.root, self.database, revision, log, send_limit=resolve_send_limit(mode=mode))
         request = question
         if mode == 'chat' and knowledge and knowledge.get('commit') == revision:
             # Saved prose helps locate relevant evidence; it never creates read
@@ -218,6 +218,8 @@ class AgentSession:
                 if result is not None:
                     raise
         result['sent'] = sent_items(receipts)
+        if not result['sent']['limit_reached']:
+            result['unread'] = []
         return result
 
     def close(self):

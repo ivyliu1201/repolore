@@ -55,7 +55,7 @@ test('E02 each explicit explanation uses the model and effort selected when sent
   await page.route('**/api/explain', async route => {
     const body = route.request().postDataJSON(); requests.push(body);
     if (requests.length === 1) await first;
-    await route.fulfill({ json: { answer: { commit: body.commit, summary: '單次模型設定', evidence: [], risks: [] } } });
+    await route.fulfill({ json: { answer: { commit: body.commit, unread: [], summary: '單次模型設定', evidence: [], risks: [] } } });
   });
   await page.goto('/');
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');

@@ -23,7 +23,7 @@ test('A12 A13 impact belongs to the chosen answer and historical candidates stay
   await page.route('**/api/ask', route => {
     const request=route.request().postDataJSON(), old=request.question.includes('歷史');
     return route.fulfill({json:{project,message_id:request.message_id,status:'complete',answer:{commit:old?'a'.repeat(40):project.commit,
-      summary:'調整查詢',claims:[],risks:[],candidates:[
+      unread: [], summary:'調整查詢',claims:[],risks:[],candidates:[
         {path:'service.py',symbol:'batch_status',classification:'必須修改',reason:'對齊查詢輸出',evidence:[{path:'service.py',start:1,end:2}]},
         {path:'new-export.js',symbol:'',classification:'需要確認',reason:'建議新增匯出入口',evidence:[]}
       ],impact:['保留既有歷史資料'],recommendations:['先檢查來源']}}});

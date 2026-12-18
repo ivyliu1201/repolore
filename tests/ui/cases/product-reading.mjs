@@ -24,7 +24,7 @@ test('R03 adjacent semantic claims share a heading while preserving order and so
     const target = document.createElement('article'); target.id = 'grouped-reading'; document.body.append(target);
     const claims = ['生效條件／第一個條件。', '生效條件／第二個條件。', '其他使用者／不共享。', '生效條件／另一個情境。', '舉例／尚有一本可借。'].map((text, i) =>
       ({ text, status: 'Verified', kind: 'code', evidence: [{ path: 'service.py', start: i + 1, end: i + 1 }] }));
-    createAnswerRenderer({ loadSource() {}, readExcerpt: async () => ({}) }).renderAnswer({ commit:'pinned', summary:'判斷依據如下。', claims, risks:[] }, target);
+    createAnswerRenderer({ loadSource() {}, readExcerpt: async () => ({}) }).renderAnswer({ commit:'pinned', unread: [], summary:'判斷依據如下。', claims, risks:[] }, target);
   });
   await expect(page.locator('#grouped-reading .claim-heading')).toHaveText(['生效條件', '其他使用者', '生效條件', '舉例']);
   await expect(page.locator('#grouped-reading .answer-claim-group').first().locator('.answer-point')).toHaveCount(2);

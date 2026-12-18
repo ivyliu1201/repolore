@@ -50,7 +50,7 @@ class ResponsesFixture(BaseHTTPRequestHandler):
                       'claims': [{'text': 'Returns ready_for_collection.', 'status': 'Verified',
                                   'evidence': evidence}], 'features': [{'name': 'Order status',
                                   'description': 'Returns the order state.', 'evidence': evidence}],
-                      'candidates': [], 'additions': [], 'layers': [], 'impact': [], 'recommendations': [], 'risks': [], 'verification': []}
+                      'candidates': [], 'additions': [], 'layers': [], 'unread': [], 'impact': [], 'recommendations': [], 'risks': [], 'verification': []}
             item = {'type': 'message', 'id': 'msg_' + uuid.uuid4().hex, 'role': 'assistant',
                     'status': 'completed', 'content': [{'type': 'output_text', 'text': json.dumps(answer)}]}
         else:

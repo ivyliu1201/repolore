@@ -7,7 +7,7 @@ test('Q01 summary sentence is not repeated and grouped citations retain exact ra
   const claim = { text, status: 'Verified', kind: 'code', evidence: [{ path: 'service.py', start: 1, end: 1 }] };
   const claims = [claim, { ...claim, evidence: [{ path: 'service.py', start: 2, end: 2 }] }];
   await page.route('**/api/ask', route => route.fulfill({ json: { answer: { commit: project.commit,
-    summary: text + '建議先閱讀此方法。', reading: { claims }, claims, risks: [] }, project,
+    unread: [], summary: text + '建議先閱讀此方法。', reading: { claims }, claims, risks: [] }, project,
     message_id: route.request().postDataJSON().message_id, status: 'complete' } }));
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });

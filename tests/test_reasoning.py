@@ -137,8 +137,8 @@ def test_sdk_default_reloads_thread_configuration_after_explicit_effort(tmp_path
     backend = CodexBackend(tmp_path)
     backend.catalog = [{'id': 'a', 'supported_reasoning_efforts': ['low', 'high']}]
     try:
-        backend.run('chat', 'one', NS(revision='commit'), model='a', reasoning_effort='high')
-        backend.run('chat', 'two', NS(revision='commit'), model='a', reasoning_effort=None)
+        backend.run('chat', 'one', NS(revision='commit', send_limit=120000), model='a', reasoning_effort='high')
+        backend.run('chat', 'two', NS(revision='commit', send_limit=120000), model='a', reasoning_effort=None)
         assert events == ['thread/start', 'high', 'thread/resume', 'low']
         assert backend.thread_id == 'same-thread'
         assert backend.reasoning_effort is None
@@ -186,7 +186,7 @@ def test_resumed_thread_default_uses_fresh_environment_not_persisted_effort(tmp_
     backend.thread_id = 'saved-thread'
     backend.catalog = [{'id': 'a', 'default_reasoning_effort': 'low', 'supported_reasoning_efforts': ['low', 'medium', 'high']}]
     try:
-        backend.run('chat', 'default', NS(revision='commit'), model='a')
+        backend.run('chat', 'default', NS(revision='commit', send_limit=120000), model='a')
         assert events == ['unloaded', expected]
         assert backend.reasoning_effort is None and backend.thread_id == 'saved-thread'
     finally:
