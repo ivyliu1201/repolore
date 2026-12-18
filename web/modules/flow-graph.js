@@ -1,6 +1,7 @@
 import { classify } from './layers.js';
 
 const relations = new Set(['CALLS', 'HANDLES', 'READS', 'WRITES', 'TESTS']);
+const relationNames = { CALLS: '呼叫', HANDLES: '處理', READS: '讀取', WRITES: '寫入', TESTS: '測試', ANCHOR: '接入位置' };
 
 export function featureFlow(row, project, files) {
   const grouped = row.implementations.size > 14;
@@ -175,7 +176,7 @@ function drawFlow({ labels, boxes, height, paths, width }, changed, select) {
   }
   for (const { type, d, status } of paths) {
     const path = svg('path', { d, class: type === 'TESTS' ? 'ln test' : type === 'ANCHOR' ? 'ln anchor' : 'ln', 'marker-end': 'url(#' + id + ')' });
-    path.append(svg('title', {}, (type || 'CALLS') + (status && status !== 'Verified' ? ' · 待確認' : '')));
+    path.append(svg('title', {}, (relationNames[type] || relationNames.CALLS) + (status && status !== 'Verified' ? ' · 待確認' : '')));
     canvas.append(path);
   }
   for (const { node, x, y, half = 78 } of boxes) {
