@@ -1,7 +1,7 @@
 // Actual UI and Docker SDK; the server provides native or explicitly controlled selection.
 // No HTTP route overrides or synthetic input events.
 import { chromium, expect } from './runtime.mjs';
-import { expandGroups, generateIfMissing, projectAction } from './helpers.mjs';
+import { ensureCurrentMap, generateIfMissing, openFeatureReading, projectAction, selectModel } from './helpers.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -35,9 +35,7 @@ const send = async question => {
 };
 async function chooseModel(id) {
   const { models } = await (await page.request.get('/api/models')).json();
-  await page.locator('#modelSelect').click();
-  await page.getByRole('menuitem', { name: models.find(m => m.id === id).name, exact: true }).click();
-  await page.getByRole('menuitemradio', { name: '預設', exact: true }).click();
+  await selectModel(page, models.find(m => m.id === id).name);
 }
 async function expectModel(id) {
   const { models } = await (await page.request.get('/api/models')).json();
@@ -48,6 +46,7 @@ try {
   const initial = await (await page.request.get('/api/project')).json();
   if (reading) await writeFile(path.join(output, 'original-project.json'), JSON.stringify({ path: initial.project?.path, commit: initial.project?.commit }, null, 2));
   if (initial.project?.path !== fixture.repository) {
+    if (initial.project) await projectAction(page, '#leaveButton');
     const selection = page.waitForResponse(r => r.url().endsWith('/api/select-folder'), { timeout: 600000 });
     await page.locator('#folderButton').click();
     console.log('NATIVE_PICKER: select owned fixture ' + fixture.repository);
@@ -55,8 +54,9 @@ try {
     expect(selected.cancelled).not.toBe(true); expect(selected.project.path).toBe(fixture.repository); await idle();
   }
   await expect(page.locator('#statusLine')).not.toHaveClass(/error/);
-  const { project } = await (await page.request.get('/api/project')).json();
+  let { project } = await (await page.request.get('/api/project')).json();
   expect(project.path).toBe(fixture.repository); expect(project.commit).toBe(fixture.commit);
+  if (!layout && !ime && !restore) project = await ensureCurrentMap(page, project);
   if (usage) {
     const loadCount = loads.length;
     const cached = await loads.at(-1);
@@ -65,9 +65,8 @@ try {
     const method = project.nodes.find(n => n.type === 'Symbol' && n.name === 'batch_status');
     const feature = project.nodes.find(n => n.type === 'Feature' && project.edges.some(e => e.type === 'IMPLEMENTS' && e.source === method.id && e.target === n.id));
     expect(feature).toBeTruthy();
-    await page.getByRole('button', { name: feature.name, exact: true }).click();
-    await expandGroups(page);
-    await page.getByRole('button', { name: '查看 batch_status 說明', exact: true }).click();
+    await openFeatureReading(page, feature.name);
+    await page.locator('#featureFlow .nd[aria-label="batch_status"]').click();
     expect(requests).toEqual([]);
     const prior = cached.answers.find(item => item.node === method.id);
     const response = prior ? null : page.waitForResponse(r => r.url().endsWith('/api/explain'), { timeout: 300000 });
@@ -77,12 +76,12 @@ try {
     expect(requests).toHaveLength(prior ? 0 : 1);
     await expect(page.locator('#nodeExplanation')).toContainText('處理流程');
     await page.screenshot({ path: path.join(output, 'method.png') });
-    await page.locator('#technicalDetails > summary').click(); await page.locator('#viewSource').click();
+    await page.locator('#viewSource').click();
     await expect(page.locator('#sourceCommit')).toContainText(project.commit.slice(0, 12));
     await expect(page.locator('.code-line.highlight')).toHaveAttribute('data-line', String(method.line));
     await page.locator('#closeReader').click(); await page.locator('#askNode').click();
     const answer = await send('新增 failure_reason 可選欄位，請依現有程式提出修改位置、實作順序及驗證，包含測試與 README，引用來源。');
-    await expect(page.locator('.answer-section').filter({ has: page.getByRole('heading', { name: '實作順序', exact: true }) }).locator('ol')).toHaveCount(1);
+    await expect(page.locator('.answer-section').filter({ has: page.getByRole('heading', { name: '做法與順序', exact: true }) }).locator('ol')).toHaveCount(1);
     await page.screenshot({ path: path.join(output, 'plan.png'), fullPage: true });
     await writeFile(path.join(output, 'usage-evidence.json'), JSON.stringify({ project, original, answer, errors }, null, 2));
     await page.getByRole('button', { name: '功能地圖', exact: true }).click();
@@ -104,6 +103,7 @@ try {
     await writeFile(path.join(output, 'usage-evidence.json'), JSON.stringify({ project, original, restored, answer, errors }, null, 2));
     console.log('PASS: explicit node explanation, source and question journey, and identical cache after worker restart.');
   } else if (ime) {
+    expect(project.sending_confirmed, 'Confirm sending for this fixture before IME acceptance').toBe(true);
     await page.getByRole('button', { name: '問答', exact: true }).click();
     const requests = [];
     page.on('request', r => { if (r.url().endsWith('/api/ask')) requests.push(r.postDataJSON()); });
@@ -182,28 +182,22 @@ try {
     const method = project.nodes.find(n => n.type === 'Symbol' && n.name === 'batch_status' && n.path === 'service.py');
     const feature = features.find(f => project.edges.some(e => e.type === 'IMPLEMENTS' && e.source === method.id && e.target === f.id));
     expect(feature).toBeTruthy();
-    await page.getByRole('button', { name: feature.name, exact: true }).click();
-    await expect(page.locator('#featureFlow')).toBeVisible();
-    await expect(page.locator('#detailPanel')).toBeHidden();
-    await page.screenshot({ path: path.join(output, 'map.png'), fullPage: true });
-    await generateIfMissing(page, '#featureFlow');
-    await writeFile(path.join(output, 'explanations.json'), JSON.stringify(explanations, null, 2));
-    await expect(page.locator('#featureFlow')).toContainText('流程');
+    await openFeatureReading(page, feature.name);
+    await expect(page.locator('#detailPanel')).toBeVisible();
+    await page.screenshot({ path: path.join(output, 'map.png') });
+    await generateIfMissing(page, '#detailPanel');
+    await expect(page.locator('#featureDescription')).not.toBeEmpty();
     await page.screenshot({ path: path.join(output, 'feature.png') });
-    await page.keyboard.press('Escape');
-    await expandGroups(page);
-    await page.getByRole('button', { name: '查看 batch_status 說明', exact: true }).click(); await generateIfMissing(page, '#detailPanel');
+    await page.locator('#featureFlow .nd[aria-label="batch_status"]').click();
+    await generateIfMissing(page, '#detailPanel');
     await writeFile(path.join(output, 'explanations.json'), JSON.stringify(explanations, null, 2));
     for (const heading of ['這個方法是什麼', '資料輸入', '資料輸出', '處理流程']) await expect(page.locator('#nodeExplanation')).toContainText(heading);
-    await expect(page.locator('.method-contract')).not.toHaveAttribute('open', '');
-    await page.locator('.method-contract > summary').click();
-    await expect(page.locator('.method-contract').getByRole('heading', {name:'資料輸出'})).toBeVisible();
     await page.screenshot({ path: path.join(output, 'method.png') });
-    await page.locator('#flowList .evidence-button').first().click();
+    await page.locator('#viewSource').click();
     await expect(page.locator('#sourceCommit')).toContainText(project.commit.slice(0, 12));
     await page.screenshot({ path: path.join(output, 'source.png') });
     await page.locator('#closeReader').click();
-    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(page.locator('#detailTitle')).toHaveText(method.name);
     await page.locator('#askNode').click();
     await expect(page.locator('#questionContext')).toContainText('batch_status');
     const { models } = await (await page.request.get('/api/models')).json();
@@ -244,23 +238,23 @@ try {
     console.log('PASS: reading journey, three real change analyses, notifications, model controls and persisted chat.');
     if (initial.project?.path && initial.project.path !== fixture.repository) {
       const restored = page.waitForResponse(r => r.url().endsWith('/api/select-folder'), { timeout: 600000 });
+      await projectAction(page, '#leaveButton');
       await page.locator('#folderButton').click();
       console.log('RESTORE_PICKER: select original project ' + initial.project.path);
       expect((await (await restored).json()).project.path).toBe(initial.project.path); await idle();
     }
   } else {
     const features = project.nodes.filter(n => n.type === 'Feature'); expect(features.length).toBeGreaterThan(0);
-    await expect(page.locator('#featureCatalog .catalog-item')).toHaveCount(features.length);
+    await expect(page.locator('#featureCatalog .fname')).toHaveCount(features.length);
     const method = project.nodes.find(n => n.type === 'Symbol' && n.name === 'batch_status' && n.path === 'service.py'
       && project.edges.some(e => e.type === 'IMPLEMENTS' && e.source === n.id)); expect(method).toBeTruthy();
     const feature = features.find(f => project.edges.some(e => e.type === 'IMPLEMENTS' && e.source === method.id && e.target === f.id));
-    await page.getByRole('button', { name: feature.name, exact: true }).click();
-    await expandGroups(page);
-    const node = page.locator('.graph-node').filter({ has: page.locator('.node-label', { hasText: method.name }) }).filter({ hasText: method.path }).first();
-    await node.locator('.node-explain').click(); await generateIfMissing(page, '#detailPanel');
+    await openFeatureReading(page, feature.name);
+    await page.locator('#featureFlow .nd[aria-label="batch_status"]').click();
+    await generateIfMissing(page, '#detailPanel');
     for (const heading of ['這個方法是什麼', '資料輸入', '資料輸出', '處理流程']) await expect(page.locator('#nodeExplanation')).toContainText(heading);
     await page.screenshot({ path: path.join(output, 'method.png') });
-    await page.locator('#technicalDetails summary').click(); await page.locator('#viewSource').click();
+    await page.locator('#viewSource').click();
     await expect(page.locator('#sourceCommit')).toContainText(project.commit.slice(0, 12));
     expect(await page.locator('.code-line.highlight').evaluateAll(ns => ns.map(n => Number(n.dataset.line)))).toContain(method.line);
     await page.locator('#closeReader').click(); await page.locator('#askNode').click();

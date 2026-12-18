@@ -133,9 +133,9 @@ function linkPaths(container, references, open) {
   }
 }
 
-function sentList({ items, chars, limit_reached }, commit, limit, selectReference) {
+export function sentList({ items, chars, limit_reached }, commit, limit, selectReference, prefix = '') {
   const sent = textElement('details', '', 'sent-list');
-  const header = textElement('summary', '讀取 ' + items.length + ' 項 · ' + (chars?.toLocaleString('zh-TW') ?? '—') + ' 字元');
+  const header = textElement('summary', prefix + '讀取 ' + items.length + ' 項 · ' + (chars?.toLocaleString('zh-TW') ?? '—') + ' 字元');
   if (limit && chars != null) {
     const usage = textElement('span', '', 'usage'), fill = textElement('i', '');
     usage.title = chars.toLocaleString('zh-TW') + ' / ' + limit.toLocaleString('zh-TW');
