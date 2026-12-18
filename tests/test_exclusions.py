@@ -134,6 +134,7 @@ def test_failed_rebuild_blocks_stale_reads_and_retries_locally(repository, monke
     with closing(WebProject(repo, database, backend)) as project:
         project.dispatch(dict(action='consent', accepted=True))
         project.dispatch(dict(action='index'))
+        project.dispatch(dict(action='map'))
         backend.calls.clear()
 
         def fail_latest(repo, database, revision, **options):
@@ -167,11 +168,13 @@ def test_saved_evidence_marked_on_read_only_and_removed_from_prompts(repository)
     backend = Backend()
     with closing(WebProject(repo, database, backend)) as project:
         project.dispatch(dict(action='consent', accepted=True))
-        project.dispatch(dict(action='index'))
+        project.dispatch({'action': 'index'})
+        project.dispatch(dict(action='map'))
         project.dispatch(dict(action='ask', question='Status?', message_id='first'))
         write('other.py', 'def other():\n    return 3\n')
         latest = commit()
-        state = project.dispatch(dict(action='index'))['project']
+        project.dispatch({'action': 'index'})
+        state = project.dispatch(dict(action='map'))['project']
         node = next(n for n in state['nodes'] if n['name'] == 'other')
         explain = dict(action='explain', node=node['id'], commit=latest)
         original = project.dispatch(explain)['answer']

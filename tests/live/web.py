@@ -17,7 +17,8 @@ def main():
         project = WebProject(repo, database)
         try:
             print('Running real SDK overview', flush=True)
-            current = project.dispatch({'action': 'index'})['project']
+            project.dispatch({'action': 'consent', 'accepted': True})
+            current = project.dispatch({'action': 'map'})['project']
             assert current['commit'] == revision and current['overview']['evidence']
             assert not current['needs_index']
             selected = next(n for n in current['nodes'] if n['type'] == 'Symbol' and n['name'] == 'batch_status')

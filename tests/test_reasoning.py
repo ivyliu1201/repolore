@@ -41,7 +41,8 @@ def test_effort_reaches_all_entries_and_survives_restart_without_relabeling_cach
     backend = EffortBackend()
     project, sha = prepare(repository, backend)
     try:
-        indexed = project.dispatch({'action': 'index', 'model': 'synthetic-b', 'reasoning_effort': 'high'})['project']
+        project.dispatch({'action': 'index'})
+        indexed = project.dispatch({'action': 'map', 'model': 'synthetic-b', 'reasoning_effort': 'high'})['project']
         assert indexed['overview']['model'] == 'synthetic-b'
         assert indexed['overview']['reasoning_effort'] == 'high'
         answer = project.dispatch({'action': 'ask', 'question': 'Explain', 'message_id': 'effort',
@@ -76,6 +77,7 @@ def test_invalid_effort_never_reaches_backend(repository, effort):
     project, _ = prepare(repository, backend)
     try:
         project.dispatch({'action': 'index'})
+        project.dispatch({'action': 'map'})
         with pytest.raises(ValueError, match='推理程度'):
             project.dispatch({'action': 'ask', 'question': 'Explain', 'model': 'synthetic-a', 'reasoning_effort': effort})
         assert backend.used_efforts == [None]

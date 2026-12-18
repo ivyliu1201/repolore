@@ -170,12 +170,12 @@ def test_navigation_reaps_native_worker_and_model(repository, tmp_path, monkeypa
         workspace.open_project(repo)
         workspace.execute({'action': 'consent', 'accepted': True})
         process = workspace.worker.process
-        indexing = pool.submit(workspace.execute, {'action': 'index'})
+        mapping = pool.submit(workspace.execute, {'action': 'map'})
         children = []
         try:
             deadline = time.monotonic() + 15
             while not pid.exists():
-                assert not indexing.done(), indexing.result()
+                assert not mapping.done(), mapping.result()
                 assert time.monotonic() < deadline, 'Model did not start'
                 time.sleep(.05)
             # Hold handles to the launcher and model across navigation, even if PIDs are reused.
@@ -190,7 +190,7 @@ def test_navigation_reaps_native_worker_and_model(repository, tmp_path, monkeypa
             for handle in children:
                 assert _winapi.WaitForSingleObject(handle, 5000) == _winapi.WAIT_OBJECT_0
             with pytest.raises(RuntimeError, match='取消'):
-                indexing.result(timeout=5)
+                mapping.result(timeout=5)
         finally:
             for handle in reversed(children):
                 try:
@@ -220,11 +220,12 @@ def test_chat_resumes_after_general_analysis_and_reopen(repository, analysis, fa
 
     project, revision = prepare(repository, ThreadBackend(), backend_factory=ThreadBackend)
     with closing(project):
-        nodes = project.dispatch({'action': 'index'})['project']['nodes']
+        project.dispatch({'action': 'index'})
+        nodes = project.dispatch({'action': 'map'})['project']['nodes']
         turns.clear()
         project.dispatch({'action': 'ask', 'question': 'Remember the first request'})
         if analysis == 'overview':
-            request = {'action': 'index', 'refresh_overview': True}
+            request = {'action': 'map', 'rebuild': True}
         else:
             node = next(n['id'] for n in nodes if n['type'] == 'Symbol')
             request = {'action': 'explain', 'node': node, 'commit': revision}

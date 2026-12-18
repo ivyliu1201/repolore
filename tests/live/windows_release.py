@@ -116,7 +116,8 @@ def verify(archive, codex):
             print('PASS launcher, web interface and project selection', flush=True)
             models = api(base, '/api/models')['models']
             assert models
-            project = api(base, '/api/index', {})['project']
+            api(base, '/api/consent', {'accepted': True})
+            project = api(base, '/api/map', {})['project']
             assert project['commit'] == revision and project['overview']['evidence']
             print('PASS model catalog and indexed overview', flush=True)
             result = api(base, '/api/ask', {'question': 'order_status 回傳哪個字串？請引用實作的行號。'})

@@ -36,7 +36,7 @@ export function createChat({ state, api, runBusy, runModelWork, applyProject, no
     const progress = entry.progress;
     const phase = { model: '模型查證中', validation: '正在驗證回答與來源', repair: '正在修正候選來源，完成後重新驗證' }[progress?.stage];
     const text = progress ? (phase || '等待進度回報') + (progress.files_read ? ' · 本題已讀取 ' + progress.files_read + ' 份來源、' + progress.ranges_read + ' 段內容' : ' · 尚無來源讀取回報')
-      : state.remoteWork?.queued ? '問題已送出，等待目前分析完成' : '問題已送出，等待查證進度回報';
+      : state.remoteWork?.queued ? (state.remoteWork.action === 'map' ? '問題已送出，等待功能地圖完成' : '問題已送出，等待目前分析完成') : '問題已送出，等待查證進度回報';
     pending.replaceChildren(textElement('span', '', 'activity-indicator'), document.createTextNode(text));
   }
   function restoreConversation(conversation) {
@@ -88,7 +88,7 @@ export function createChat({ state, api, runBusy, runModelWork, applyProject, no
     const epoch = state.navigationEpoch;
     let conversation = await loadConversation();
     while (epoch === state.navigationEpoch && state.remoteWork?.alive && (state.remoteWork.action || state.remoteWork.queued)) {
-      notify(state.remoteWork.queued ? '問題等待目前分析完成' : state.remoteWork.action === 'ask' ? '已接回進行中的回答' : '已接回進行中的專案分析');
+      notify(state.remoteWork.queued ? (state.remoteWork.action === 'map' ? '問題等待功能地圖完成' : '問題等待目前分析完成') : state.remoteWork.action === 'ask' ? '已接回進行中的回答' : '已接回進行中的專案分析');
       await new Promise(resolve => setTimeout(resolve, 1500));
       if (epoch !== state.navigationEpoch) return conversation;
       conversation = await loadConversation();

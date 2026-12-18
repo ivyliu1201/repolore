@@ -11,7 +11,7 @@ test('A09 cold project does not report an empty cache as completed', async ({ pa
     await gate; indexed = true; await route.fulfill({json:{project}});
   });
   await page.goto('/');
-  await expect(page.locator('#statusLine')).toContainText('正在閱讀專案');
+  await expect(page.locator('#statusLine')).toContainText('正在建立本機索引');
   await expect(page.locator('#cacheState')).toHaveText('尚未索引');
   await expect(page.locator('#cacheState')).not.toContainText('已完成');
   release();

@@ -28,7 +28,8 @@ def main():
             seed = """from app.workspace.project import WebProject
 from tests.support.fake_backend import Backend
 p = WebProject('/repository', '/data/project.sqlite3', Backend())
-project = p.dispatch({'action': 'index'})['project']
+p.dispatch({'action': 'consent', 'accepted': True})
+project = p.dispatch({'action': 'map'})['project']
 node = next(n['id'] for n in project['nodes'] if n['type'] == 'Symbol')
 p.dispatch({'action': 'explain', 'node': node, 'commit': project['commit']})
 p.close()
@@ -45,7 +46,7 @@ p.close()
             outcome = []
             def blocked_request():
                 try:
-                    workspace.execute({'action': 'index'})
+                    workspace.execute({'action': 'map', 'rebuild': True})
                 except CancelledOperation:
                     outcome.append('cancelled')
             thread = threading.Thread(target=blocked_request)

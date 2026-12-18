@@ -1,12 +1,13 @@
 """Offline UI acceptance: real HTTP/index/source with an explicit model/picker double."""
+from contextlib import closing
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
 import threading
 
-from app.storage import Storage
 from app.workspace.coordinator import Workspace
 from app.workspace.http import create_server
 from app.workspace.project import WebProject
@@ -82,14 +83,21 @@ def main():
                'GIT_COMMITTER_NAME': 'Fixture', 'GIT_COMMITTER_EMAIL': 'fixture@example.invalid'}
         for args in [('init', '-q'), ('add', '--all'), ('commit', '-qm', 'Synthetic UI fixture')]:
             subprocess.run(['git', '-c', 'core.hooksPath=' + os.devnull, '-C', str(repo), *args], env=env, check=True)
-        with Storage(root / 'index.sqlite3') as store:
-            store.confirm_sending(str(repo.resolve()))
-        workspace = Workspace(lambda: str(repo), lambda path: WebProject(path, root / 'index.sqlite3', UIBackend()))
+        database = root / 'index.sqlite3'
+        with closing(WebProject(repo, database, UIBackend())) as project:
+            project.dispatch(dict(action='consent', accepted=True))
+            project.dispatch(dict(action='map'))
+        unmapped = shutil.copytree(repo, root / '無地圖專案')
+        workspace = Workspace(lambda: str(repo), lambda path: WebProject(
+            path, root / 'unmapped.sqlite3' if path == unmapped else database, UIBackend()))
         server = create_server(8767, workspace)
         original_handler = server.RequestHandlerClass
         class FixtureHandler(original_handler):
             def do_POST(self):
-                if self.path == '/__fixture/stop':
+                if self.path == '/__fixture/unmapped':
+                    workspace.execute({'action': 'leave'})
+                    self.send_json(200, workspace.open_project(unmapped))
+                elif self.path == '/__fixture/stop':
                     self.send_json(200, {'stopping': True})
                     threading.Thread(target=server.shutdown, daemon=True).start()
                 else:

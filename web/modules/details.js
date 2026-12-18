@@ -21,7 +21,9 @@ export function createDetails({ state, api, runModelWork, notify, setBusy, title
     $('#detailDescription').textContent = node?.path || '';
     $('#detailCommit').textContent = project.commit?.slice(0, 12) || ''; $('#detailCommit').title = project.commit || '';
     const evidence = node?.evidence || (node ? [{ path: node.path, start: node.line, end: node.end_line }] : project.overview?.evidence || []);
-    $('#flowList').replaceChildren(...uniqueEvidence(evidence).map(item => evidenceButton(item, project.commit)));
+    const evidenceCommit = node ? node.evidence_commit || project.commit : project.overview?.commit || project.commit;
+    $('#flowList').replaceChildren(...uniqueEvidence(evidence).map(item => evidenceButton(item, evidenceCommit)));
+    if (node?.implementation_changed) $('#nodeStatus').prepend('實作有變動 · ');
     const files = node?.type === 'Feature' ? featureFiles(node) : node ? [fileNode(node.path)].filter(Boolean) : allNodes().filter(item => item.type === 'File');
     $('#sourceCount').textContent = files.length + ' 份檔案'; $('#sourceList').replaceChildren();
     for (const file of files) { const button = actionButton(file.path, () => loadNodeSource(file), 'source-row'); button.setAttribute('aria-label', '查看 ' + file.path); $('#sourceList').append(button); }
@@ -112,8 +114,11 @@ export function createDetails({ state, api, runModelWork, notify, setBusy, title
       }
       const cited = new Set([...$('#nodeExplanation').querySelectorAll('[data-evidence]')].map(item => item.dataset.evidence));
       renderWarnings(explanation, answer);
-      $('#flowList').replaceChildren(...uniqueEvidence([...(answer.evidence || []), ...evidence])
+      $('#flowList').replaceChildren(...uniqueEvidence([...(answer.evidence || []), ...(answer.commit === evidenceCommit ? evidence : [])])
         .filter(item => !cited.has([answer.commit, item.path, item.start, item.end].join(':'))).map(item => evidenceButton(item, answer.commit)));
+      if (answer.commit !== evidenceCommit) {
+        $('#flowList').append(...uniqueEvidence(evidence).map(item => evidenceButton(item, evidenceCommit)));
+      }
     }
     else if (status === 'failed') $('#nodeExplanation').textContent = '說明尚未完成，可重試或查看來源。';
     // Suppress only an exact introduction already present in the rendered prose.
@@ -153,7 +158,6 @@ export function createDetails({ state, api, runModelWork, notify, setBusy, title
     const features = [...state.nodes.values()].filter(node => node.type === 'Feature');
     const missingFlows = features.filter(node => !state.explanations.get(state.project.commit + ':' + node.id)?.reading?.claims?.some(c => c.flow)).length;
     $('#readingState').textContent = (!features.length ? '尚無可辨識功能。' : missingFlows ? missingFlows + ' 項功能尚無逐步流程。' : '功能流程已可閱讀。') + ' 目前格式已驗證 ' + verified + ' / ' + state.nodes.size + ' · 舊格式待更新 ' + (answers.length - verified) + '；格式驗證不代表已執行。';
-    $('#indexButton').textContent = state.project.needs_index ? '重試索引與概述' : state.project.coverage?.state === 'partial' ? '重試部分解析' : '重新分析概述';
     if (state.project.commit && !state.project.needs_index && state.project.head === state.project.commit) {
       $('#cacheState').textContent = '說明快取 ' + answers.length + ' / ' + state.nodes.size + (answers.length === state.nodes.size ? ' · 快取齊全' : '');
     }

@@ -56,6 +56,8 @@ def _bounded(reference, budget):
 
 
 def _source_hint(node):
+    if node.get('implementation_changed'):
+        return {'name': node['name'], 'type': node['type'], 'evidence': []}
     evidence = node.get('evidence') or ([{'path': node['path'], 'start': node['line'], 'end': node['end_line']}]
                                       if node.get('path') and node.get('line') else [])
     return {'name': node['name'], 'type': node['type'], 'evidence': evidence}

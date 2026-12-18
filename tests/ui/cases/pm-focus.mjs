@@ -190,7 +190,7 @@ test('PM11 initial indexing does not present an empty graph or failure warning',
     await expect(page.locator('#statusLine')).toHaveClass(/busy/);
     await expect(page.locator('#mapWorkspace')).toBeHidden();
     await expect(page.locator('#coverageNotice')).toBeEmpty();
-    await expect(page.locator('.project-description')).toContainText('完成後會自動顯示');
+    await expect(page.locator('.project-description')).toContainText('正在建立本機索引');
     await expect(page.locator('#overviewMore')).toBeHidden();
     await expect(page.locator('#toggleOverview')).toBeHidden();
     await expect(page.locator('#projectSwitchButton')).toBeEnabled();

@@ -116,7 +116,7 @@ def related(snapshot, node_id, direction="both", depth=1):
     return {"nodes": [known[n] for n in sorted(visited) if n in known], "edges": selected, "truncated": False}
 
 
-def add_features(snapshot, features):
+def add_features(snapshot, features, *, changed=(), evidence_commit=None):
     """Replace the overview catalog; responsibility plus source identifies duplicates."""
     old_ids = {n['id'] for n in snapshot['nodes'] if n['type'] == 'Feature'}
     snapshot['nodes'] = [n for n in snapshot['nodes'] if n['id'] not in old_ids]
@@ -136,10 +136,13 @@ def add_features(snapshot, features):
         entity["status"] = "Inferred"
         snapshot["nodes"] = [n for n in snapshot["nodes"] if n["id"] != entity["id"]]
         snapshot["edges"] = [e for e in snapshot["edges"] if e["target"] != entity["id"]]
+        snapshot["nodes"].append(entity)
+        if feature['name'] in changed:
+            entity.update(implementation_changed=True, evidence_commit=evidence_commit)
+            continue
         targets = [n for n in snapshot["nodes"] if n["type"] in {"Symbol", "API", "DataModel", "Test"}
                    and any(n["path"] == e["path"] and n["line"] <= e["end"] and n["end_line"] >= e["start"]
                            for e in feature["evidence"])]
-        snapshot["nodes"].append(entity)
         for target in targets:
             snapshot["edges"].append({"source": target["id"], "target": entity["id"], "type": "IMPLEMENTS",
                                       "path": target["path"], "line": target["line"], "status": "Inferred",

@@ -64,6 +64,10 @@ def test_unconfirmed_project_keeps_local_work_and_restores_consent(repository):
                 project.dispatch({'action': 'consent', **payload})
         local = project.dispatch({'action': 'index'})['project']
         assert local['commit'] == sha and local['overview'] is None
+        assert local['map'] == {'status': 'missing', 'commit': None, 'changed_features': []}
+        assert not local['needs_index']
+        with pytest.raises(SendingNotConfirmed):
+            project.dispatch({'action': 'map'})
         assert local['coverage']['semantic_state'] == 'pending'
         symbol = next(n['id'] for n in local['nodes'] if n['type'] == 'Symbol')
         explain = dict(action='explain', node=symbol, commit=sha)
@@ -79,7 +83,7 @@ def test_unconfirmed_project_keeps_local_work_and_restores_consent(repository):
         assert project.dispatch({'action': 'disclosures'})['disclosures']['total'] == 0
         assert backend.calls == []
         assert project.dispatch(dict(action='consent', accepted=True))['project']['sending_confirmed'] is True
-        overview = project.dispatch({'action': 'index'})['project']['overview']
+        overview = project.dispatch({'action': 'map'})['project']['overview']
         assert overview['sent']['items'] == [dict(kind='read', path='service.py', start=1, end=2)]
         answer = project.dispatch(explain)['answer']
         assert answer['sent'] == overview['sent']
@@ -104,6 +108,7 @@ def test_failed_repair_records_both_attempts_and_keeps_messages_independent(repo
     project, _ = prepare(repository, Invalid())
     with closing(project):
         project.dispatch({'action': 'index'})
+        project.dispatch({'action': 'map'})
         with pytest.raises(ValueError, match='修改候選驗證失敗'):
             project.dispatch(dict(action='ask', question='Status?', message_id='failed'))
         with Storage(repository[1]) as store:
@@ -113,7 +118,7 @@ def test_failed_repair_records_both_attempts_and_keeps_messages_independent(repo
         assert messages[0]['status'] == 'failed'
         assert project.dispatch({'action': 'disclosures_clear'})['disclosures']['total'] == 0
         assert project.conversation()['messages'] == messages
-        project.dispatch({'action': 'index', 'refresh_overview': True})
+        project.dispatch({'action': 'map', 'rebuild': True})
         project.dispatch({'action': 'conversation_new'})
         assert project.dispatch({'action': 'disclosures'})['disclosures']['total'] == 1
 
@@ -134,6 +139,7 @@ def test_read_disclosures_while_asking(repository):
     with closing(Workspace(factory=lambda _: project)) as workspace, ThreadPoolExecutor() as pool:
         workspace.open_project(repository[0])
         workspace.execute({'action': 'index'})
+        workspace.execute({'action': 'map'})
         running = pool.submit(workspace.execute, dict(action='ask', question='Status?', message_id='pending'))
         try:
             assert entered.wait(5)
@@ -164,7 +170,7 @@ def test_worker_serves_disclosures_outside_serial_queue(repository, monkeypatch)
     project, _ = prepare(repository, Blocking())
 
     def requests():
-        yield json.dumps(dict(action='index', id='busy'))
+        yield json.dumps(dict(action='map', id='busy'))
         assert started.wait(5)
         yield json.dumps(dict(action='disclosures', id='read'))
 
@@ -197,7 +203,7 @@ def test_disclosure_http_routes_check_origin_and_headers(repository):
                     return json.load(response)
 
             accept = b'{"accepted":true}'
-            for path, data in [('consent', accept), ('disclosures', None), ('disclosures/clear', b'{}')]:
+            for path, data in [('consent', accept), ('map', b'{}'), ('disclosures', None), ('disclosures/clear', b'{}')]:
                 with pytest.raises(HTTPError) as rejected:
                     request(path, data, Origin='http://other.example')
                 assert rejected.value.code == 403
@@ -206,6 +212,8 @@ def test_disclosure_http_routes_check_origin_and_headers(repository):
             assert rejected.value.code == 403
             assert request('consent', accept)['project']['sending_confirmed']
             request('index', b'{}')
+            assert request('disclosures')['disclosures']['total'] == 0
+            assert request('map', b'{}')['project']['map']['status'] == 'current'
             assert request('disclosures')['disclosures']['total'] == 1
             assert request('disclosures/clear', b'{}')['disclosures']['total'] == 0
 
@@ -213,7 +221,8 @@ def test_disclosure_http_routes_check_origin_and_headers(repository):
 def test_web_index_is_real_and_source_is_pinned(repository):
     project, sha = prepare(repository)
     try:
-        result = project.dispatch({'action': 'index'})
+        project.dispatch({'action': 'index'})
+        result = project.dispatch({'action': 'map'})
         assert result['project']['commit'] == sha
         assert any(n['type'] == 'Feature' for n in result['project']['nodes'])
         assert result['project']['overview']['summary'] == 'Batch status returns ready.'
@@ -230,7 +239,8 @@ def test_web_question_keeps_session_and_updates_commit(repository):
     backend = Backend()
     project, first = prepare(repository, backend)
     try:
-        indexed = project.dispatch({'action': 'index'})['project']
+        project.dispatch({'action': 'index'})
+        indexed = project.dispatch({'action': 'map'})['project']
         feature = next(n['id'] for n in indexed['nodes'] if n['type'] == 'Feature')
         project.dispatch({'action': 'ask', 'question': 'How does it work?', 'node': feature})
         repository[2]('service.py', "def batch_status():\n    return 'finished'\n")
@@ -256,7 +266,8 @@ def test_web_question_reuses_selected_explanation_and_project_overview(repositor
     backend = DistinctKnowledge()
     project, sha = prepare(repository, backend)
     try:
-        indexed = project.dispatch({'action': 'index'})['project']
+        project.dispatch({'action': 'index'})
+        indexed = project.dispatch({'action': 'map'})['project']
         selected = next(n['id'] for n in indexed['nodes'] if n['type'] == 'Symbol')
         cached = project.dispatch({'action': 'explain', 'node': selected, 'commit': sha})['answer']
         reply = project.dispatch({'action': 'ask', 'question': 'What does this return?', 'node': selected})
@@ -284,7 +295,8 @@ def test_unprepared_node_supplies_source_hints_without_claiming_verification(rep
     backend = Backend()
     project, sha = prepare(repository, backend)
     try:
-        indexed = project.dispatch({'action': 'index'})['project']
+        project.dispatch({'action': 'index'})
+        indexed = project.dispatch({'action': 'map'})['project']
         feature = next(n for n in indexed['nodes'] if n['type'] == 'Feature')
         project.dispatch({'action': 'ask', 'question': 'What makes this work?', 'node': feature['id']})
         prompt = backend.calls[-1][1]
@@ -303,7 +315,7 @@ def test_web_model_failure_keeps_structural_project(repository):
     project, sha = prepare(repository, Backend(fail=True))
     try:
         with pytest.raises(RuntimeError):
-            project.dispatch({'action': 'index'})
+            project.dispatch({'action': 'map'})
         result = project.dispatch({'action': 'project'})['project']
         assert result['commit'] == sha and result['nodes']
         assert result['coverage']['semantic_state'] == 'failed'
@@ -315,7 +327,8 @@ def test_explanations_survive_reopen_and_stay_commit_and_model_scoped(repository
     backend = Backend()
     backend.model = 'original-model'
     project, first = prepare(repository, backend)
-    current = project.dispatch({'action': 'index'})['project']
+    project.dispatch({'action': 'index'})
+    current = project.dispatch({'action': 'map'})['project']
     selected = next(n['id'] for n in current['nodes'] if n['type'] == 'Symbol')
     request = {'action': 'explain', 'node': selected, 'commit': first}
     saved = project.dispatch(request)
@@ -330,6 +343,7 @@ def test_explanations_survive_reopen_and_stay_commit_and_model_scoped(repository
         repository[2]('service.py', "def batch_status():\n    return 'updated'\n")
         second = repository[3]()
         reopened.dispatch({'action': 'index'})
+        reopened.dispatch({'action': 'map'})
         updated = reopened.dispatch({**request, 'commit': second})
         assert updated['answer']['commit'] == second != first
         assert updated['model'] == 'different-model'
@@ -366,6 +380,7 @@ def test_reopen_same_commit_reuses_overview_without_indexing(repository, monkeyp
     backend = Backend()
     project, sha = prepare(repository, backend)
     project.dispatch({'action': 'index'})
+    project.dispatch({'action': 'map'})
     project.close()
     with monkeypatch.context() as patch:
         def unexpected_save(*args, **kwargs):
@@ -387,6 +402,7 @@ def test_reopen_repairs_legacy_question_failure_state_from_saved_overview(reposi
     from app.storage import Storage
     project, sha = prepare(repository)
     project.dispatch({'action': 'index'})
+    project.dispatch({'action': 'map'})
     overview = project.overview
     project.close()
     with Storage(repository[1]) as store:
@@ -410,7 +426,8 @@ def test_old_overview_reading_upgrade_preserves_feature_identity_and_warm_cache(
     from app.workspace.catalog import OVERVIEW_READING_VERSION
     from app.storage import Storage
     project, sha = prepare(repository)
-    original = project.dispatch({'action': 'index'})['project']
+    project.dispatch({'action': 'index'})
+    original = project.dispatch({'action': 'map'})['project']
     explanation_requests = [{'action': 'explain', 'node': node['id'], 'commit': sha}
                             for node in original['nodes'] if node['type'] in {'Feature', 'Symbol'}]
     explanations = [project.dispatch(request) for request in explanation_requests]
@@ -449,17 +466,18 @@ def test_old_overview_reading_upgrade_preserves_feature_identity_and_warm_cache(
     reopened = WebProject(repository[0], repository[1], backend)
     try:
         current = reopened.project()
-        assert current['needs_index'] and current['overview'] == old
+        assert current['needs_index'] is old_parser and current['overview'] == old
+        assert current['map']['status'] == 'outdated'
         if invalid:
             with pytest.raises(ValueError, match='功能清單'):
-                reopened.dispatch({'action': 'index'})
+                reopened.dispatch({'action': 'map'})
             assert json.loads(reopened.overview_path.read_text(encoding='utf-8')) == old
             with Storage(repository[1]) as store:
                 persisted = store.snapshot(str(repository[0].resolve()), sha)
             assert persisted['semantic_state'] == 'complete'
             assert persisted['nodes'] == original['nodes'] and persisted['edges'] == original['edges']
             return
-        upgraded = reopened.dispatch({'action': 'index'})['project']
+        upgraded = reopened.dispatch({'action': 'map'})['project']
         assert not upgraded['needs_index'] and upgraded['commit'] == sha
         assert upgraded['overview']['product_reading_version'] == OVERVIEW_READING_VERSION
         assert '\n\n需要知道目前狀態時' in upgraded['overview']['summary']
@@ -478,7 +496,8 @@ def test_old_overview_reading_upgrade_preserves_feature_identity_and_warm_cache(
 
 def test_overview_upgrade_knowledge_does_not_replace_current_source_reads(repository):
     project, sha = prepare(repository)
-    original = project.dispatch({'action': 'index'})['project']
+    project.dispatch({'action': 'index'})
+    original = project.dispatch({'action': 'map'})['project']
     old = {**original['overview'], 'product_reading_version': 3}
     project.overview_path.write_text(json.dumps(old), encoding='utf-8')
     project.close()
@@ -486,7 +505,7 @@ def test_overview_upgrade_knowledge_does_not_replace_current_source_reads(reposi
     reopened = WebProject(repository[0], repository[1], backend)
     try:
         with pytest.raises(ValueError, match='尚未讀取並驗證引用來源'):
-            reopened.dispatch({'action': 'index'})
+            reopened.dispatch({'action': 'map'})
         provided = json.loads(backend.calls[-1][1].splitlines()[-1])
         assert provided['existing_overview']['commit'] == sha
         assert provided['existing_overview']['claims'] == old['claims']
@@ -502,10 +521,11 @@ def test_explicit_overview_refresh_reuses_structure(repository, monkeypatch):
     project, sha = prepare(repository, backend)
     try:
         project.dispatch({'action': 'index'})
+        project.dispatch({'action': 'map'})
         def unexpected_index(*args, **kwargs):
             pytest.fail('An explicit overview refresh must reuse the current structure')
         monkeypatch.setattr('app.workspace.catalog.index_repository', unexpected_index)
-        project.dispatch({'action': 'index', 'refresh_overview': True})
+        project.dispatch({'action': 'map', 'rebuild': True})
         assert len(backend.calls) == 2
         assert len([n for n in project.project()['nodes'] if n['type'] == 'Feature']) == 1
     finally:
@@ -517,18 +537,20 @@ def test_new_commit_failure_keeps_old_version_and_retry_updates(repository):
     project, first = prepare(repository, backend)
     try:
         project.dispatch({'action': 'index'})
+        project.dispatch({'action': 'map'})
         repository[2]('service.py', "def batch_status():\n    return 'updated'\n")
         second = repository[3]()
         before = project.dispatch({'action': 'project'})['project']
         assert before['head'] == second and before['commit'] == first and before['needs_index']
         backend.fail = True
         with pytest.raises(RuntimeError):
-            project.dispatch({'action': 'index'})
+            project.dispatch({'action': 'map'})
         failed = project.project()
-        assert failed['commit'] == failed['overview']['commit'] == first
-        assert all(n['commit'] == first for n in failed['nodes'])
+        assert failed['commit'] == second and failed['overview']['commit'] == first
+        assert all(n['commit'] == second for n in failed['nodes'])
+        assert failed['map']['changed_features'] == ['Batch status']
         backend.fail = False
-        updated = project.dispatch({'action': 'index'})['project']
+        updated = project.dispatch({'action': 'map'})['project']
         assert updated['commit'] == updated['overview']['commit'] == second
         assert not updated['needs_index']
     finally:
@@ -540,12 +562,12 @@ def test_missing_overview_retries_only_model_and_explanation_stays_pinned(reposi
     project, first = prepare(repository, backend)
     try:
         with pytest.raises(RuntimeError):
-            project.dispatch({'action': 'index'})
+            project.dispatch({'action': 'map'})
         def unexpected_index(*args, **kwargs):
             pytest.fail('A complete structure must not be rebuilt for missing overview')
         monkeypatch.setattr('app.workspace.catalog.index_repository', unexpected_index)
         backend.fail = False
-        current = project.dispatch({'action': 'index'})['project']
+        current = project.dispatch({'action': 'map'})['project']
         selected = next(n for n in current['nodes'] if n['type'] == 'Symbol')
         repository[2]('service.py', "def batch_status():\n    return 'changed'\n")
         repository[3]()
@@ -566,6 +588,7 @@ def test_leave_bypasses_analysis_lock_and_preserves_cache(repository):
     workspace = Workspace(lambda: str(repository[0]), lambda path: project)
     workspace.execute({'action': 'select'})
     workspace.execute({'action': 'index'})
+    workspace.execute({'action': 'map'})
     analysis_lock = workspace.lock
     analysis_lock.acquire()
     try:
@@ -587,9 +610,10 @@ def test_partial_retry_keeps_usable_feature_catalog(repository):
     repository[2]('broken.py', 'def broken(:\n')
     repository[3]()
     try:
-        first = project.dispatch({'action': 'index'})['project']
+        project.dispatch({'action': 'index'})
+        first = project.dispatch({'action': 'map'})['project']
         assert first['coverage']['state'] == 'partial'
-        second = project.dispatch({'action': 'index'})['project']
+        second = project.dispatch({'action': 'index', 'retry_parser': True})['project']
         assert second['overview'] == first['overview']
         assert [n for n in second['nodes'] if n['type'] == 'Feature']
         assert len(backend.calls) == 1

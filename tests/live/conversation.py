@@ -28,7 +28,8 @@ def main():
         models = worker(repo, database, {'action': 'models'})['models']
         assert models
         chosen = next((m['id'] for m in models if m['default']), models[0]['id'])
-        worker(repo, database, {'action': 'index', 'model': chosen})
+        worker(repo, database, {'action': 'consent', 'accepted': True})
+        worker(repo, database, {'action': 'map', 'model': chosen})
         worker(repo, database, {'action': 'ask', 'model': chosen, 'message_id': 'remember',
                                'question': '記住本段對話的測試代號為 amber-heron-47，並讀取來源簡短說明 batch_status。'})
         restored = worker(repo, database, {'action': 'conversation'})['conversation']
