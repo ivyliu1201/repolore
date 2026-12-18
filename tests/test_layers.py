@@ -1,4 +1,21 @@
-from app.layers import local_layers, resolve_layers
+from app.layers import local_layers, reading_hints, resolve_layers, symbol_layers
+
+
+def test_hints_sort_before_limiting_each_side_and_skip_missing_side():
+    front = [f'web/pages/Page{i:02}.vue' for i in reversed(range(18))]
+    back = [f'backend/routes/route{i:02}.ts' for i in reversed(range(18))]
+    expected = {'前端': sorted(front)[:15]}
+    assert reading_hints({'files': front}) == expected
+    assert reading_hints({'files': front + back}) == {**expected, '後端': sorted(back)[:15]}
+
+
+def test_symbol_layers_respect_saved_labels_and_test_files():
+    nodes = [dict(id=path, type='Symbol', path=path, name='VALIDATEType', declaration='method_declaration')
+             for path in ('Order.java', 'OrdersTest.java', 'tests/helpers.py', 'Flow.java')]
+    nodes.append(dict(type='Test', path='Flow.java'))
+    snapshot = {'files': {n['path']: {'blob': '1'} for n in nodes}, 'nodes': nodes}
+    saved = dict.fromkeys(snapshot['files'], dict(layer='資料', side='後端', reason='查詢', blob='1'))
+    assert symbol_layers(snapshot, resolve_layers(snapshot, saved)) == {'Order.java': '規則'}
 
 
 def test_local_layers_by_responsibility_and_side():

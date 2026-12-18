@@ -6,13 +6,16 @@ import tomllib
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / 'config/agent.toml'
 DEFAULT_SEND_LIMIT = 120000
+DEFAULT_MAP_LIMIT = 200000
 
 
-def resolve_send_limit(config_path=CONFIG_PATH):
+def resolve_send_limit(config_path=CONFIG_PATH, *, mode='chat'):
+    key, default = (('map_source_chars', DEFAULT_MAP_LIMIT) if mode == 'overview'
+                    else ('request_source_chars', DEFAULT_SEND_LIMIT))
     with Path(config_path).open('rb') as stream:
-        value = tomllib.load(stream).get('agent', {}).get('request_source_chars', DEFAULT_SEND_LIMIT)
+        value = tomllib.load(stream).get('agent', {}).get(key, default)
     if type(value) is not int or value <= 0:
-        raise ValueError('agent.request_source_chars 必須是正整數')
+        raise ValueError(f'agent.{key} 必須是正整數')
     return value
 
 

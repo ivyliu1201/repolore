@@ -43,7 +43,7 @@ test('A11 explicit single-node refresh keeps old prose after failure and replace
     const request=route.request().postDataJSON();
     if (request.refresh && ++updates === 1) return route.fulfill({status:503,json:{error:'受控更新失敗'}});
     const claim={text:'流程／新的查證流程',status:'Verified',flow:true,label:'程式來源已查證',evidence:[{path:'service.py',start:1,end:2}]};
-    return route.fulfill({json:{answer:{commit:project.commit,summary:request.refresh?'新版說明':'舊版可讀說明',evidence:[],risks:[],...(request.refresh?{reading:{version:1,claims:[claim]}}:{})},model:'synthetic-a'}});
+    return route.fulfill({json:{answer:{commit:project.commit,unread: [], summary:request.refresh?'新版說明':'舊版可讀說明',evidence:[],risks:[],...(request.refresh?{reading:{version:1,claims:[claim]}}:{})},model:'synthetic-a'}});
   });
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
@@ -100,7 +100,7 @@ for (const failed of [false, true]) test(`S03 late explanation stays with its no
   const project = await indexedProject(page);
   const previous = project.nodes.find(node => node.name === 'batch_status');
   const explanation = node => ({ node: node.id, answer: {
-    commit: project.commit, summary: node.name + ' 的用途說明。', evidence: [], risks: [],
+    commit: project.commit, unread: [], summary: node.name + ' 的用途說明。', evidence: [], risks: [],
   } });
   let release;
   const gate = new Promise(resolve => release = resolve);

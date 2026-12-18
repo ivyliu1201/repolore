@@ -43,7 +43,7 @@ def test_engineering_prompts_and_change_planning():
                      '**這個方法是什麼**', '**資料輸入**', '**資料輸出**', '**處理流程**',
                      '只命中關鍵字不足以成為候選', '建議新增', 'candidates.symbol'):
         assert required in system
-    for field in ('summary', 'candidates', 'additions', 'layers', 'recommendations', 'impact', 'risks', 'verification'):
+    for field in ('summary', 'candidates', 'additions', 'layers', 'unread', 'recommendations', 'impact', 'risks', 'verification'):
         assert f'| {field} |' in system
 
 
@@ -68,7 +68,7 @@ def test_sent_includes_repair_but_not_previous_question(repository):
         second = session.ask('chat', 'Second', reference='second')
     assert first['sent']['items'] == [read, dict(kind='search', path='service.py', line=2),
                                       dict(kind='metadata', tool='index_status', calls=1, results=1), read]
-    source = "def batch_status():\n    return 'ready'"
+    source = "1: def batch_status():\n2:     return 'ready'"
     assert second['sent'] == {'items': [read], 'chars': len(source), 'limit_reached': False}
     with Storage(database) as store:
         rows = store.connection.execute('SELECT reference, kind FROM disclosures ORDER BY id')
@@ -118,7 +118,7 @@ def test_reading_separates_document_support_from_static_code_and_project_gaps(re
         {'text': '保存方法回傳 True', 'status': 'Verified', 'evidence': [code]},
         {'text': '可能用於記帳', 'status': 'Inferred', 'evidence': [code]},
         {'text': '畫面是否呼叫此方法待確認', 'status': 'Unresolved', 'evidence': []},
-    ], candidates=[], additions=[], layers=[], risks=[], impact=[], recommendations=[], verification=[], features=[])
+    ], candidates=[], additions=[], layers=[], unread=[], risks=[], impact=[], recommendations=[], verification=[], features=[])
     reading = answer_result(answer, '', snapshot)['reading']
     assert [c['kind'] for c in reading['claims']] == ['document', 'code', 'inferred', 'unresolved']
     assert reading['claims'][0]['flow'] is True

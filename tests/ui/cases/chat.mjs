@@ -52,7 +52,7 @@ test('T10 excluded evidence is marked in overview, features, explanations and an
   const project = await indexedProject(page);
   const feature = project.nodes.find(node => node.type === 'Feature');
   const notice = '依據已被排除，此內容不再作為證據。';
-  const answer = { commit: project.commit, summary: '已保存的說明。', evidence_excluded: true };
+  const answer = { commit: project.commit, unread: [], summary: '已保存的說明。', evidence_excluded: true };
   project.overview.evidence_excluded = true;
   project.overview.features.push({ name: '費率查詢', description: '查詢適用費率。', evidence_excluded: true });
   project.coverage.excluded.push({ path: 'billing/rates.py', reason: 'Excluded path', category: 'custom' });
@@ -83,7 +83,7 @@ test('T9 send limit notice precedes answers and node explanations', async ({ pag
   const project = await indexedProject(page);
   const feature = project.nodes.find(node => node.type === 'Feature');
   const notice = '已達本次送出上限，回答只依已取得的證據。';
-  const answer = { commit: project.commit, summary: '依現有證據說明。', sent: { items: [], chars: 0, limit_reached: true } };
+  const answer = { commit: project.commit, unread: [], summary: '依現有證據說明。', sent: { items: [], chars: 0, limit_reached: true } };
   await mockNodeExplanations(page, route => route.fulfill({ json: { answer } }));
   await page.route('**/api/ask', route => route.fulfill({ json: {
     project, answer, message_id: route.request().postDataJSON().message_id, status: 'complete',
@@ -136,7 +136,7 @@ test('A01 A03 busy reload reconnects history once and preserves editable draft',
   const cachedSummary = '功能既有摘要，不是新問題的答案。';
   const claim = { text: cachedSummary, status: 'Verified', evidence: [{ path: 'service.py', start: 1, end: 2 }] };
   await mockNodeExplanations(page, route => route.fulfill({ json: { answer: {
-    commit: project.commit, summary: cachedSummary, claims: [claim], reading: { version: 1, claims: [claim] }, risks: [],
+    commit: project.commit, unread: [], summary: cachedSummary, claims: [claim], reading: { version: 1, claims: [claim] }, risks: [],
   } } }));
   await page.goto('/');
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
@@ -179,7 +179,7 @@ test('P21 ordinary answers keep their flow and citations visible despite verific
   const project = await indexedProject(page);
   const claim = { text:'流程／先確認，再存檔',status:'Verified',label:'程式來源已查證 · 靜態閱讀',evidence:[{path:'service.py',start:1,end:2}] };
   await page.route('**/api/ask', route => route.fulfill({ json:{
-    answer:{ commit:project.commit,summary:'提供使用者確認後的操作。',claims:[claim],reading:{claims:[claim]},verification:['本輪靜態閱讀，未執行。'],recommendations:['從產品說明開始了解。'] },
+    answer:{ commit:project.commit,unread: [], summary:'提供使用者確認後的操作。',claims:[claim],reading:{claims:[claim]},verification:['本輪靜態閱讀，未執行。'],recommendations:['從產品說明開始了解。'] },
     project,message_id:route.request().postDataJSON().message_id,status:'complete',model:'synthetic-a',
   } }));
   await page.goto('/');
@@ -199,7 +199,7 @@ test('A05 A06 all five flow steps are visible and repeated citations share a pre
   const claims = ['選檔', '檢查', '轉換', '保存', '回饋'].map(text => ({ text: '流程／' + text, status: 'Verified',
     label: '程式來源已查證', evidence: [{ path: 'service.py', start: 1, end: 2 }] }));
   await page.route('**/api/ask', route => route.fulfill({ json: { answer: { commit: project.commit,
-    summary: '完整資料流程。', reading: { claims }, claims, risks: [] }, project,
+    unread: [], summary: '完整資料流程。', reading: { claims }, claims, risks: [] }, project,
     message_id: route.request().postDataJSON().message_id, status: 'complete' } }));
   await page.goto('/');
   await page.locator('[data-screen="question"]').click();
@@ -218,7 +218,7 @@ test('P22 three-step follow-up keeps three actions and risk visible with support
   const project = await indexedProject(page);
   const claim={text:'查證依據：先確認再存檔。',status:'Verified',evidence:[{path:'service.py',start:1,end:2}]};
   await page.route('**/api/ask', route => route.fulfill({json:{
-    answer:{commit:project.commit,summary:'優先做以下三步。',claims:[claim],reading:{claims:[claim],gaps:['專案級缺口'],next_step:'自行補充去敏文件'},risks:['失敗時可能部分存檔。'],recommendations:['定義確認規則。','對齊前後端。','驗證取消與重試。']},
+    answer:{commit:project.commit,unread: [], summary:'優先做以下三步。',claims:[claim],reading:{claims:[claim],gaps:['專案級缺口'],next_step:'自行補充去敏文件'},risks:['失敗時可能部分存檔。'],recommendations:['定義確認規則。','對齊前後端。','驗證取消與重試。']},
     project,message_id:route.request().postDataJSON().message_id,status:'complete',model:'synthetic-a',
   }}));
   await page.goto('/');
@@ -483,7 +483,7 @@ for (const action of ['explain', 'map']) test(`B04 B05 queued question follows r
   } }));
   await page.route('**/api/ask', async route => {
     await gate;
-    await route.fulfill({ json: { answer: { commit: project.commit, summary: '問題已回答。', claims: [], risks: [], recommendations: [] },
+    await route.fulfill({ json: { answer: { commit: project.commit, unread: [], summary: '問題已回答。', claims: [], risks: [], recommendations: [] },
       project, message_id: route.request().postDataJSON().message_id, model: 'synthetic-a', status: 'complete' } });
   });
   const input = page.locator('#questionInput');
@@ -507,7 +507,7 @@ const candidate = { path: service.path, symbol: 'batch_status', classification: 
 async function openChat(page, project, answer) {
   await page.route('**/api/project', route => route.fulfill({ json: { project } }));
   await page.route('**/api/ask', route => route.fulfill({ json: {
-    status: 'complete', project, answer: { commit: project.commit, ...answer },
+    status: 'complete', project, answer: { commit: project.commit, unread: [], ...answer },
     message_id: route.request().postDataJSON().message_id,
   } }));
   await page.goto('/');
@@ -526,7 +526,7 @@ test('T19 plan groups positions, opens anchors and returns to the same conversat
   project.layers = { 'service.py': { side: '後端', layer: '流程' }, 'pipeline_0.py': { side: '後端', layer: '規則' } };
   const other = { path: 'pipeline_0.py', start: 1, end: 2 };
   await openChat(page, project, {
-    summary: '新增格式轉換，保留現有查詢。', candidates: [
+    unread: [], summary: '新增格式轉換，保留現有查詢。', candidates: [
       { ...candidate, path: other.path, symbol: 'process_0', evidence: [other] },
       { ...candidate, classification: '需要確認', reason: '確認查詢回傳值。' },
     ],

@@ -13,7 +13,7 @@ from app.agent.session import AgentSession
 from app.indexer import index_repository
 from app.main import main
 from app.settings import resolve_send_limit
-from app.source_tools import SourceTools
+from app.source_tools import SendLimitReached, SourceTools
 from app.storage import Storage
 from app.workspace.project import WebProject
 from tests.support.fake_backend import Backend
@@ -33,8 +33,59 @@ def source(repository, tmp_path):
     return SourceTools(repo, database, revision, tmp_path / 'log.jsonl', send_limit=1000)
 
 
+def test_mode_limits_and_unread_reset_in_one_log(source):
+    class Recording(Backend):
+        def run(self, mode, question, tools):
+            answer = super().run(mode, question, tools)
+            self.log = tools.evidence_log
+            answer['unread'] = [dict(path='other.py', reason='確認入口')]
+            return answer
+
+    backend = Recording()
+    with closing(AgentSession(source.repository.root, source.database, backend)) as session:
+        for mode in ('overview', 'chat', 'explain'):
+            assert session.ask(mode, 'Question')['unread'] == []
+        assert [r['limit'] for r in read_receipts(backend.log) if r['kind'] == 'turn'] == [200000, 120000, 120000]
+
+
+def test_unread_uses_only_this_turn_and_keeps_first_ten_valid_paths(repository, monkeypatch):
+    repo, database, write, commit, _ = repository
+    write('service.py', 'x = 1\ny = 2\n')
+    paths = [f'item{i}.py' for i in range(12)]
+    for path in paths + ['excluded.py']:
+        write(path, 'pass\n')
+    commit()
+    with Storage(database) as store:
+        store.save_exclusions(str(repo.resolve()), ['excluded.py'])
+        store.confirm_sending(str(repo.resolve()))
+    index_repository(repo, database)
+    monkeypatch.setattr('app.agent.session.resolve_send_limit', lambda mode: 25 if mode == 'overview' else 20)
+    valid = [dict(path=path, reason='確認資料來源') for path in paths]
+
+    class Limited(Backend):
+        def run(self, mode, question, tools):
+            if not self.calls:
+                tools.read_source(paths[0])
+                return super().run(mode, question, tools)
+            answer = super().run(mode, question, tools)
+            with pytest.raises(SendLimitReached):
+                tools.read_source(paths[0])
+            answer['unread'] = [
+                None, {}, dict(path=[], reason='格式錯誤'), dict(path='missing.py', reason='不存在'),
+                dict(path='excluded.py', reason='已排除'), dict(path='service.py', reason='已讀'),
+                dict(path=paths[0], reason=' '), dict(path=paths[0], reason='字' * 31),
+                valid[0], dict(path=paths[0], reason='重複'), *valid[1:]]
+            return answer
+
+    backend = Limited()
+    with closing(AgentSession(repo, database, backend)) as session:
+        session.ask('overview', 'First')
+        assert session.ask('chat', 'Second')['unread'] == valid[:10]
+    assert len(backend.calls) == 2
+
+
 def test_repair_shares_limit_and_the_next_question_starts_fresh(source, monkeypatch):
-    monkeypatch.setattr('app.agent.session.resolve_send_limit', lambda: 1000)
+    monkeypatch.setattr('app.agent.session.resolve_send_limit', lambda mode: 1000)
 
     class Repair(Backend):
         def run(self, mode, question, tools):
@@ -43,7 +94,7 @@ def test_repair_shares_limit_and_the_next_question_starts_fresh(source, monkeypa
             if len(self.calls) == 2:
                 with pytest.raises(ValueError) as error:
                     tools.read_source('service.py', 1, 1)
-                assert str(error.value) == '已達本次請求的送出上限（1000 字元）；請改用已取得的證據作答，並說明已達送出上限。'
+                assert str(error.value) == '已達本輪送出上限（1000 字元），不能再讀取來源。請依已讀證據完成回答；仍需查證的來源列入 unread，不要在 summary、claims 或 risks 提到送出上限。'
             else:
                 tools.read_source('service.py', 1, 1)
                 tools.read_source('service.py', 1, 1)
@@ -55,20 +106,20 @@ def test_repair_shares_limit_and_the_next_question_starts_fresh(source, monkeypa
     backend = Repair(read=False)
     with closing(AgentSession(source.repository.root, source.database, backend)) as session:
         first = session.ask('chat', 'First', reference='first')
-        assert first['sent']['chars'] == 800 and first['sent']['limit_reached'] is True
+        assert first['sent']['chars'] == 806 and first['sent']['limit_reached'] is True
         assert len(first['sent']['items']) == 2
         with Storage(source.database) as store:
             rows = store.connection.execute('SELECT kind FROM disclosures ORDER BY id')
             assert [row['kind'] for row in rows] == ['read', 'read']
         second = session.ask('chat', 'Second', reference='second')
-        assert second['sent']['chars'] == 800 and second['sent']['limit_reached'] is False
+        assert second['sent']['chars'] == 806 and second['sent']['limit_reached'] is False
         receipts = read_receipts(backend.log)
         assert [r['kind'] for r in receipts] == ['turn', 'read', 'read', 'limit', 'turn', 'read', 'read']
         assert receipts[0] == receipts[4] == {'kind': 'turn', 'limit': 1000}
         assert receipts[3] == dict(kind='limit', tool='read_source', commit=source.revision)
         timings = read_receipts(session.timings.path)
         assert [(r['chars'], r['limit_reached']) for r in timings if r['stage'] == 'model'] == [
-            (800, False), (800, True), (800, False)]
+            (806, False), (806, True), (806, False)]
 
 
 def test_progress_handles_missing_log_and_filters_receipts_by_commit(tmp_path):
@@ -89,19 +140,20 @@ def test_exact_limit_and_control_records_are_not_evidence(source):
     log = source.evidence_log
     message = dict(id='q', updated_at='attempt', commit=source.revision, status='pending')
     QuestionProgress(source.database, 'q', 'attempt').begin(source.revision, log)
+    source.send_limit = 1006
     source.begin_turn()
-    source.read_source('service.py', 2, 2)
-    source.read_source('service.py', 1, 1)
+    assert source.read_source('service.py', 2, 2)['remaining_chars'] == 403
+    assert source.read_source('service.py', 1, 1)['remaining_chars'] == 0
     assert sent_items(read_receipts(log))['limit_reached'] is False
-    with pytest.raises(ValueError, match='上限'):
+    with pytest.raises(SendLimitReached, match='上限'):
         source.read_source('service.py', 3, 3)
     assert source.files()['total'] == 2
     receipts = read_receipts(log)
-    assert sent_items(receipts)['chars'] == 1000
+    assert sent_items(receipts)['chars'] == 1006
     assert [r['kind'] for r in sent_items(receipts)['items']] == ['read', 'read', 'metadata']
     assert [r['kind'] for r in disclosure_rows(receipts, 'root', 'chat', 'q')] == ['read', 'read', 'metadata']
     assert question_progress(source.database, message) == dict(
-        stage='model', files_read=1, ranges_read=2, chars=1000, limit=1000,
+        stage='model', files_read=1, ranges_read=2, chars=1006, limit=1006,
         latest=dict(kind='read', path='service.py', start=1, end=1))
     reader = SourceTools(source.repository.root, source.database, source.revision, log)
     reads, commits = reader.session_evidence()
@@ -110,12 +162,12 @@ def test_exact_limit_and_control_records_are_not_evidence(source):
 
 
 def test_model_failure_keeps_usage_and_only_accepted_disclosures(source, monkeypatch):
-    monkeypatch.setattr('app.agent.session.resolve_send_limit', lambda: 600)
+    monkeypatch.setattr('app.agent.session.resolve_send_limit', lambda mode: 603)
 
     class FailingBackend(Backend):
         def run(self, mode, question, tools):
             tools.read_source('service.py', 2, 2)
-            with pytest.raises(ValueError, match='600 字元'):
+            with pytest.raises(ValueError, match='603 字元'):
                 tools.read_source('service.py', 3, 3)
             raise RuntimeError('model failed')
 
@@ -124,26 +176,28 @@ def test_model_failure_keeps_usage_and_only_accepted_disclosures(source, monkeyp
             session.ask('chat', 'Question')
         timing, = (r for r in read_receipts(session.timings.path) if r['stage'] == 'model')
         assert timing['success'] is False
-        assert timing['chars'] == 600 and timing['limit_reached'] is True
+        assert timing['chars'] == 603 and timing['limit_reached'] is True
     with Storage(source.database) as store:
         rows = store.connection.execute('SELECT kind, start, end FROM disclosures')
         assert [tuple(row) for row in rows] == [('read', 2, 2)]
 
 
 def test_web_and_cli_return_usage_after_rejection(source, monkeypatch, capsys):
-    monkeypatch.setattr('app.agent.session.resolve_send_limit', lambda: 1001)
+    monkeypatch.setattr('app.agent.session.resolve_send_limit', lambda mode: 1007)
 
     class Limited(Backend):
         def run(self, mode, question, tools):
             answer = super().run(mode, question, tools)
-            with pytest.raises(ValueError, match='1001 字元'):
+            with pytest.raises(ValueError, match='1007 字元'):
                 tools.read_source('service.py', 3, 3)
+            answer['unread'] = [dict(path='other.py', reason='確認其他入口')]
             return answer
 
     root, database = source.repository.root, source.database
     with closing(WebProject(root, database, Limited())) as project:
         project.dispatch({'action': 'index'})
         indexed = project.dispatch({'action': 'map'})['project']
+        persisted = json.loads(project.overview_path.read_text(encoding='utf-8'))
         node = next(n['id'] for n in indexed['nodes'] if n['type'] == 'Feature')
         explanation = project.dispatch(dict(action='explain', commit=source.revision, node=node))['answer']
         chat = project.dispatch(dict(action='ask', question='Status?', message_id='limited'))['answer']
@@ -151,15 +205,17 @@ def test_web_and_cli_return_usage_after_rejection(source, monkeypatch, capsys):
     monkeypatch.setattr('app.agent.session.CodexBackend', lambda _: Limited())
     assert main(['ask', str(root), 'Status?', '--database', str(database)]) == 0
     cli = json.loads(capsys.readouterr().out)
-    for answer in (indexed['overview'], explanation, chat, saved, cli):
+    for answer in (indexed['overview'], persisted, explanation, chat, saved, cli):
+        assert answer['unread'] == [dict(path='other.py', reason='確認其他入口')]
         assert answer['sent'] == dict(items=[dict(kind='read', path='service.py', start=1, end=2)],
-                                      chars=1001, limit_reached=True)
+                                      chars=1007, limit_reached=True)
 
 
 def test_no_turn_or_log_means_unlimited(source):
     local = SourceTools(source.repository.root, source.database, source.revision, send_limit=1)
     for tools in (local, source):
-        assert len(tools.read_source('service.py')['text']) > 1000
+        result = tools.read_source('service.py')
+        assert len(result['text']) > 1000 and 'remaining_chars' not in result
     assert current_turn(read_receipts(source.evidence_log))[0] is None
 
 
@@ -177,7 +233,21 @@ def test_concurrent_reads_share_one_budget(source):
     assert sum(isinstance(call.exception(), ValueError) for call in calls) == 1
     receipts = read_receipts(source.evidence_log)
     assert [r['kind'] for r in receipts] == ['turn', 'read', 'limit']
-    assert sent_items(receipts)['chars'] == 600
+    assert sent_items(receipts)['chars'] == 603
+
+
+def test_remaining_counts_search_history_and_empty_matches(source):
+    source.send_limit = 10000
+    source.begin_turn()
+    assert source.search_source('absent')['remaining_chars'] == 10000
+    search = source.search_source('#')
+    remaining = 10000 - sum(len(hit['text']) for hit in search['matches'])
+    assert search['remaining_chars'] == remaining
+    blame = source.blame('service.py', 1, 3)
+    remaining -= sum(len(segment['summary']) for segment in blame['segments'])
+    assert blame['remaining_chars'] == remaining
+    info = source.commit_info(source.revision)
+    assert info['remaining_chars'] == remaining - len(info['message']) - len(info['diff'])
 
 
 def test_content_tools_count_each_returned_field_and_reject_whole_calls(source):
@@ -221,15 +291,21 @@ def test_numbered_read_uses_real_mcp_response_and_host_turn(source, tmp_path):
             response = await client.call_tool('read_source', query)
             assert not response.is_error
             result = json.loads(response.content[0].text)
-            assert result['numbered_text'] == '1: ' + result['text']
-            assert read_receipts(source.evidence_log)[-1]['chars'] == len(result['text']) + len(result['numbered_text'])
+            assert result['text'] == '1: #' + '甲' * 399
+            assert 'numbered_text' not in result and result['remaining_chars'] == 597
+            assert read_receipts(source.evidence_log)[-1]['chars'] == len(result['text'])
+            second = await client.call_tool('read_source', {**query, 'numbered': False})
+            assert json.loads(second.content[0].text) == {**result, 'remaining_chars': 194}
             rejected = await client.call_tool('read_source', query)
-            assert rejected.is_error and '已達本次請求的送出上限' in rejected.content[0].text
+            assert rejected.is_error and '已達本輪送出上限' in rejected.content[0].text
             source.send_limit = 400
             source.begin_turn()
             rejected = await client.call_tool('read_source', query)
             assert rejected.is_error and '400 字元' in rejected.content[0].text
-            assert not (await client.call_tool('read_source', {**query, 'numbered': False})).is_error
+            source.send_limit = 403
+            source.begin_turn()
+            response = await client.call_tool('read_source', {**query, 'numbered': False})
+            assert json.loads(response.content[0].text) == {**result, 'remaining_chars': 0}
 
     asyncio.run(exercise())
 
@@ -240,16 +316,22 @@ def test_send_limit_configuration(tmp_path):
     assert resolve_send_limit(config) == resolve_send_limit() == 120000
     config.write_text('[agent]\nrequest_source_chars = 17', encoding='utf-8')
     assert resolve_send_limit(config) == 17
+    assert resolve_send_limit(config, mode='overview') == resolve_send_limit(mode='overview') == 200000
+    config.write_text('[agent]\nmap_source_chars = 31', encoding='utf-8')
+    assert resolve_send_limit(config, mode='overview') == 31
     for invalid in ('0', '-1', '"2"', 'true', '1.5'):
         config.write_text(f'[agent]\nrequest_source_chars = {invalid}', encoding='utf-8')
         with pytest.raises(ValueError, match='request_source_chars'):
             resolve_send_limit(config)
+        config.write_text(f'[agent]\nmap_source_chars = {invalid}', encoding='utf-8')
+        with pytest.raises(ValueError, match='agent.map_source_chars 必須是正整數'):
+            resolve_send_limit(config, mode='overview')
 
 
 def test_invalid_setting_stops_before_model_start(source, tmp_path, monkeypatch):
     config = tmp_path / 'agent.toml'
     config.write_text('[agent]\nrequest_source_chars = true', encoding='utf-8')
-    monkeypatch.setattr('app.agent.session.resolve_send_limit', lambda: resolve_send_limit(config))
+    monkeypatch.setattr('app.agent.session.resolve_send_limit', lambda mode: resolve_send_limit(config))
     backend = Backend()
     with closing(AgentSession(source.repository.root, source.database, backend)) as session:
         with pytest.raises(ValueError, match='request_source_chars'):

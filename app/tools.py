@@ -35,7 +35,7 @@ def create_server(source):
 
     @server.tool(annotations=annotations)
     def read_source(path: str, start: int = 1, end: int = 100, numbered: bool = False) -> dict:
-        """Read a bounded range at the pinned commit. Use numbered=true for exact citation lines."""
+        """Read a bounded range at the pinned commit. Text always includes line numbers."""
         return content_call(source.read_source, path, start, end, numbered=numbered)
 
     @server.tool(annotations=annotations)

@@ -312,4 +312,4 @@ def test_snapshot_without_fingerprint_matches_only_default_rules(repository):
         store.save(legacy)
     assert ExclusionPolicy([]).matches_snapshot(legacy)
     assert not ExclusionPolicy(['billing/']).matches_snapshot(legacy)
-    assert SourceTools(repo, database, sha).read_source('service.py', 1, 1)['text'] == 'value = 1'
+    assert SourceTools(repo, database, sha).read_source('service.py', 1, 1)['text'] == '1: value = 1'

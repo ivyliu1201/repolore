@@ -122,6 +122,21 @@ def test_literal_source_search_uses_committed_text(repository):
     assert result["matches"][0]["line"] == 1
 
 
+def test_numbered_excerpt_includes_separators_in_size_limit(repository, tmp_path):
+    repo, database, write, commit, _ = repository
+    write('lines.txt', 'a' * 15992 + '\nb\nc\n')
+    write('long.txt', 'a' * 15993 + '\nb\n')
+    sha = commit()
+    index_repository(repo, database)
+    tools = SourceTools(repo, database, sha, tmp_path / 'receipts.jsonl')
+    result = tools.read_source('lines.txt', 1, 50, numbered=True)
+    assert result == tools.read_source('lines.txt', 1, 50, numbered=False)
+    assert result['end'] == 2 and result['text'] == '1: ' + 'a' * 15992 + '\n2: b'
+    assert 'numbered_text' not in result and len(result['text']) == 16000
+    assert tools.read_source('long.txt')['end'] == 1
+    assert [r['chars'] for r in read_receipts(tools.evidence_log)] == [16000, 16000, 15996]
+
+
 def test_mcp_stdio_reads_source_through_real_transport(repository):
     import asyncio
     import json
@@ -145,14 +160,14 @@ def test_mcp_stdio_reads_source_through_real_transport(repository):
                 assert "42" in str(result)
                 assert sha in str(result)
                 plain = json.loads(result.content[0].text)
-                assert plain['text'] == "def answer():\n\n    return 42"
+                assert plain['text'] == "1: def answer():\n2: \n3:     return 42"
                 assert 'numbered_text' not in plain
                 numbered = await session.call_tool("read_source", {
                     "path": "source.py", "start": 2, "end": 200, "numbered": True})
                 assert not numbered.is_error
                 excerpt = json.loads(numbered.content[0].text)
                 assert excerpt['start'] == 2 and excerpt['end'] == 3
-                assert excerpt['text'] == "\n    return 42"
-                assert excerpt['numbered_text'] == "2: \n3:     return 42"
+                assert "numbered_text" not in excerpt
+                assert excerpt['text'] == "2: \n3:     return 42"
 
     asyncio.run(exercise())

@@ -10,10 +10,10 @@ for (const stage of ['index', 'map', 'explanations', 'ask']) {
       const entered = new Promise(resolve => blocked = resolve);
       const gate = new Promise(resolve => release = resolve);
       if (stage === 'index') await page.route('**/api/project', route => route.fulfill({ json: { project: { ...project, needs_index: true } } }));
-      if (stage !== 'explanations') await mockNodeExplanations(page, route => route.fulfill({ json: { answer: { summary: '已保存說明', evidence: [], risks: [] } } }));
+      if (stage !== 'explanations') await mockNodeExplanations(page, route => route.fulfill({ json: { answer: { unread: [], summary: '已保存說明', evidence: [], risks: [] } } }));
       await page.route(`**/api/${stage}`, async route => {
         calls++; blocked(); await gate;
-        await route.fulfill({ json: { project: { ...project, name: '不得顯示的舊結果' }, answers: [{ node: project.nodes[0].id, answer: { commit: project.commit, summary: '過期說明' } }], total: project.nodes.length, pending: [], answer: { summary: '過期回答', evidence: [], risks: [] } } }).catch(() => {});
+        await route.fulfill({ json: { project: { ...project, name: '不得顯示的舊結果' }, answers: [{ node: project.nodes[0].id, answer: { commit: project.commit, unread: [], summary: '過期說明' } }], total: project.nodes.length, pending: [], answer: { unread: [], summary: '過期回答', evidence: [], risks: [] } } }).catch(() => {});
       });
       await page.goto('/');
       if (stage === 'map') {

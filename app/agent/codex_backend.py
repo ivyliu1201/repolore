@@ -171,7 +171,7 @@ class CodexBackend:
                             "or source appeared in earlier conversation turns. Prior conversation "
                             "is context, not a current source-read record; reopening may discard those records.")
         prompt = json.dumps({"mode": mode, "question": question, "commit": tools.revision,
-                             "instruction": instruction}, ensure_ascii=False)
+                             "source_char_limit": tools.send_limit, "instruction": instruction}, ensure_ascii=False)
         if self.on_model:
             self.on_model(model or self.model)
         self._check_stop()

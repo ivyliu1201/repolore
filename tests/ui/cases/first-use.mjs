@@ -43,7 +43,7 @@ test('U06 flow numbering is shown once for fullwidth and halfwidth prefixes', as
   const text = ['1. 選檔', '2．確認', '３．保存', '4、顯示結果', '5）返回清單', '3.5 MB 的檔案仍保留數值', '未編號的後續步驟'];
   const expected = ['選檔', '確認', '保存', '顯示結果', '返回清單', '3.5 MB 的檔案仍保留數值', '未編號的後續步驟'];
   const claims = text.map(value => ({ text: '流程／' + value, status: 'Verified', flow: true, label: '程式來源已查證', evidence: [{ path: 'service.py', start: 1, end: 2 }] }));
-  await mockNodeExplanations(page, route => route.fulfill({ json: { answer: { commit: project.commit, summary: '流程測試', reading: { version: 1, claims }, evidence: [], risks: [] } } }));
+  await mockNodeExplanations(page, route => route.fulfill({ json: { answer: { commit: project.commit, unread: [], summary: '流程測試', reading: { version: 1, claims }, evidence: [], risks: [] } } }));
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: feature.name, exact: true }).click();
@@ -88,7 +88,7 @@ test('U05 waiting shows progress without cached content and completed technical 
   const project = await indexedProject(page), feature = project.nodes.find(n => n.type === 'Feature');
   const claim = { text: '確認選取資料後再保存。', status: 'Verified', label: '程式來源已查證', evidence: [{ path: 'service.py', start: 1, end: 2 }] };
   const technical = { ...claim, text: '技術細節／batch_status 回傳 ready。' };
-  const answer = { commit: project.commit, summary: claim.text, claims: [claim, technical], reading: { version: 1, claims: [claim, technical] }, risks: [] };
+  const answer = { commit: project.commit, unread: [], summary: claim.text, claims: [claim, technical], reading: { version: 1, claims: [claim, technical] }, risks: [] };
   await mockNodeExplanations(page, route => route.fulfill({ json: { answer } }));
   let finish;
   const held = new Promise(resolve => { finish = resolve; });

@@ -13,7 +13,9 @@ export function confirmSending(project, trigger) {
   const destination = el('dd', '透過你的 ChatGPT 帳號送到 Codex，保留及訓練用途依方案與設定而定。');
   destination.append(policy);
   fields.append(el('dt', '送到哪裡'), destination,
-    el('dt', '送什麼'), el('dd', '問題、檔案與符號資訊、程式碼片段、搜尋命中和 Git 歷史。單次原始碼上限 ' + project.request_source_chars.toLocaleString() + ' 字元。'),
+    el('dt', '送什麼'), el('dd', '問題、檔案與符號資訊、程式碼片段、搜尋命中和 Git 歷史。問答與說明每次最多 ' +
+      project.request_source_chars.toLocaleString('zh-TW') + ' 字元，建立功能地圖每次最多 ' +
+      project.map_source_chars.toLocaleString('zh-TW') + ' 字元。'),
     el('dt', '何時送'), el('dd', '提問、建立或更新功能地圖、產生或更新說明時。此專案只需同意一次。'),
     el('dt', '只在本機'), el('dd', '建立索引、瀏覽、閱讀來源及已存說明與對話。'),
     el('dt', '去哪查看'), el('dd', '在左下角「隱私」查看送出紀錄和管理排除清單。'));

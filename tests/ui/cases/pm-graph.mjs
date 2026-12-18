@@ -18,7 +18,7 @@ test('PM-G07 node labels use real parser declarations and retain unknown fallbac
 test('PM-G05 previews use supported current purpose and never infer purpose from names', () => {
   const node = { id: 'method', type: 'Symbol', name: 'batch_status', path: 'service.py', description: 'batch_status' };
   const purpose = '讀取目前批次狀態。';
-  const answer = { commit: 'current', summary: '**這個方法是什麼**\n' + purpose + '\n\n**資料輸入**\n沒有參數。',
+  const answer = { commit: 'current', unread: [], summary: '**這個方法是什麼**\n' + purpose + '\n\n**資料輸入**\n沒有參數。',
     claims: [{ text: purpose, status: 'Verified', evidence: [{ path: 'service.py', start: 1, end: 2 }] }] };
   expect(nodePreview(node, answer, 'current')).toBe(purpose);
   expect(nodePreview(node, { ...answer, summary: '**這個方法是什麼**\n' + purpose + '沒有執行背景工作。' }, 'current')).toBe(purpose);

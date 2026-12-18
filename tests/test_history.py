@@ -19,7 +19,7 @@ def indexed_tools(repository, log=None):
 
 
 def answer_for(revision):
-    return {"commit": revision, "summary": "說明", "claims": [], "candidates": [], "additions": [], "layers": [], "impact": [],
+    return {"commit": revision, "summary": "說明", "claims": [], "candidates": [], "additions": [], "layers": [], "unread": [], "impact": [],
             "recommendations": [], "risks": [], "verification": [], "features": []}
 
 
@@ -263,7 +263,7 @@ def test_explanation_and_progress_count_only_reads(repository):
             message = {"id": "question", "updated_at": "attempt", "commit": target, "status": "pending"}
             assert question_progress(database, message) == dict(
                 stage="model", files_read=1, ranges_read=1, limit=tools.send_limit,
-                chars=len("value = 1") + len(info["message"]) + len(info["diff"]),
+                chars=len("1: value = 1") + len(info["message"]) + len(info["diff"]),
                 latest=dict(kind="read", path="service.py", start=1, end=1))
             return answer_for(target)
 

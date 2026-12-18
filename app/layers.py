@@ -1,4 +1,4 @@
-"""Infer file responsibilities from a snapshot and reuse blob-verified map labels."""
+"""Infer file and symbol responsibilities and reuse blob-verified map labels."""
 from collections import defaultdict
 from pathlib import PurePosixPath
 from posixpath import splitext
@@ -21,6 +21,13 @@ TEST_DIRS = {"test", "tests", "__tests__", "spec"}
 TEST_NAME = re.compile(r"^test[-_]|tests?$|\.spec$|^conftest$")
 ENTRY_NAMES = {"main", "__main__", "server", "cli"}
 ENTRY_EXTENSIONS = {".vue", ".html"}
+FUNCTION_DECLARATIONS = {"function_definition", "method_definition", "method_declaration",
+                         "function_declaration", "generator_function_declaration", "variable_declarator"}
+SYMBOL_PREFIXES = {
+    "規則": {"validate", "check", "verify", "parse", "normalize", "sanitize", "format", "calculate",
+             "compute", "resolve", "is", "has", "can"},
+    "資料": {"select", "insert", "update", "delete", "upsert", "query", "load", "save", "persist", "list"},
+}
 FRONT_RULES = {
     "資料": {"api", "services", "client", "http"},
     "入口": {"components", "pages", "views", "layouts"},
@@ -48,18 +55,27 @@ def _side(path, directories):
         return "前端"
     if path.suffix in BACK_EXTENSIONS:
         return "後端"
-    if path.suffix in SCRIPT_EXTENSIONS and (directories & BACK_DIRS or path.stem == "server"):
+    if path.suffix in SCRIPT_EXTENSIONS and (directories & BACK_DIRS or path.stem == "server"
+                                           or _worker_entry(path)):
         return "後端"
     return None
 
 
+def _worker_entry(path):
+    return path.suffix in SCRIPT_EXTENSIONS and path.with_suffix("").as_posix() in {"worker/src/index", "worker/index"}
+
+
+def _test_path(path):
+    return TEST_NAME.search(path.stem) or not TEST_DIRS.isdisjoint(path.parts[:-1])
+
+
 def _layer(path, directories, side, kinds):
-    if "Test" in kinds or directories & TEST_DIRS or TEST_NAME.search(path.stem):
+    if "Test" in kinds or _test_path(path):
         return "測試"
     if "DataModel" in kinds:
         return "資料"
     fragments = {word for part in (*directories, path.stem) for word in re.split("[-_]", part)}
-    entry = "API" in kinds or path.suffix in ENTRY_EXTENSIONS
+    entry = "API" in kinds or path.suffix in ENTRY_EXTENSIONS or _worker_entry(path)
     if side == "前端":
         for layer, names in FRONT_RULES.items():
             if fragments & names or (layer == "入口" and entry):
@@ -91,6 +107,33 @@ def local_layers(snapshot):
         directories = set(path.parts[:-1])
         side = _side(path, directories)
         result[name] = {"layer": _layer(path, directories, side, kinds[name]), "side": side}
+    return result
+
+
+def reading_hints(snapshot):
+    paths = defaultdict(list)
+    for name, label in local_layers(snapshot).items():
+        if label["layer"] == "入口" and label["side"]:
+            paths[label["side"]].append(name)
+    return {side: sorted(names)[:15] for side, names in paths.items()}
+
+
+def symbol_layers(snapshot, layers):
+    # A saved file label may override the local test classification.
+    tests = {node["path"] for node in snapshot["nodes"] if node["type"] == "Test"}
+    tests.update(path for path, label in layers.items()
+                 if label.get("source") == "model" and _test_path(PurePosixPath(path.lower())))
+    result = {}
+    for node in snapshot["nodes"]:
+        if node["type"] != "Symbol" or node.get("declaration") not in FUNCTION_DECLARATIONS:
+            continue
+        file_layer = layers[node["path"]]["layer"]
+        if file_layer == "測試" or node["path"] in tests:
+            continue
+        prefix = re.split(r"_|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", node["name"], maxsplit=1)[0].lower()
+        for layer, words in SYMBOL_PREFIXES.items():
+            if prefix in words and layer != file_layer:
+                result[node["id"]] = layer
     return result
 
 

@@ -52,7 +52,7 @@ def _map_output(project, sent):
                 "qualified": symbol["qualified"], "location": f"{symbol['path']}:{symbol['line']}",
                 "layer": label["layer"], "side": label["side"]})
     return {"commit": project["commit"], "map": project["map"], "summary": project["overview"]["summary"],
-            "features": list(features.values()), "sent": sent}
+            "features": list(features.values()), "unread": project["overview"]["unread"], "sent": sent}
 
 
 def _ask(catalog, session, question):

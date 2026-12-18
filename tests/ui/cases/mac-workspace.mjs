@@ -6,7 +6,7 @@ test('M03 M04 local search ranks exact symbols, bounds results, supports keyboar
   const original=project.nodes.find(n=>n.type==='Symbol');
   project.nodes.push(...Array.from({length:85},(_,i)=>({...original,id:'search-'+i,name:'targetMore'+i,description:'搜尋用途 資料驗證'})), {...original,id:'exact-target',name:'target',description:'搜尋用途 資料驗證'});
   await page.route('**/api/project',route=>route.fulfill({json:{project}}));
-  await page.route('**/api/explanations',route=>route.fulfill({json:{answers:project.nodes.map(n=>({node:n.id,answer:{commit:project.commit,summary:'已保存的說明。'}})),total:project.nodes.length,pending:[]}}));
+  await page.route('**/api/explanations',route=>route.fulfill({json:{answers:project.nodes.map(n=>({node:n.id,answer:{commit:project.commit,unread: [], summary:'已保存的說明。'}})),total:project.nodes.length,pending:[]}}));
   let asked=0; page.on('request',r=>{if(r.url().endsWith('/api/ask'))asked++;});
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/,{timeout:90000});

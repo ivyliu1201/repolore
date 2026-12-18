@@ -6,7 +6,7 @@ test('R06 method links require named, unique, supported current positions', () =
   const project = { commit: 'now', files: [{ path: 'a.py', line_count: 20 }] };
   const node = { id: 'one', type: 'Symbol', name: 'save', qualified: 'save', path: 'a.py', line: 1, end_line: 3 };
   const nodes = new Map([[node.id, node]]);
-  const answer = { commit: 'now', summary: 'save 負責存檔', claims: [{ text: 'save 負責存檔', evidence: [{ path: 'a.py', start: 1, end: 3 }] }] };
+  const answer = { commit: 'now', unread: [], summary: 'save 負責存檔', claims: [{ text: 'save 負責存檔', evidence: [{ path: 'a.py', start: 1, end: 3 }] }] };
   expect(answerMethods(answer, project, nodes)).toEqual([node]);
   expect(answerMethods({ ...answer, commit: 'old' }, project, nodes)).toEqual([]);
   expect(answerMethods({ ...answer, summary: 'autosave', claims: [] }, project, nodes)).toEqual([]);
@@ -41,7 +41,7 @@ test('R04 R06 compact impact and ordinary method navigation preserve sources and
   await page.route('**/api/ask', route => {
     const { question, message_id } = route.request().postDataJSON();
     const evidence = [{ path: method.path, start: method.line, end: method.end_line }];
-    const answer = { commit: project.commit, summary: 'batch_status 回傳狀態。', claims: [{ text: 'batch_status 回傳狀態。', status: 'Verified', evidence }], evidence, risks: [] };
+    const answer = { commit: project.commit, unread: [], summary: 'batch_status 回傳狀態。', claims: [{ text: 'batch_status 回傳狀態。', status: 'Verified', evidence }], evidence, risks: [] };
     if (question.includes('修改')) answer.candidates = Array.from({ length: 12 }, (_, i) => ({ path: method.path, symbol: method.name, classification: i % 2 ? '可能修改' : '必須修改', reason: '理由 ' + i + '：保持輸出相容。'.repeat(20), evidence }));
     return route.fulfill({ json: { project, status: 'complete', message_id, answer } });
   });

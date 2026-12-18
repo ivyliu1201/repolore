@@ -20,6 +20,7 @@ def test_backend_keeps_single_schema(tmp_path):
     class Thread:
         id = 'same-thread'
         def run(self, prompt, **options):
+            assert json.loads(prompt)['source_char_limit'] == 12345
             calls.append(options)
             return NS(final_response='{"answers": []}', items=[])
     backend = CodexBackend(tmp_path)
@@ -29,7 +30,9 @@ def test_backend_keeps_single_schema(tmp_path):
     backend.revision = 'commit'
     backend.default_effort = 'low'
     try:
-        backend.run('explain', 'single', NS(revision='commit'))
+        backend.run('explain', 'single', NS(revision='commit', send_limit=12345))
+        assert 'unread' in ANSWER_SCHEMA['required']
+        assert ANSWER_SCHEMA['properties']['unread']['items']['required'] == ['path', 'reason']
         assert calls[0]['output_schema'] == ANSWER_SCHEMA
         assert all(call['effort'] == 'low' and call['model'] == 'batch-model' for call in calls)
         assert backend.thread_id == 'same-thread'

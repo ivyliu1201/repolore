@@ -24,7 +24,9 @@ test('T11 local graph precedes consent and explicit map creation', async ({ page
     const button = page.locator('#mapButton');
     await expect(button).toHaveCSS('background-color', 'rgb(138, 79, 0)');
     await button.click();
-    await expect(page.locator('.pop')).toContainText(project.request_source_chars.toLocaleString());
+    await expect(page.locator('.pop')).toContainText(
+      '問答與說明每次最多 ' + project.request_source_chars.toLocaleString('zh-TW') +
+      ' 字元，建立功能地圖每次最多 ' + project.map_source_chars.toLocaleString('zh-TW') + ' 字元');
     await page.screenshot({ path: info.outputPath('consent.png') });
     await page.getByText('先不要').click();
     expect(calls).toEqual([]);
@@ -289,7 +291,7 @@ test('T18 consent gates explanation and preserves cached generation metadata', a
   });
   await page.route('**/api/explain', route => {
     requests.push('explain');
-    return route.fulfill({ json: { model: 'synthetic-x', answer: { commit: project.commit, summary: '測試說明' } } });
+    return route.fulfill({ json: { model: 'synthetic-x', answer: { commit: project.commit, unread: [], summary: '測試說明' } } });
   });
   await start(page, project);
   await page.locator('.sym').filter({ hasText: 'batch_status' }).click();
