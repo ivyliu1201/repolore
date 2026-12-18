@@ -219,8 +219,11 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
       const body = document.createElement('div');
       const section = !claim.flow && claim.text.match(/^(舉例|生效條件|拒絕條件|其他使用者|影響範圍|失敗情況|輸入驗證失敗|實際寫入失敗|判斷依據|程式已實作|文件約定)／([\s\S]+)$/);
       if (numbered) {
-        const split = claim.text.match(/^([^／：。\n]{1,36})[／：]([\s\S]+)$/);
-        const heading = split?.[1] || (claim.flow ? '流程' : '重點');
+        // Models often put a short title on the first line; the list already numbers it.
+        const split = claim.text.match(/^([^／：。\n]{1,36})[／：]([\s\S]+)$/)
+          || !claim.flow && claim.text.match(/^([^。\n]{1,40})\n+([\s\S]+)$/);
+        const title = split?.[1].replace(/\*\*|^#+\s*/g, '').replace(/^(\p{Extended_Pictographic}\uFE0F?\s*)?\d+[.、．]\s*/u, '$1').trim();
+        const heading = title || (claim.flow ? '流程' : '重點');
         block.append(textElement('h4', heading, 'claim-heading'));
         markdown(body, claim.flow ? flowText(claim.text) : split?.[2] || claim.text);
         block.append(body);
