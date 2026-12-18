@@ -19,7 +19,7 @@ def indexed_tools(repository, log=None):
 
 
 def answer_for(revision):
-    return {"commit": revision, "summary": "說明", "claims": [], "candidates": [], "impact": [],
+    return {"commit": revision, "summary": "說明", "claims": [], "candidates": [], "additions": [], "impact": [],
             "recommendations": [], "risks": [], "verification": [], "features": []}
 
 
@@ -286,10 +286,11 @@ def test_commit_references_are_checked_in_all_answer_fields(repository):
     answer["summary"] = f"參見 commit:{first[:12]}、commit:{first[:7].upper()} 和 commit:{first}"
     assert validate_answer(answer, tools) == answer
     error = "模型引用了未查證的 commit"
-    for key in ("summary", "claims", "candidates", "recommendations", "risks", "impact", "verification"):
+    for key in ("summary", "claims", "candidates", "additions", "recommendations", "risks", "impact", "verification"):
         bad = "commit:deadbeef1234"
         value = {"summary": answer["summary"] + " " + bad, "claims": [{"text": bad}],
-                 "candidates": [{"reason": bad}]}.get(key, [bad])
+                 "candidates": [{"reason": bad}],
+                 "additions": [dict(path="new.py", symbol="", reason=bad, anchors=[])]}.get(key, [bad])
         with pytest.raises(ValueError, match=error):
             validate_answer({**answer, key: value}, tools)
     answer["summary"] = "commit:" + second[:12]

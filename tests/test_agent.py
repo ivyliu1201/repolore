@@ -1,11 +1,14 @@
 from contextlib import closing
 from copy import deepcopy
+import json
 
 import pytest
 
 from app.agent.session import AgentSession, SendingNotConfirmed
 from app.agent.prompt_loader import PROMPT_ROOT, load_prompt
+from app.agent.validation import CandidateValidationError, validate_answer
 from app.indexer import index_repository
+from app.source_tools import SourceTools
 from app.storage import Storage
 
 
@@ -40,7 +43,7 @@ def test_engineering_prompts_and_change_planning():
                      '**這個方法是什麼**', '**資料輸入**', '**資料輸出**', '**處理流程**',
                      '只命中關鍵字不足以成為候選', '建議新增', 'candidates.symbol'):
         assert required in system
-    for field in ('summary', 'candidates', 'recommendations', 'impact', 'risks', 'verification'):
+    for field in ('summary', 'candidates', 'additions', 'recommendations', 'impact', 'risks', 'verification'):
         assert f'| {field} |' in system
 
 
@@ -115,7 +118,7 @@ def test_reading_separates_document_support_from_static_code_and_project_gaps(re
         {'text': '保存方法回傳 True', 'status': 'Verified', 'evidence': [code]},
         {'text': '可能用於記帳', 'status': 'Inferred', 'evidence': [code]},
         {'text': '畫面是否呼叫此方法待確認', 'status': 'Unresolved', 'evidence': []},
-    ], candidates=[], risks=[], impact=[], recommendations=[], verification=[], features=[])
+    ], candidates=[], additions=[], risks=[], impact=[], recommendations=[], verification=[], features=[])
     reading = answer_result(answer, '', snapshot)['reading']
     assert [c['kind'] for c in reading['claims']] == ['document', 'code', 'inferred', 'unresolved']
     assert reading['claims'][0]['flow'] is True
@@ -157,7 +160,9 @@ def test_candidate_feedback_repairs_once_without_relaxing_sources(repository, pa
             else:
                 assert path in question and reason in question
                 assert '建議新增' in question and '排除' in question
-                answer['recommendations'] = ['建議新增 new_export.py；private.vue 的實作仍需確認。']
+                answer['additions'] = [dict(path='new_export.py', symbol='', reason='分離匯出處理',
+                                            anchors=answer['claims'][0]['evidence'])]
+                answer['risks'] = ['private.vue 的實作仍需確認。']
             return answer
 
     backend = Repair()
@@ -165,7 +170,7 @@ def test_candidate_feedback_repairs_once_without_relaxing_sources(repository, pa
     try:
         answer = session.ask('chat', '新增匯出或移除入口')
         assert len(backend.calls) == 2
-        assert answer['candidates'] == [] and answer['recommendations']
+        assert answer['candidates'] == [] and answer['additions'][0]['path'] == 'new_export.py'
     finally:
         session.close()
 
@@ -350,12 +355,13 @@ def test_candidate_must_cite_its_actual_symbol(repository):
 
 
 @pytest.mark.parametrize('as_candidate', [False, True])
-def test_proposed_new_path_is_only_a_recommendation(repository, as_candidate):
+def test_proposed_new_path_is_only_an_addition(repository, as_candidate):
     repo, database, _ = setup_project(repository)
     class Proposal(Backend):
         def run(self, mode, question, tools):
             answer = super().run(mode, question, tools)
-            answer['recommendations'] = ['建議新增 docs/migration.md，記錄確認後的相容性策略。']
+            answer['additions'] = [dict(path='docs/migration.md', symbol='', reason='記錄確認後的相容性策略。',
+                                        anchors=answer['claims'][0]['evidence'])]
             if as_candidate:
                 answer['candidates'] = [{'path': 'docs/migration.md', 'symbol': '', 'classification': '可能修改',
                                          'reason': '尚不存在的建議路徑', 'evidence': [{'path': 'service.py', 'start': 1, 'end': 2}]}]
@@ -367,17 +373,87 @@ def test_proposed_new_path_is_only_a_recommendation(repository, as_candidate):
                 session.ask('chat', '增加功能')
             assert len(session.backend.calls) == 2
         else:
-            assert session.ask('chat', '增加功能')['recommendations']
+            assert session.ask('chat', '增加功能')['additions'][0]['path'] == 'docs/migration.md'
     finally:
         session.close()
 
 
+def test_addition_paths_symbols_and_anchors(repository):
+    repo, database, write, commit, _ = repository
+    write('service.py', 'class Service:\n    def status(self): pass\n    def run(self): pass\n')
+    revision = commit()
+    with Storage(database) as store:
+        store.save_exclusions(str(repo.resolve()), ['private/'])
+    index_repository(repo, database)
+    tools = SourceTools(repo, database, revision)
+    answer = Backend().run('chat', '新增匯出', tools)
+    anchor = dict(path='service.py', start=1, end=2)
+    proposal = dict(path='export.py', symbol='', reason='匯出狀態', anchors=[anchor])
+    answer['additions'] = [proposal, dict(proposal, path='service.py', symbol='export'),
+                           dict(proposal, path='other.py', symbol='status')]
+    assert validate_answer(answer, tools) == answer
+
+    tools.snapshot['excluded'].append({'path': 'filtered.py', 'reason': 'File exceeds 1 MB analysis limit'})
+    for change, reason in [
+        (dict(path='service.py'), '建議新增的檔案已存在，應列為既有候選'),
+        (dict(path='service.py', symbol='status'), '建議新增的符號已存在'),
+        (dict(path='service.py', symbol='Service.status'), '建議新增的符號已存在'),
+        (dict(path='private/new.py'), '排除'),
+        (dict(path='filtered.py', symbol='export'), '排除'),
+        (dict(path='node_modules/new.js'), '排除'),
+        (dict(path='../x.py'), '相對路徑'),
+        (dict(path=r'src\..\x.py'), '相對路徑'),
+        (dict(path='C:x.py'), '相對路徑'),
+        (dict(path='/x.py'), '相對路徑'),
+        (dict(anchors=[]), '缺少來源證據'),
+        (dict(anchors=[anchor, dict(anchor, end=3)]), '尚未讀取'),
+        (dict(anchors=[dict(anchor, end=4)]), '行號'),
+        (dict(anchors=[dict(anchor, path='missing.py')]), '不存在'),
+        (dict(extra=True), '欄位格式'),
+    ]:
+        item = {**proposal, **change}
+        with pytest.raises(CandidateValidationError, match=reason) as error:
+            validate_answer({**answer, 'additions': [item]}, tools)
+        errors = json.loads(str(error.value).split('：', 1)[1])
+        assert errors[0]['path'] == item['path']
+
+
+@pytest.mark.parametrize('mode', ['overview', 'explain'])
+def test_only_chat_accepts_additions(repository, mode):
+    repo, database, _ = setup_project(repository)
+
+    class Proposal(Backend):
+        def run(self, mode, question, tools):
+            answer = super().run(mode, question, tools)
+            answer['additions'] = [dict(path='new.py', symbol='', reason='測試', anchors=answer['claims'][0]['evidence'])]
+            return answer
+
+    with closing(AgentSession(repo, database, Proposal())) as session:
+        with pytest.raises(CandidateValidationError, match='additions 必須為空陣列'):
+            session.ask(mode, '說明專案')
+        assert len(session.backend.calls) == 2
+
+
+def test_addition_cannot_reuse_previous_question_reads(repository):
+    repo, database, _ = setup_project(repository)
+
+    class Proposal(Backend):
+        def run(self, mode, question, tools):
+            answer = super().run(mode, question, tools)
+            self.read = False
+            return {**answer, 'claims': [], 'features': [], 'additions': [
+                dict(path='new.py', symbol='', reason='測試', anchors=answer['claims'][0]['evidence'])]}
+
+    with closing(AgentSession(repo, database, Proposal())) as session:
+        assert session.ask('chat', '新增功能')['additions']
+        with pytest.raises(CandidateValidationError, match='尚未讀取'):
+            session.ask('chat', '還能新增什麼？')
+
+
 def test_sdk_disables_inherited_mcp_servers_before_model_turn(repository, monkeypatch, tmp_path):
     from types import SimpleNamespace
-    import json
     import tomllib
     from app.agent.codex_backend import CodexBackend
-    from app.source_tools import SourceTools
     import openai_codex
     import openai_codex.client
 

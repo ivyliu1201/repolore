@@ -136,7 +136,7 @@ class AgentSession:
             if progress:
                 progress.update('validation')
             try:
-                answer = validate_answer(response, tools)
+                answer = validate_answer(response, tools, mode=mode)
             except CandidateValidationError as error:
                 # One repair turn in the same conversation, pinned to the same
                 # snapshot and options. Never publish or silently drop bad items.
@@ -147,7 +147,7 @@ class AgentSession:
                 response = run_model(correction, repair_options, repair=True)
                 if progress:
                     progress.update('validation')
-                answer = validate_answer(response, tools)
+                answer = validate_answer(response, tools, mode=mode)
             if mode == 'explain':
                 reads, _ = tools.session_evidence()
                 self.analysis_paths = {item['path'] for item in reads}

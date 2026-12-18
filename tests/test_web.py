@@ -8,6 +8,7 @@ from urllib.request import Request, urlopen
 import pytest
 
 from app.agent.session import SendingNotConfirmed
+from app.agent.validation import CandidateValidationError
 from app.storage import Storage
 from app.workspace.project import WebProject
 from tests.support.fake_backend import Backend
@@ -86,6 +87,7 @@ def test_unconfirmed_project_keeps_local_work_and_restores_consent(repository):
         overview = project.dispatch({'action': 'map'})['project']['overview']
         assert overview['sent']['items'] == [dict(kind='read', path='service.py', start=1, end=2)]
         answer = project.dispatch(explain)['answer']
+        assert overview['additions'] == answer['additions'] == []
         assert answer['sent'] == overview['sent']
     with closing(WebProject(repo, database, backend)) as reopened:
         assert reopened.project()['sending_confirmed'] is True
@@ -95,6 +97,61 @@ def test_unconfirmed_project_keeps_local_work_and_restores_consent(repository):
     with Storage(database) as store:
         rows = store.connection.execute('SELECT action, reference FROM disclosures ORDER BY id')
         assert [tuple(row) for row in rows] == [('map', None), ('explain', symbol)]
+
+
+@pytest.mark.parametrize('repair', [True, False])
+def test_addition_repair_publishes_only_a_valid_plan(repository, repair):
+    class Proposal(Backend):
+        def run(self, mode, question, tools):
+            answer = super().run(mode, question, tools)
+            path = 'service.py'
+            if len(self.calls) == 1:
+                answer['candidates'] = [dict(path='missing.py', symbol='', classification='可能修改')]
+                self.read = False
+            else:
+                assert 'missing.py' in question and '修改候選檔案不存在' in question
+                assert 'service.py' in question and '建議新增的檔案已存在' in question
+                if repair:
+                    path = 'export.py'
+            answer['additions'] = [dict(path=path, symbol='', reason='匯出狀態', anchors=answer['claims'][0]['evidence'])]
+            return answer
+
+    backend = Proposal()
+    project, _ = prepare(repository, backend)
+    with closing(project):
+        project.dispatch({'action': 'index'})
+        request = dict(action='ask', question='新增匯出', message_id='export')
+        if repair:
+            result = project.dispatch(request)
+            assert result['answer']['additions'][0]['path'] == 'export.py'
+            assert project.conversation()['messages'][0]['answer'] == result['answer']
+        else:
+            with pytest.raises(CandidateValidationError, match='建議新增的檔案已存在'):
+                project.dispatch(request)
+            message = project.conversation()['messages'][0]
+            assert message['status'] == 'failed' and message['answer'] is None
+        assert len(backend.calls) == 2
+
+
+def test_legacy_complete_answer_round_trips_without_additions(repository):
+    backend = Backend()
+    project, revision = prepare(repository, backend)
+    with closing(Workspace(factory=lambda _: project)) as workspace:
+        workspace.open_project(repository[0])
+        workspace.execute({'action': 'index'})
+        conversation = project.conversation()['id']
+        legacy = dict(commit=revision, summary='舊回答', claims=[], candidates=[], recommendations=['先檢查服務。'],
+                      impact=[], risks=[], verification=[], features=[])
+        with Storage(repository[1]) as store:
+            store.begin_message(conversation, 'old', '舊問題', None, revision, None)
+            store.finish_message(conversation, 'old', answer=legacy)
+        with create_server(0, workspace) as server, ThreadPoolExecutor() as pool:
+            pool.submit(server.handle_request)
+            with urlopen(f'http://127.0.0.1:{server.server_port}/api/conversation', timeout=5) as response:
+                message = json.load(response)['conversation']['messages'][0]
+        assert message['status'] == 'complete' and message['answer'] == legacy
+        assert workspace.execute(dict(action='ask', message_id='old', question='舊問題'))['answer'] == legacy
+        assert not backend.calls
 
 
 def test_failed_repair_records_both_attempts_and_keeps_messages_independent(repository):
