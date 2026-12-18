@@ -140,6 +140,9 @@ class WorkerProcess:
             raise RuntimeError(result['error'])
         return result
 
+    def stop_model(self):
+        return self.is_alive() and self._read({'action': 'stop'})['stopped']
+
     def read_source(self, request):
         return self._read({**request, 'action': 'source'})
 

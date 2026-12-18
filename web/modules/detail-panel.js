@@ -50,7 +50,7 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
 
   function explain(node, button, refresh) {
     const commit = state.project.commit;
-    return runModelWork(refresh ? '更新節點說明中' : '正在產生說明', async () => {
+    return runModelWork('explain', refresh ? '更新節點說明中' : '正在產生說明', async () => {
       const result = await api('/api/explain', { node: node.id, commit, ...modelSelection(state), ...(refresh ? { refresh: true } : {}) });
       if (result.answer.commit !== state.project?.commit) throw new Error('說明版本已改變，未套用更新');
       state.explanations.set(node.id, result);

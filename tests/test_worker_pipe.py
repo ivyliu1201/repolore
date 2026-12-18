@@ -50,6 +50,19 @@ def transport(monkeypatch):
             pipe.lines.put(None)
 
 
+def test_stop_bypasses_dispatch_lock(transport):
+    worker, pipe, pool = transport
+    busy = pool.submit(worker.dispatch, {'action': 'ask'})
+    ask = pipe.receive()
+    stopping = pool.submit(worker.stop_model)
+    stop = pipe.receive()
+    assert stop['action'] == 'stop'
+    pipe.reply(stop, stopped=True)
+    assert stopping.result(timeout=1) is True and not busy.done()
+    pipe.reply(ask, ok=False, error='已停止，可重試')
+    assert busy.result(timeout=1)['ok'] is False
+
+
 def test_reads_receive_their_own_out_of_order_replies(transport):
     worker, pipe, pool = transport
     first = pool.submit(worker.read_source, {'path': 'first'})

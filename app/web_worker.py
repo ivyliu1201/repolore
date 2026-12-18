@@ -30,10 +30,15 @@ def serve(args):
     def respond(request, project):
         readonly = request.get('action') in READ_ACTIONS
         try:
-            payload = read_request(args, request) if readonly else project.dispatch(request)
+            if request.get('action') == 'stop':
+                payload = {'stopped': project is not None and project.stop_model()}
+            else:
+                payload = read_request(args, request) if readonly else project.dispatch(request)
             result = {'ok': True, **payload}
         except Exception as error:
-            if readonly:
+            if request.get('action') == 'stop':
+                result = {'ok': False, 'error': '停止失敗，可重試'}
+            elif readonly:
                 result = {'ok': False, 'error': '讀取失敗，可重試'}
             else:
                 expected = isinstance(error, (ValueError, OSError, RuntimeError, KeyError))
@@ -55,6 +60,9 @@ def serve(args):
             for line in sys.stdin:
                 request = json.loads(line)
                 action = request.get('action')
+                if action == 'stop':
+                    respond(request, project)
+                    continue
                 if action in READ_ACTIONS:
                     reads.submit(respond, request, project)
                     continue

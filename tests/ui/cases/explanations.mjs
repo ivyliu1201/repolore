@@ -1,6 +1,22 @@
 import { test, expect } from '../runtime.mjs';
 import { projectAction, mockNodeExplanations, indexedProject, openFeatureReading } from '../helpers.mjs';
 
+test('T20 stopping an explanation from the status bar leaves it available to generate', async ({ page }) => {
+  await indexedProject(page);
+  await page.goto('/');
+  await expect(page.locator('#mapButton')).toBeEnabled();
+  await openFeatureReading(page, 'Batch status');
+  await page.getByRole('button', { name: 'batch_status', exact: true }).click();
+  const generate = page.getByRole('button', { name: '產生說明', exact: true });
+  await generate.click();
+  const stop = page.locator('#statusLine').getByRole('button', { name: '停止' });
+  await expect(stop).toBeVisible();
+  await stop.press('Enter');
+  await expect(page.locator('#statusMessage')).toContainText('已停止');
+  await expect(generate).toBeEnabled();
+  await expect(page.locator('.explain')).toContainText('尚未產生');
+});
+
 test('A09 cold project does not report an empty cache as completed', async ({ page }) => {
   const project = await indexedProject(page);
   const empty = { ...project, commit: null, overview: null, nodes: [], edges: [], needs_index: true };

@@ -5,7 +5,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-import time
 import threading
 
 from app.workspace.coordinator import Workspace
@@ -25,11 +24,13 @@ class UIBackend(Backend):
         self.model = model or 'synthetic-a'
         self.reasoning_effort = reasoning_effort
         if mode == 'chat' and '重整等待' in question:
-            time.sleep(5)
+            self.stopped.wait(5)
         if mode == 'chat' and '查證進度' in question:
             tools.read_source('service.py', 1, 2)
-            time.sleep(6)
-        time.sleep(1.2)
+            self.stopped.wait(6)
+        self.stopped.wait(1.2)
+        if self.stopped.is_set():
+            raise RuntimeError('Interrupted fixture turn')
         if '測試失敗' in question:
             raise RuntimeError('Synthetic model failure')
         answer = super().run(mode, question, tools)

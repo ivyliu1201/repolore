@@ -1,9 +1,16 @@
+import threading
+
+
 class Backend:
+    def stop(self):
+        self.stopped.set()
+
     def reset(self):
         self.thread_id = None
         self.model = None
 
     def __init__(self, invalid=False, read=True, fail=False):
+        self.stopped = threading.Event()
         self.calls = []
         self.invalid = invalid
         self.read = read

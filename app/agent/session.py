@@ -1,8 +1,9 @@
 """Coordinate commit-scoped analysis and validated results."""
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 import json
 import tempfile
+import threading
 from app.graph import add_features
 from app.indexer import index_repository, status_summary
 from app.repository import Repository
@@ -10,7 +11,7 @@ from app.source_policy import ExclusionPolicy
 from app.storage import Storage
 from app.source_tools import SourceTools
 from app.settings import resolve_model, resolve_send_limit
-from .codex_backend import CodexBackend
+from .codex_backend import CodexBackend, ModelStopped
 from .disclosure import disclosure_rows, read_receipts, sent_items, sent_usage
 from .validation import CandidateValidationError, validate_answer, reading_context
 from .models import validate_effort
@@ -37,11 +38,40 @@ class AgentSession:
         self.repository = Repository(repository)
         self.database = database
         self.backend = backend
+        self._turn_lock = threading.Lock()
+        self._running = False
+        self._stopped = False
         self.timings = Timings(database)
         self.thread_id = None
         self.on_thread = None
         self.on_model = None
         self._temporary = tempfile.TemporaryDirectory(prefix="pua-session-")
+
+    def stop(self):
+        with self._turn_lock:
+            if not self._running or self._stopped:
+                return False
+            self._stopped = True
+            self.backend.stop()
+            return True
+
+    @contextmanager
+    def _model_turn(self):
+        with self._turn_lock:
+            self._running = True
+        try:
+            yield
+        finally:
+            # Settle a racing stop before validation or publication, even if
+            # the SDK returned successfully while its client was closing.
+            with self._turn_lock:
+                self._running = False
+                if self._stopped:
+                    self._stopped = False
+                    stopped = getattr(self.backend, 'stopped', None)
+                    if isinstance(stopped, threading.Event):
+                        stopped.clear()
+                    raise ModelStopped() from None
 
     def get_backend(self):
         if self.backend is None:
@@ -106,22 +136,20 @@ class AgentSession:
             # ranges or bypasses the normal source/answer validation below.
             context = {key: knowledge[key] for key in ('commit', 'summary', 'claims', 'risks', 'features', 'source_hints', 'related_knowledge', 'partial') if key in knowledge}
             question = load_prompt('chat-knowledge', knowledge=json.dumps(context, ensure_ascii=False), question=question)
-        if progress:
-            progress.begin(revision, log)
         backend = self.get_backend()
         model = resolve_model(model)
         options = {'model': model} if model else {}
         if reasoning_effort is not None:
             # Resolve the concrete SDK model in the backend when using its default.
-            if model:
-                validate_effort(reasoning_effort, model, self.list_models())
             options['reasoning_effort'] = reasoning_effort
-        offset = tools.begin_turn()
+        offset = None
 
         def run_model(prompt, run_options, **fields):
             with self.timings.measure('model', mode=mode, commit=revision, model=model,
                                       reasoning_effort=reasoning_effort, tokens=None, **fields) as timing:
                 try:
+                    if self._stopped:
+                        raise ModelStopped()
                     response = backend.run(mode, prompt, tools, **run_options)
                     timing['model'] = self.model
                     return response
@@ -132,7 +160,13 @@ class AgentSession:
 
         result = None
         try:
-            response = run_model(question, options)
+            with self._model_turn():
+                if progress:
+                    progress.begin(revision, log)
+                if reasoning_effort is not None and model:
+                    validate_effort(reasoning_effort, model, self.list_models())
+                offset = tools.begin_turn()
+                response = run_model(question, options)
             if progress:
                 progress.update('validation')
             try:
@@ -141,10 +175,11 @@ class AgentSession:
                 # One repair turn in the same conversation, pinned to the same
                 # snapshot and options. Never publish or silently drop bad items.
                 correction = load_prompt('repair-candidates', question=question, errors=str(error))
-                if progress:
-                    progress.update('repair')
-                repair_options = {**options, **({'timeout_seconds': 90} if isinstance(backend, CodexBackend) else {})}
-                response = run_model(correction, repair_options, repair=True)
+                with self._model_turn():
+                    if progress:
+                        progress.update('repair')
+                    repair_options = {**options, **({'timeout_seconds': 90} if isinstance(backend, CodexBackend) else {})}
+                    response = run_model(correction, repair_options, repair=True)
                 if progress:
                     progress.update('validation')
                 answer = validate_answer(response, tools, mode=mode)
@@ -162,8 +197,10 @@ class AgentSession:
                     snapshot["semantic_state"] = "complete"
                     store.save(snapshot, select=False)
             result = answer_result(answer, request, snapshot)
+        except ModelStopped:
+            raise
         except Exception:
-            if mode != 'overview' or check_overview is not None:
+            if offset is None or mode != 'overview' or check_overview is not None:
                 raise
             with Storage(self.database) as store:
                 snapshot = store.snapshot(str(self.repository.root), revision)
@@ -172,7 +209,7 @@ class AgentSession:
             raise
         finally:
             try:
-                receipts = read_receipts(log, offset)
+                receipts = read_receipts(log, offset) if offset is not None else []
                 if receipts:
                     with Storage(self.database) as store:
                         store.save_disclosures(disclosure_rows(receipts, root, mode, reference))
