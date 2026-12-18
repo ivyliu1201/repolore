@@ -77,15 +77,16 @@
       <section id="mapPage" class="scroll" aria-label="功能地圖" hidden></section>
       <section id="privacyPage" class="scroll" aria-label="隱私" hidden></section>
         <section id="questionPage" class="question-page" aria-label="專案問答" hidden>
-          <div class="question-heading"><h1>專案問答</h1><button id="questionGraph" type="button" class="return-button" hidden>返回關係圖</button><button id="newConversation" type="button" class="icon-button tertiary-button" aria-label="開始新對話" title="開始新對話"><svg aria-hidden="true"><use href="#i-plus"/></svg></button></div>
           <p id="conversationNotice" role="status" hidden></p>
           <div class="conversation" id="conversation" aria-live="polite"></div>
           <div class="composer">
             <button id="questionContext" class="context-label" type="button" title="移除功能脈絡" hidden></button>
+            <div class="answer-next-questions" aria-label="延伸問題"></div>
             <form id="questionForm">
               <label class="sr-only" for="questionInput">專案問題</label><textarea id="questionInput" name="question" rows="1" required placeholder="輸入專案問題"></textarea>
-              <div><span>Enter 送出 · Shift+Enter 換行</span><button class="btn send send-button" type="submit" aria-label="送出問題">送出</button></div>
+              <button class="btn send send-button" type="submit" aria-label="送出問題">送出</button>
             </form>
+            <div class="question-hint"><span>Enter 送出 · Shift+Enter 換行</span><button id="newConversation" type="button" class="link" aria-label="開始新對話">＋ 新對話</button></div>
           </div>
         </section>
         <section id="readerPage" class="reader-page" aria-label="來源閱讀器" hidden>

@@ -3,6 +3,13 @@ import { directoryBars } from './map-view.js';
 
 const time = value => value ? new Date(value).toLocaleString('zh-TW') : '—';
 const categories = { default: '預設', custom: '自訂', too_large: '過大', sensitive: '機密' };
+const reasons = {
+  'Excluded path': '',
+  'File exceeds 1 MB analysis limit': '檔案超過 1 MB',
+  'Suspected sensitive content excluded': '疑似含有敏感內容',
+  'Binary file excluded': '二進位檔案',
+  'Non-UTF-8 file excluded': '檔案編碼不符合 UTF-8',
+};
 const actions = { chat: '問答', ask: '問答', overview: '建立地圖', map: '功能地圖', map_update: '更新地圖', explain: '產生說明' };
 
 function topFiles(files) {
@@ -53,12 +60,12 @@ export function createPrivacy({ state, api, runBusy, applyProject, loadExplanati
       el('h2', '各目錄曾送出檔案數／檔案總數'), directoryBars(state.project.files, new Set(files.map(file => file.path))));
     const columns = el('div', '', 'cols2');
     columns.append(topFiles(files),
-      table('最近的送出', ['動作', '時間', '字元數'], recent.map(item => [actions[item.action] || item.action, time(item.created_at), item.chars])));
+      table('最近的送出', ['動作', '時間', '字元數'], recent.map(item => [actions[item.action] || item.action, time(item.created_at), item.chars?.toLocaleString('zh-TW')])));
     const rows = patterns.map(pattern => [el('code', pattern), '自訂',
       actionButton('移除', () => save(patterns.filter(value => value !== pattern)), 'link')]);
     for (const file of coverage?.excluded || []) {
       if (file.category === 'custom' && patterns.includes(file.path)) continue;
-      rows.push([el('code', file.path), categories[file.category] || file.reason, file.reason]);
+      rows.push([el('code', file.path), categories[file.category] || '其他', reasons[file.reason] ?? file.reason]);
     }
     const add = el('form', '', 'exclusions');
     const input = el('input', '');

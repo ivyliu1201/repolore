@@ -24,9 +24,9 @@ test('PM04 answer flow keeps source-backed order and concise followup has only t
   await page.locator('#questionInput').fill('請完整說明查詢流程');
   await page.locator('#questionInput').press('Enter');
   const first = page.locator('.agent-answer').first();
-  await expect(first.locator('.answer-flow ol > li')).toHaveCount(3);
+  await expect(first.locator('.answer-flow ol > li')).toHaveCount(5);
   await expect(first.locator('.answer-flow')).toHaveCount(1);
-  await expect(first.locator('.answer-flow ol > li').nth(1)).toContainText('系統讀取狀態');
+  await expect(first.locator('.answer-flow ol > li').nth(2)).toContainText('系統讀取狀態');
   await first.locator('.claim-evidence > summary').first().click();
   await expect(first.locator('.evidence-excerpt')).toContainText("return 'ready'");
   await expect(first).toContainText('尚未查證外部服務');
@@ -39,6 +39,6 @@ test('PM04 answer flow keeps source-backed order and concise followup has only t
   const last = page.locator('.agent-answer').last();
   await expect(last.locator('.answer-section ol > li')).toHaveCount(3);
   await expect(last.locator('.answer-flow')).toHaveCount(0);
-  await last.getByText('來源與完整分析', { exact: true }).click();
+  await last.locator('.sent-list > summary').click();
   await expect(last).toContainText('系統讀取狀態');
 });

@@ -30,7 +30,7 @@ const chatRenderer = createAnswerRenderer({
   getAnswerMethods: answer => answerMethods(answer, state.project, state.nodes),
 });
 const applyProject = createProject({ state, resetModels, cancelPending, locateNode: select, renderProject });
-const { renderDetails, loadExplanations } = createDetails({ state, api, runModelWork, notify, titleOf, select,
+const { renderDetails, loadExplanations, clearSelection } = createDetails({ state, api, runModelWork, notify, titleOf, select,
   ask: openQuestion, loadNodeSource, loadSource, renderAnswer, evidenceButton });
 const { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, resumeConversation, newConversation } = createChat({ state, api,
   runBusy, runModelWork, showStop, applyProject, notify, titleOf, renderAnswer: chatRenderer.renderAnswer });
@@ -119,9 +119,18 @@ function selectReference(ref, commit, node) {
   const start = ref.start || ref.line || 1;
   select(target?.id, null, { commit, path: ref.path, start, end: ref.end || ref.end_line || start });
 }
-function notify(text, error = false) { $('#statusMessage').textContent = text; $('#statusLine').classList.toggle('error', error); }
+let dismissStatus;
+function notify(text, error = false) {
+  clearTimeout(dismissStatus);
+  const line = $('#statusLine');
+  line.hidden = !text && !state.busy;
+  line.classList.toggle('error', error);
+  $('#statusMessage').textContent = text;
+  if (text && !error && !state.busy) dismissStatus = setTimeout(() => line.hidden = true, 4000);
+}
 function showStop(action) {
-  const parent = action === 'ask' ? $('.pending-answer') : ['map', 'explain'].includes(action) ? $('#statusLine') : null;
+  const parent = action === 'ask' ? $('#questionForm') : ['map', 'explain'].includes(action) ? $('#statusLine') : null;
+  $('.send-button').hidden = action === 'ask';
   const previous = $('.stop-model');
   if (previous && previous.parentElement === parent) return;
   previous?.remove();
@@ -141,6 +150,14 @@ function showStop(action) {
   parent.append(button);
 }
 function setBusy(busy) {
+  if (state.busy && !busy) {
+    $('#elapsed').textContent = '';
+    const line = $('#statusLine');
+    if (!line.classList.contains('error')) {
+      if ($('#statusMessage').textContent === state.workMessage) line.hidden = true;
+      else dismissStatus = setTimeout(() => line.hidden = true, 4000);
+    }
+  }
   state.busy = busy; $('#statusLine').classList.toggle('busy', busy);
   if (!busy || state.switching) showStop(null);
   for (const button of $$('#folderButton,#leaveButton,#projectSwitchButton')) button.disabled = state.switching;
@@ -167,6 +184,7 @@ async function runBusy(message, work) {
     const entry = state.chats.find(item => item.status === 'pending');
     if (entry?.element) entry.element.querySelector('.answer-elapsed').textContent = formatElapsed(performance.now() - entry.started);
   };
+  state.workMessage = message;
   setBusy(true); notify(message); tick(); timer = setInterval(tick, 250);
   const workTimer = timer;
   try { await work(); } catch (error) { if (current === operation && error.name !== 'AbortError') notify(error.message, error.message !== STOPPED_MESSAGE); }
@@ -235,8 +253,8 @@ async function indexProject(retryParser = false) {
   notify('本機索引已完成，可以開始問答');
 }
 
-function openQuestion() {
-  state.context = state.selected;
+function openQuestion(id) {
+  state.context = id;
   if (state.screen === 'question') panel(false);
   showScreen('question');
   $('#questionInput').focus();
@@ -251,11 +269,6 @@ async function restoreProject() {
 }
 $('#newConversation').addEventListener('click', newConversation);
 
-$('#questionGraph').addEventListener('click', () => {
-  showScreen('map');
-  select(state.context);
-  $('#featureFlow .flow-ask')?.focus({ preventScroll: true });
-});
 $('#answerNotification button').addEventListener('click', () => { showScreen('question'); $('#questionInput').focus(); });
 $('#folderButton').addEventListener('click', () => changeProject('select'));
 $('#leaveButton').addEventListener('click', () => changeProject('leave'));
@@ -278,8 +291,7 @@ function buildMap() {
   }, $('#mapButton'));
 }
 for (const button of $$('[data-screen]')) button.addEventListener('click', () => {
-  if (button.dataset.screen === 'question' && state.screen === 'map' && state.detailOpen) openQuestion();
-  else showScreen(button.dataset.screen);
+  showScreen(button.dataset.screen);
 });
 $('#questionForm').addEventListener('submit', event => {
   event.preventDefault(); const question = $('#questionInput').value.trim(); if (!question || state.busy || composing) return;
@@ -316,6 +328,7 @@ document.addEventListener('keydown', event => {
   if (event.defaultPrevented || event.isComposing || $('dialog[open]')) return;
   if (event.key === 'Escape') {
     if (state.screen === 'reader') showScreen(state.source.returnScreen);
+    else if (state.detailOpen && state.feature && state.selected !== state.feature) clearSelection();
     else if (state.detailOpen) panel(false);
     else if (state.structureOpen) $('#toggleStructure').click();
   }

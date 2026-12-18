@@ -11,16 +11,21 @@ test('T20 stop after reading keeps disclosures and retries the same message', as
   await input.press('Enter');
   const pending = page.locator('.pending-answer');
   await expect(pending).toContainText('service.py');
+  const stop = await page.locator('#questionForm .stop-model').boundingBox();
+  const field = await input.boundingBox();
+  expect(stop.x >= field.x && stop.y >= field.y && stop.x + stop.width <= field.x + field.width &&
+    stop.y + stop.height <= field.y + field.height).toBe(true);
+  await expect(page.locator('.send-button')).toBeHidden();
   await pending.screenshot({ path: info.outputPath('pending.png') });
   await page.setViewportSize({ width: 520, height: 720 });
-  await expect(pending.getByRole('button', { name: '停止' })).toBeInViewport();
+  await expect(page.locator('#questionForm').getByRole('button', { name: '停止' })).toBeInViewport();
   await pending.screenshot({ path: info.outputPath('pending-narrow.png') });
   let release;
   const gate = new Promise(resolve => release = resolve);
   await page.route('**/api/stop', async route => { await gate; await route.continue(); });
-  await pending.getByRole('button', { name: '停止' }).click();
+  await page.locator('#questionForm').getByRole('button', { name: '停止' }).click();
   try {
-    await expect(pending.getByRole('button', { name: '正在停止' })).toBeDisabled();
+    await expect(page.locator('#questionForm').getByRole('button', { name: '正在停止' })).toBeDisabled();
     await expect(input).toBeEnabled();
   } finally { release(); }
   await expect(page.locator('.agent-answer')).toContainText('已停止');
@@ -40,9 +45,11 @@ test('T20 status bar stops map generation and preserves the existing map', async
   await page.locator('#mapButton').click();
   const status = page.locator('#statusLine');
   await expect(status.getByRole('button', { name: '停止' })).toBeVisible();
+  await expect(status.locator('#elapsed')).toHaveText(/已用 \d+:\d+/);
   await status.screenshot({ path: info.outputPath('stop-map.png') });
   await status.getByRole('button', { name: '停止' }).click();
   await expect(status).toContainText('已停止');
+  await expect(status.locator('#elapsed')).toBeEmpty();
   await expect(status.getByRole('button')).toHaveCount(0);
   await expect(page.locator('#mapButton')).toBeEnabled();
   expect((await (await page.request.get('/api/project')).json()).project.map).toEqual(project.map);
@@ -70,6 +77,7 @@ test('T10 excluded evidence is marked in overview, features, explanations and an
   await page.getByRole('button', { name: feature.name, exact: true }).click();
   await expect(page.locator('#featureDescription > :first-child')).toHaveText(notice);
   await page.getByRole('button', { name: 'batch_status', exact: true }).click();
+  await page.locator('.node-more > summary').click();
   await expect(page.locator('#nodeExplanation > :first-child')).toHaveText(notice);
   await page.keyboard.press('Escape');
   await page.locator('[data-screen="question"]').click();
@@ -79,10 +87,10 @@ test('T10 excluded evidence is marked in overview, features, explanations and an
   await expect(page.locator('.agent-answer > :first-child')).toHaveText(notice);
 });
 
-test('T9 send limit notice precedes answers and node explanations', async ({ page }) => {
+test('T9 send limit notice follows answers and node explanations', async ({ page }) => {
   const project = await indexedProject(page);
   const feature = project.nodes.find(node => node.type === 'Feature');
-  const notice = '已達本次送出上限，回答只依已取得的證據。';
+  const notice = '讀到上限 ⓘ';
   const answer = { commit: project.commit, unread: [], summary: '依現有證據說明。', sent: { items: [], chars: 0, limit_reached: true } };
   await mockNodeExplanations(page, route => route.fulfill({ json: { answer } }));
   await page.route('**/api/ask', route => route.fulfill({ json: {
@@ -90,13 +98,13 @@ test('T9 send limit notice precedes answers and node explanations', async ({ pag
   } }));
   await page.goto('/');
   await page.getByRole('button', { name: feature.name, exact: true }).click();
-  await expect(page.locator('#featureDescription > :first-child')).toBeVisible();
-  await expect(page.locator('#featureDescription > :first-child')).toHaveText(notice);
+  await expect(page.locator('#featureDescription > :first-child')).toHaveText(answer.summary);
+  await expect(page.locator('#featureDescription .limit-info')).toHaveText(notice);
   await page.locator('[data-screen="question"]').click();
   await page.locator('#questionInput').fill('這個功能如何運作？');
   await expect(page.locator('.send-button')).toBeEnabled();
   await page.locator('#questionInput').press('Enter');
-  const warning = page.locator('.agent-answer > :first-child');
+  const warning = page.locator('.agent-answer > .disclosure .limit-info');
   await expect(warning).toBeVisible();
   await expect(warning).toHaveText(notice);
   await expect(page.locator('.agent-answer .answer-summary')).toHaveText(answer.summary);
@@ -189,7 +197,7 @@ test('P21 ordinary answers keep their flow and citations visible despite verific
   await page.locator('#questionInput').press('Enter');
   await expect(page.locator('.agent-answer .answer-point').filter({hasText:'先確認，再存檔'})).toBeVisible();
   await expect(page.locator('.agent-answer .claim-evidence summary')).toBeVisible();
-  await expect(page.locator('.agent-answer')).toContainText('閱讀順序');
+  await expect(page.locator('.agent-answer')).toContainText('建議順序');
   await expect(page.locator('.agent-answer')).not.toContainText('實作順序');
   await expect(page.getByRole('heading', { name: '建議新增' })).toHaveCount(0);
 });
@@ -207,9 +215,9 @@ test('A05 A06 all five flow steps are visible and repeated citations share a pre
   await expect(page.getByRole('button', { name: '送出問題' })).toBeEnabled({timeout:90000});
   await page.locator('#questionInput').press('Enter');
   const answer = page.locator('.agent-answer').last();
-  for (const claim of claims) await expect(answer.getByText(claim.text, {exact:true})).toBeVisible();
-  await expect(answer.locator('.claim-evidence')).toHaveCount(1);
-  await answer.locator('.claim-evidence summary').click();
+  for (const claim of claims) await expect(answer.getByText(claim.text.slice(3), {exact:true})).toBeVisible();
+  await expect(answer.locator('.claim-evidence')).toHaveCount(5);
+  await answer.locator('.claim-evidence summary').first().click();
   await expect(answer.locator('.evidence-excerpt')).toContainText('return');
   await expect(answer.locator('.evidence-preview')).toContainText('流程／保存');
 });
@@ -228,10 +236,11 @@ test('P22 three-step follow-up keeps three actions and risk visible with support
   await page.locator('#questionInput').press('Enter');
   const answer=page.locator('.agent-answer').last();
   await expect(answer.locator('ol > li')).toHaveCount(3);
+  await answer.locator('.guidance > summary').click();
   await expect(answer.getByText('失敗時可能部分存檔。',{exact:true})).toBeVisible();
   await expect(answer.locator('.answer-point')).toBeHidden();
   await expect(answer.getByText('自行補充去敏文件',{exact:true})).toBeHidden();
-  await answer.locator('summary').filter({hasText:/^來源與完整分析$/}).click();
+  await answer.locator('summary').filter({hasText:/^依據與送出/}).click();
   await expect(answer.locator('.answer-point')).toBeVisible();
   await expect(answer.getByText('自行補充去敏文件',{exact:true})).toBeVisible();
 });
@@ -247,9 +256,11 @@ test('U04 numbered recommendations render one continuous sequence and retain sub
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: '問答', exact: true }).click();
   await page.locator('#questionInput').fill('新增狀態欄位'); await page.locator('#questionInput').press('Enter');
-  const section = page.locator('.answer-section').filter({ has: page.getByRole('heading', { name: '做法與順序', exact: true }) });
+  const section = page.locator('.answer-section').filter({ has: page.getByRole('heading', { name: '做法', exact: true }) });
   await expect(section).toBeVisible({ timeout: 90000 });
-  await expect(section.locator('ol')).toHaveCount(1);
+  await expect(section.locator('ol > li:visible')).toHaveCount(3);
+  await section.getByText('還有 2 項').click();
+  await expect(section.locator('ol')).toHaveCount(2);
   await expect(section.locator('ol > li')).toHaveText(['調整 service.py。保留錯誤處理。', '更新 test_service.py。', '更新 README.md。', '確認第一個入口。', '確認第二個入口。']);
   await expect(section.locator('ul > li')).toHaveText('保留錯誤處理。');
   await expect(section.locator('strong')).toHaveText('service.py');
@@ -262,10 +273,10 @@ test('D08 D12 D13 compact chat retains context, navigation notifications and exi
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
-  await page.getByRole('button', { name: '問答', exact: true }).click();
+  await page.getByRole('button', { name: '詢問此功能', exact: true }).click();
   await expect(page.locator('#questionContext')).toContainText('Batch status');
   await expect(page.locator('.user-question')).toHaveCount(0);
-  expect((await page.locator('.question-heading').boundingBox()).height).toBeLessThanOrEqual(62);
+  await expect(page.locator('.question-heading')).toHaveCount(0);
   await expect(page.locator('#modelSelect')).toBeVisible();
   await expect(page.locator('#newConversation')).toBeVisible();
   let release; const waiting = new Promise(resolve => release = resolve);
@@ -325,7 +336,7 @@ test('UX05 contextual questions use the single persistent navigation', async ({ 
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
-  await page.getByRole('button', { name: '問答', exact: true }).click();
+  await page.getByRole('button', { name: '詢問此功能', exact: true }).click();
   await expect(page.locator('#questionContext')).toContainText('Batch status');
   await expect(page.locator('.suggested-question')).toHaveCount(3);
   await page.locator('.suggested-question').first().click();
@@ -369,15 +380,17 @@ test('T05 R16 visible change plan with code tests and documentation', async ({ p
   await expect(page.locator('.agent-answer')).toContainText('可行性與建議方向');
   await expect(page.locator('.agent-answer .tiers')).toBeVisible();
   for (const path of ['service.py', 'test_service.py', 'README.md']) await expect(page.locator('.agent-answer .tiers')).toContainText(path);
-  await expect(page.getByRole('heading', { name: '做法與順序', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '做法', exact: true })).toBeVisible();
   const additions = page.locator('.addition');
   await expect(additions.locator('.position-link code')).toHaveText(['docs/migration.md', 'service.py', 'format_status']);
   await expect(additions.first()).toContainText('從專案說明連到遷移指南。');
+  await page.locator('.tier.must .more > summary').click();
   await expect(additions.locator('.shared-citation')).toBeVisible();
   await additions.locator('.claim-evidence summary').click();
   await expect(additions.locator('.evidence-preview')).toContainText('README.md · commit');
   await expect(page.locator('.agent-answer ol')).not.toContainText('docs/migration.md');
-  await expect(page.getByRole('heading', { name: '驗證', exact: true })).toBeVisible();
+  await page.locator('.agent-answer .sent-list > summary').click();
+  await expect(page.getByRole('heading', { name: '驗證方式', exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath('change-plan.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   const cells = page.locator('.tier .position').first().locator(':scope > *');
@@ -394,7 +407,7 @@ test('T06 R08 R17 R18 question navigation, background answer and unread notifica
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
-  await page.getByRole('button', { name: '問答', exact: true }).click();
+  await page.getByRole('button', { name: '詢問此功能', exact: true }).click();
   await expect(page.locator('#questionContext')).toContainText('Batch status');
   await expect(page.locator('.user-question')).toHaveCount(0);
   let release; const waiting = new Promise(resolve => release = resolve); let asks = 0;
@@ -448,8 +461,9 @@ test('T07 R14 R15 R19 composition, duplicate prevention, retry and reading posit
   await retryResponse;
   await expect(page.locator('.agent-answer')).toContainText('Batch status returns ready.');
   expect(asks).toBe(2); await expect(page.locator('.user-question')).toHaveCount(1);
-  await page.locator('.agent-answer summary').filter({ hasText: /^來源與完整分析$/ }).click();
-  await expect(page.locator('.agent-answer').getByRole('button', { name: 'service.py:1–2', exact: true })).toHaveCount(0);
+  await page.locator('.agent-answer summary').filter({ hasText: /^依據與送出/ }).click();
+  await expect(page.locator('.agent-answer .sent-list > p').getByRole('button', { name: 'service.py:1–2', exact: true })).toHaveCount(1);
+  await expect(page.locator('.agent-answer .evidence-button')).toHaveCount(0);
   await expect(page.locator('.agent-answer .claim-evidence')).toHaveCount(1);
   await page.locator('.agent-answer .claim-evidence summary').click();
   await expect(page.locator('.agent-answer').getByRole('button', { name: '在詳情查看來源', exact: true })).toBeVisible();
@@ -531,7 +545,8 @@ test('T19 plan groups positions, opens anchors and returns to the same conversat
       { ...candidate, classification: '需要確認', reason: '確認查詢回傳值。' },
     ],
     additions: [{ path: 'format.py', reason: '集中處理格式。', anchors: [service] }],
-    recommendations: ['修改格式。', '執行測試。'], verification: ['核對回傳值。'], risks: ['舊用戶端。'], impact: ['查詢結果格式。'],
+    // Keep the plan scrollable even on a tall viewport with all receipts closed.
+    recommendations: ['修改格式。', '執行測試。', Array.from({length:10}, (_,i) => '- 核對第 ' + i + ' 個呼叫端的格式與資料契約。').join('\n')], verification: ['核對回傳值。'], risks: ['舊用戶端。'], impact: ['查詢結果格式。'],
   });
   const answer = page.locator('.agent-answer');
   await expect(answer.locator(':scope > .answer-summary + .impact-heading + .impact-graph + .answer-section + .tiers + .plan-steps')).toBeVisible();
@@ -541,9 +556,9 @@ test('T19 plan groups positions, opens anchors and returns to the same conversat
   for (const kind of ['maybe', 'confirm', 'new']) await expect(answer.locator('.nd.' + kind)).toHaveCount(1);
   await expect(answer.locator('.nd.new rect')).toHaveCSS('stroke-dasharray', '4px, 3px');
   await expect(answer.locator('.anchor')).toHaveCSS('stroke-dasharray', '4px, 3px');
-  await expect(answer.locator('.tier h4')).toHaveText(['必須修改1', '可能修改1', '需要確認1']);
+  await expect(answer.locator('.tier h4')).toHaveText(['必須修改＋新增1', '可能修改1', '需要確認1']);
   await expect(answer.locator('.must .position-link')).toHaveText('format.py新增');
-  await expect(answer.locator('.plan-steps h3')).toHaveText(['做法與順序', '驗證', '風險']);
+  await expect(answer.locator('.plan-steps h3')).toHaveText(['做法', '先決定']);
   const scroll = () => page.locator('#conversation').evaluate(el => el.scrollTop);
   const fits = () => page.evaluate(() => [document.documentElement, ...document.querySelectorAll('#questionPage,#conversation,.impact-graph')]
     .every(el => el.scrollWidth <= el.clientWidth + 1));
@@ -607,7 +622,7 @@ test('T19 ordinary answer preserves evidence and links the collapsed disclosure 
       { kind: 'metadata', tool: 'dependencies', calls: 2 }], chars: 1200, limit_reached: true } });
   const answer = page.locator('.agent-answer');
   await expect(answer.locator('.impact-graph')).toHaveCount(0);
-  await expect(answer.locator('.claim-status')).toHaveText('程式依據');
+  await expect(answer.locator('.claim-status')).toHaveText('已確認 · 依據 1');
   await answer.locator('.answer-summary').getByRole('button', { name: 'service.py' }).click();
   await expect(page.locator('#detailTitle')).toHaveText('batch_status');
   await page.keyboard.press('Escape');
@@ -615,13 +630,13 @@ test('T19 ordinary answer preserves evidence and links the collapsed disclosure 
   await answer.getByText('在詳情查看來源').click();
   await expect(page.locator('#detailTitle')).toHaveText('batch_status');
   await page.keyboard.press('Escape');
-  const sent = answer.locator('.sent-list:last-child');
+  const sent = answer.locator('.sent-list');
   await expect(sent.locator('summary')).toContainText('讀取 3 項 · 1,200 字元');
-  await expect(sent.locator('summary')).toContainText('已達送出上限');
+  await expect(answer.locator('.limit-info')).toContainText('讀到上限');
   await expect(sent.locator('.usage i')).toHaveCSS('width', '24px');
   await expect(sent.locator('p').first()).toBeHidden();
   await sent.locator('summary').click();
-  await expect(sent.locator('p')).toHaveText(['read · service.py:1–2', 'search · service.py:2', 'dependencies · 2 次']);
+  await expect(sent.locator(':scope > p')).toHaveText(['read · service.py:1–2', 'search · service.py:2', 'dependencies · 2 次']);
   await sent.getByText('service.py:2', { exact: true }).click();
   await expect(page.locator('.src pre i')).toHaveText('2');
   await expect(page.locator('#questionPage')).toBeVisible();
@@ -659,4 +674,81 @@ test('T19 progress shows only observed stages, locations and actual counts', asy
     await expect(pending.locator('.phases span')).toHaveText(['讀取來源', '驗證引用', '修正一次']);
   } finally { release(); }
   await expect(page.locator('.answer-summary')).toBeVisible();
+});
+
+test('T23 ordinary and planning answers retain every passage, with inline links and compact receipts', async ({ page }, info) => {
+  const project = await indexedProject(page);
+  const claims = [
+    { text: '確認狀態／batch_status 回傳固定值。', status: 'Verified', evidence: [service] },
+    { text: '驗證流程／process_0 可能影響呼叫端。', status: 'Inferred', evidence: [service, {path:'README.md',start:1,end:2}] },
+    { text: '仍需確認部署順序。', status: 'Unresolved', evidence: [] },
+  ];
+  const general = {
+    commit: project.commit, summary: '先確認批次查詢的回傳值，再調整狀態欄位。', claims,
+    recommendations: ['先閱讀查詢入口。'], risks: ['舊版呼叫端可能不相容。'], verification: ['比對兩版回應。'],
+    sent: {items:[{kind:'read', ...service}], chars:12345, limit_reached:true},
+    unread: [{path:'test_service.py',reason:'未讀取測試內容。'}],
+  };
+  const plan = {
+    ...general, summary:'調整查詢輸出，並保留原本的介面。', impact:['影響批次狀態查詢。'],
+    candidates:[candidate, ...Array.from({length:4}, (_,i) => ({
+      path:'pipeline_' + i + '.py', symbol:'process_' + i, reason:'調整第 ' + i + ' 階段的回傳格式。',
+      classification:'必須修改', evidence:[{path:'pipeline_' + i + '.py', start:1, end:2}],
+    }))],
+    additions:[{path:'new_status.py', symbol:'format_status', reason:'集中處理顯示格式。', anchors:[service]}],
+    recommendations:['定義欄位。','調整查詢。','更新呼叫端。','同步說明文件。'],
+    risks:['是否保留欄位？','預設值為何？','欄位能否留空？'],
+  };
+  await page.route('**/api/ask', route => {
+    const {question, message_id} = route.request().postDataJSON();
+    return route.fulfill({json:{project, message_id, model:'synthetic-a',reasoning_effort:'low',
+      status:'complete',answer:question.includes('修改') ? plan : general}});
+  });
+  await page.goto('/');
+  await expect(page.locator('#mapButton')).toBeEnabled();
+  await page.locator('[data-screen=question]').click();
+  const input = page.locator('#questionInput');
+  for (const [question, data, name] of [['有哪些風險？',general,'general'],['如何修改？',plan,'plan']]) {
+    await input.fill(question);
+    await input.press('Enter');
+    const answer = page.locator('.agent-answer').last();
+    await expect(answer.locator('.answer-summary')).toHaveText(data.summary);
+    for (const size of [{width:1440,height:900},{width:390,height:844}]) {
+      await page.setViewportSize(size);
+      const box = await input.boundingBox(), send = await page.locator('.send-button').boundingBox();
+      expect(send.x >= box.x && send.y >= box.y && send.x + send.width <= box.x + box.width &&
+        send.y + send.height <= box.y + box.height).toBe(true);
+      expect(await page.evaluate(() => [...document.querySelectorAll('html,#conversation,.agent-answer,.composer,.impact-graph')]
+        .every(el => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
+      await answer.evaluate(el => el.scrollIntoView({block:'start'}));
+      await page.screenshot({path:info.outputPath(name + size.width + '.png')});
+    }
+    await page.setViewportSize({width:1440,height:900});
+    expect((await answer.textContent()).match(/上限/g)).toHaveLength(1);
+    await expect(answer.locator('.limit-info')).toHaveText('讀到上限 · 還有 1 處未讀 ⓘ');
+    await answer.locator('.limit-info').click();
+    await expect(answer.locator('.unread button')).toHaveText('test_service.py');
+    await answer.locator('.sent-list > summary').click();
+    await expect(answer.locator('.answer-model')).toBeVisible();
+    await expect(answer.locator('.version code')).toHaveAttribute('title',project.commit);
+    if (data === general) {
+      await expect(answer.locator('.claim-status')).toHaveText(['已確認 · 依據 1','推論 · 依據 2']);
+      await answer.locator('.claim-status').last().click();
+      await expect(answer.locator('.claim-sources .claim-evidence')).toHaveCount(2);
+      await answer.locator('.symbol-link').filter({hasText:'process_0'}).click();
+      await expect(page.locator('#detailTitle')).toHaveText('process_0');
+      await page.keyboard.press('Escape');
+      continue;
+    }
+    const passages = [plan.summary,...plan.claims.map(c => c.text),
+      ...[...plan.candidates,...plan.additions].flatMap(item => [item.path,item.symbol,item.reason]),
+      ...plan.recommendations,...plan.impact,...plan.risks,...plan.verification,...plan.unread.flatMap(item => [item.path,item.reason])];
+    const content = await answer.textContent();
+    for (const passage of passages) expect(content).toContain(passage);
+    const card = answer.locator('.tier.must');
+    await expect(card.locator('.position:visible')).toHaveCount(3);
+    await card.getByText('還有 2 項').click();
+    await expect(card.locator('.position:visible')).toHaveCount(5);
+    await expect(answer.locator('.plan-steps .more > summary')).toHaveText(['還有 1 項','還有 1 項']);
+  }
 });

@@ -40,7 +40,7 @@ export function createSource({ state, api, runBusy, notify, showScreen }) {
   }
   function renderSource() {
     const source = state.source; if (!source) return;
-    $('#sourcePath').textContent = source.path; $('#sourceCommit').textContent = 'commit ' + source.commit.slice(0, 12); $('#sourceCommit').title = source.commit;
+    $('#sourcePath').textContent = source.path; $('#sourceCommit').textContent = 'commit ' + source.commit.slice(0, 7); $('#sourceCommit').title = source.commit;
     $('#sourceExplanation').textContent = '第 ' + source.start + '–' + source.end + ' 行 / 共 ' + source.total_lines + ' 行';
     $('#readerMode').hidden = !source.documentMode; $('#readerMode').textContent = source.raw ? '閱讀文件' : '顯示原文與行號';
     $('#wrapSource').hidden = !source.raw; $('#wrapSource').setAttribute('aria-pressed', String(source.wrapped));

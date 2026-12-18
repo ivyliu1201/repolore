@@ -18,7 +18,7 @@ test('Q01 summary sentence is not repeated and grouped citations retain exact ra
   await expect(answer).toContainText('建議先閱讀此方法');
   expect((await answer.innerText()).match(/batch_status 回傳 ready/g)).toHaveLength(1);
   await expect(answer.locator('.claim-evidence').first()).toBeHidden();
-  await answer.getByText('來源與完整分析', { exact: true }).click();
+  await answer.locator('.sent-list > summary').click();
   await answer.getByText('查看依據（2）', { exact: true }).click();
   await expect(answer.locator('.claim-evidence > summary')).toHaveText(['service.py:1–1', 'service.py:2–2']);
   await answer.locator('.claim-evidence > summary').last().click();

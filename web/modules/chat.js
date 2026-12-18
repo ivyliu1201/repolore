@@ -139,26 +139,17 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
     chip.hidden = !node;
     chip.textContent = node ? titleOf(node) + ' ×' : '';
     chip.setAttribute('aria-label', node ? '移除提問範圍：' + titleOf(node) : '');
-    const back = $('#questionGraph');
-    back.hidden = !node;
-    back.textContent = node?.type === 'Feature' ? '回到功能介紹' : '返回關係圖';
   }
-  function fillQuestion(question, nodeId = state.context) {
-    state.context = state.nodes.has(nodeId) ? nodeId : null;
-    renderContext();
+  function fillQuestion(question) {
     $('#questionInput').value = question;
     resizeInput(); $('#questionInput').focus();
     $('#questionInput').dispatchEvent(new Event('input', { bubbles: true }));
   }
   function renderFollowups() {
     const last = state.chats.at(-1);
-    for (const entry of state.chats) {
-      if (entry !== last || entry.status !== 'complete') entry.element?.querySelector('.answer-next-questions')?.remove();
-    }
-    if (last?.status !== 'complete' || last.element.querySelector('.answer-next-questions')) return;
-    // Historical answers cannot silently attach an old node to the current commit.
-    const current = last.answer?.commit === state.project?.commit;
-    const node = current ? state.nodes.get(last.node) : null;
+    const section = $('.answer-next-questions');
+    section.replaceChildren();
+    if (last?.status !== 'complete') return;
     const answer = last.answer || {};
     const change = answer.candidates?.length || answer.additions?.length || answer.impact?.length;
     const claims = answer.reading?.claims || answer.claims || [];
@@ -166,24 +157,25 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
       || /流程|從開始到完成|經過哪些步驟/.test(last.question);
     const example = /舉例|舉.{0,4}例子|具體例子/.test(last.question) || claims.some(claim => /^舉例／/.test(claim.text));
     const questions = change ? [
-      '如何驗證剛才建議的修改？請列出正常、失敗與邊界情境。',
-      '剛才的修改需要保留哪些既有行為，哪些呼叫端可能受影響？',
-      '請把剛才的修改建議整理成三個最重要的步驟。',
+      ['如何驗證？', '如何驗證剛才建議的修改？請列出正常、失敗與邊界情境。'],
+      ['影響哪些行為？', '剛才的修改需要保留哪些既有行為，哪些呼叫端可能受影響？'],
+      ['先做哪三步？', '請把剛才的修改建議整理成三個最重要的步驟。'],
     ] : flow ? [
-      '請把剛才的流程整理成三個最重要的步驟。',
-      '如果其中一步失敗，使用者會看到什麼，資料會如何處理？請區分已確認與待查證的部分。',
-      '剛才的流程分別由哪些方法負責？請附來源。',
+      ['哪三步最重要？', '請把剛才的流程整理成三個最重要的步驟。'],
+      ['失敗時呢？', '如果其中一步失敗，使用者會看到什麼，資料會如何處理？請區分已確認與待查證的部分。'],
+      ['哪些方法負責？', '剛才的流程分別由哪些方法負責？請附來源。'],
     ] : [
-      example ? '剛才的例子需要哪些前提？實際使用前該確認什麼？' : '請用一個具體例子說明剛才的行為，區分來源已確認的結果與假設。',
-      '剛才提到的行為對應哪些實作？請附來源。',
-      '剛才的回答中，哪些部分尚未確認，會影響什麼判斷？',
+      example ? ['有哪些前提？', '剛才的例子需要哪些前提？實際使用前該確認什麼？']
+        : ['舉個例子？', '請用一個具體例子說明剛才的行為，區分來源已確認的結果與假設。'],
+      ['對應哪些實作？', '剛才提到的行為對應哪些實作？請附來源。'],
+      ['哪裡待確認？', '剛才的回答中，哪些部分尚未確認，會影響什麼判斷？'],
     ];
-    const section = textElement('details', '', 'answer-next-questions');
-    section.append(textElement('summary', '延伸問題'));
-    for (const question of questions.filter(question => question !== last.question)) {
-      section.append(actionButton(question, () => fillQuestion(question, node?.id || null), 'followup-question'));
+    for (const [label, question] of questions) {
+      if (question === last.question) continue;
+      const button = actionButton(label, () => fillQuestion(question), 'followup-question');
+      button.title = question;
+      section.append(button);
     }
-    last.element.insertBefore(section, last.element.querySelector('.sent-list'));
   }
   function renderConversation() {
     const container = $('#conversation');
@@ -192,7 +184,7 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
       container.replaceChildren();
       const node = state.nodes.get(state.context), name = node ? titleOf(node) : state.project?.name || '這個專案';
       const welcome = textElement('div', '', 'question-welcome'); welcome.append(icon('chat'));
-      welcome.append(textElement('h2', name), textElement('p', '選一題作為草稿，或直接輸入你的問題。'));
+      welcome.append(textElement('h2', name));
       for (const question of suggestedQuestions(node, name)) {
         const draft = node?.type === 'Feature' ? name + '：' + question : question;
         welcome.append(actionButton(question, () => fillQuestion(draft), 'suggested-question'));
@@ -222,12 +214,10 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
         const message = entry.error === STOPPED_MESSAGE ? '已停止' : entry.error;
         entry.element.append(elapsed, textElement('p', message), actionButton('重試回答', () => requestAnswer(entry), 'retry-answer folder-button'));
       } else {
-        const plan = entry.answer.candidates?.length || entry.answer.additions?.length;
-        const meta = textElement('div', (plan ? '修改規劃' : '回答') + ' · ' + entry.answer.commit.slice(0, 12) + ' · ', 'label');
+        const meta = textElement('div', '', 'label');
         meta.append(elapsed);
         if (entry.model) meta.append(textElement('span', '模型：' + entry.model + ' · 推理：' + effortLabel(entry.reasoningEffort), 'answer-model'));
-        entry.element.append(meta);
-        renderAnswer(entry.answer, entry.element, entry.question);
+        renderAnswer(entry.answer, entry.element, entry.question, meta);
       }
     }
     renderFollowups();
@@ -300,7 +290,8 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
         if (epoch === state.navigationEpoch) {
           entry.finished = performance.now();
           renderConversation(); if (entry.status === 'complete') answerReady(entry, atBottom);
-          if (entry.element?.isConnected) entry.element.querySelector('.answer-elapsed').textContent = formatElapsed(entry.finished - entry.started);
+          const elapsed = entry.element?.querySelector('.answer-elapsed');
+          if (elapsed) elapsed.textContent = formatElapsed(entry.finished - entry.started);
           renderQuestionStatus();
         }
       }

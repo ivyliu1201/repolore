@@ -10,14 +10,7 @@ export function formatElapsed(milliseconds, format = 'seconds') {
   return '已用 ' + seconds + ' 秒';
 }
 
-export function renderSendLimit(container, answer) {
-  if (answer?.sent?.limit_reached) {
-    container.prepend(textElement('p', '已達本次送出上限，回答只依已取得的證據。', 'coverage-warning'));
-  }
-}
-
 export function renderWarnings(container, answer, feature) {
-  renderSendLimit(container, answer);
   if (answer?.evidence_excluded || feature?.evidence_excluded) {
     container.prepend(textElement('p', '依據已被排除，此內容不再作為證據。', 'coverage-warning'));
   }
@@ -78,7 +71,10 @@ export function markdown(container, value, firstLine = 1) {
 export function uniqueEvidence(items) { return [...new Map(items.map(item => [[item.path, item.start, item.end].join(':'), item])).values()]; }
 export function readingClaims(answer) {
   const grouped = new Map();
-  for (const claim of answer?.reading?.claims || answer?.claims || []) {
+  const annotated = answer?.reading?.claims || [];
+  const covered = new Set(annotated.map(claim => JSON.stringify([claim.text, claim.status])));
+  const remaining = (answer?.claims || []).filter(claim => !covered.has(JSON.stringify([claim.text, claim.status])));
+  for (const claim of [...annotated, ...remaining]) {
     const key = JSON.stringify([claim.text.trim(), claim.status, claim.kind, claim.label, Boolean(claim.flow)]);
     const prior = grouped.get(key);
     if (prior) prior.evidence = uniqueEvidence([...prior.evidence, ...(claim.evidence || [])]);
@@ -97,7 +93,19 @@ export function claimLabel(claim) {
       /修改建議/.test(claim.label || '') ? '修改建議' : '依據類型待確認');
 }
 
-function answerList(parent, title, items, ordered = false) {
+function foldAfterThree(container, items, wrapper) {
+  if (items.length <= 3) return;
+  const more = textElement('details', '', 'more');
+  more.append(textElement('summary', '還有 ' + (items.length - 3) + ' 項'));
+  if (wrapper) {
+    more.append(wrapper);
+    if (wrapper.tagName === 'OL') wrapper.start = 4;
+  }
+  (wrapper || more).append(...items.slice(3));
+  container.append(more);
+}
+
+function answerList(parent, title, items, ordered = false, fold = false) {
   if (!items?.length) return;
   const section = textElement('section', '', 'answer-section');
   parent.append(section);
@@ -112,28 +120,31 @@ function answerList(parent, title, items, ordered = false) {
     } else list.append(li);
   });
   section.append(list);
+  if (fold) foldAfterThree(section, [...list.children], list.cloneNode());
 }
 
 // Only link literal paths backed by this answer's references, never arbitrary Markdown URLs.
-function linkPaths(container, references, open) {
-  const paths = new Map(references.filter(ref => ref.path).map(ref => [ref.path, ref]));
+function linkReferences(container, references, methods, open) {
+  const paths = new Map();
+  for (const [name, node] of methods) paths.set(name, { ref: node, node });
+  for (const ref of references) if (ref.path) paths.set(ref.path, { ref });
   if (!paths.size) return;
   const names = [...paths.keys()].sort((a, b) => b.length - a.length).map(path => path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const pattern = new RegExp('(?<![\\w./-])(' + names.join('|') + ')(?![\\w/-])', 'g');
+  const pattern = new RegExp('(?<![\\w$/-])(' + names.join('|') + ')(?![\\w$/-])', 'g');
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
   const texts = [];
   while (walker.nextNode()) {
     const node = walker.currentNode;
-    if (!node.parentElement.closest('button,svg,pre,summary,.label,.version')) texts.push(node);
+    if (!node.parentElement.closest('button,svg,pre,summary,.label,.version,.unread,.sent-list > p')) texts.push(node);
   }
   for (const node of texts) {
     const parts = node.data.split(pattern);
     if (parts.length > 1) node.replaceWith(...parts.map((part, i) =>
-      i % 2 ? actionButton(part, () => open(paths.get(part)), 'answer-path') : part));
+      i % 2 ? actionButton(part, () => open(paths.get(part)), paths.get(part).node ? 'answer-path symbol-link' : 'answer-path') : part));
   }
 }
 
-export function sentList({ items, chars, limit_reached }, commit, limit, selectReference, prefix = '') {
+export function sentList({ items = [], chars }, commit, limit, selectReference, prefix = '') {
   const sent = textElement('details', '', 'sent-list');
   const header = textElement('summary', prefix + '讀取 ' + items.length + ' 項 · ' + (chars?.toLocaleString('zh-TW') ?? '—') + ' 字元');
   if (limit && chars != null) {
@@ -143,7 +154,6 @@ export function sentList({ items, chars, limit_reached }, commit, limit, selectR
     usage.append(fill);
     header.append(usage);
   }
-  if (limit_reached && selectReference) header.append(textElement('strong', '已達送出上限', 'flag'));
   sent.append(header);
   for (const item of items) {
     const range = item.start ? ':' + item.start + '–' + item.end : item.line ? ':' + item.line : '';
@@ -152,11 +162,48 @@ export function sentList({ items, chars, limit_reached }, commit, limit, selectR
       const label = item.path + range;
       line.append(' · ', selectReference ? actionButton(label, () => selectReference(item, item.target || commit), 'link') : label);
     }
-    if (item.target) line.append(' · ' + item.target);
+    if (item.target) line.append(' · ', commitLabel(item.target));
     if (item.calls) line.append(' · ' + item.calls + ' 次');
     sent.append(line);
   }
   return sent;
+}
+
+function commitLabel(value) {
+  const label = textElement('code', value.slice(0, 7));
+  label.title = value;
+  return label;
+}
+
+export function disclosure(answer, limit, open, map = false) {
+  const row = textElement('div', '', 'disclosure');
+  const list = sentList(answer.sent || {}, answer.commit, limit, open, map ? '功能地圖 · ' : '依據與送出：');
+  if (!answer.sent && map) {
+    row.append(textElement('span', '上次建立沒有送出紀錄'));
+    return { row };
+  }
+  if (!answer.sent) list.firstChild.textContent = '依據與送出';
+  row.append(list);
+  if (answer.sent?.limit_reached) {
+    const unread = answer.unread || [];
+    const note = textElement('div', '', 'unread');
+    note.hidden = true;
+    const button = actionButton('讀到上限' + (unread.length ? ' · 還有 ' + unread.length + ' 處未讀' : '') + ' ⓘ', () => {
+      note.hidden = !note.hidden;
+      button.setAttribute('aria-expanded', !note.hidden);
+    }, 'limit-info');
+    button.setAttribute('aria-expanded', 'false');
+    const subject = map ? '地圖' : '回答';
+    note.append(textElement('p', '這次' + (map ? '建立' : '回答') + '用完送出額度，' +
+      (unread.length ? '以下檔案還沒讀到，' + subject + '可能缺少這部分' : subject + '只涵蓋已讀取的來源。')));
+    for (const { path, reason } of unread) {
+      const line = textElement('p', '');
+      line.append(actionButton(path, () => open({ path, start: 1, end: 1 }, answer.commit), 'link'), ' · ' + reason);
+      note.append(line);
+    }
+    row.append(button, note);
+  }
+  return { row, list };
 }
 
 export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods = () => [], getImpact, selectReference, getLimit }) {
@@ -165,26 +212,38 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     button.dataset.evidence = [commit, evidence.path, evidence.start, evidence.end].join(':');
     return button;
   }
-  function renderClaim(claim, commit, includeText = true, citations = new Map()) {
+  function renderClaim(claim, commit, includeText = true, citations = new Map(), numbered = false) {
+    const sources = uniqueEvidence(claim.evidence || []);
     const block = textElement('section', '', 'answer-point');
     if (includeText) {
       const body = document.createElement('div');
       const section = !claim.flow && claim.text.match(/^(舉例|生效條件|拒絕條件|其他使用者|影響範圍|失敗情況|輸入驗證失敗|實際寫入失敗|判斷依據|程式已實作|文件約定)／([\s\S]+)$/);
-      if (section) block.append(textElement('h4', section[1], 'claim-heading'));
-      markdown(body, claim.flow ? flowText(claim.text) : section ? section[2] : claim.text); block.append(body);
+      if (numbered) {
+        const split = claim.text.match(/^([^／：。\n]{1,36})[／：]([\s\S]+)$/);
+        const heading = split?.[1] || (claim.flow ? '流程' : '重點');
+        block.append(textElement('h4', heading, 'claim-heading'));
+        markdown(body, claim.flow ? flowText(claim.text) : split?.[2] || claim.text);
+        block.append(body);
+      } else {
+        if (section) block.append(textElement('h4', section[1], 'claim-heading'));
+        markdown(body, claim.flow ? flowText(claim.text) : section ? section[2] : claim.text); block.append(body);
+      }
     }
-    const label = textElement('span', claimLabel(claim), 'claim-status');
-    label.title = claim.label || '來源類型待重新驗證'; block.append(label);
-    const sources = uniqueEvidence(claim.evidence || []);
+    const badge = (claim.status === 'Inferred' ? '推論' : '已確認') + ' · 依據 ' + sources.length;
+    if (!numbered || !sources.length) {
+      const label = textElement('span', numbered ? badge : claimLabel(claim), 'claim-status');
+      label.title = claim.label || '來源類型待重新驗證';
+      block.append(label);
+    }
     let sourceContainer = block;
     if (sources.length > 1) {
       sourceContainer = textElement('details', '', 'claim-sources');
-      sourceContainer.append(textElement('summary', '查看依據（' + sources.length + '）')); block.append(sourceContainer);
+      sourceContainer.append(textElement('summary', numbered ? badge : '查看依據（' + sources.length + '）', numbered ? 'claim-status' : '')); block.append(sourceContainer);
     }
     for (const evidence of sources) {
       const key = [commit, evidence.path, evidence.start, evidence.end].join(':');
       const previous = citations.get(key);
-      if (previous) {
+      if (previous && !numbered) {
         previous.texts.add(claim.text);
         sourceContainer.append(actionButton('查看前述引用', () => {
           for (let node = previous.details; node; node = node.parentElement) if (node.tagName === 'DETAILS') node.open = true;
@@ -194,8 +253,12 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
       }
       const details = textElement('details', '', 'claim-evidence');
       details.dataset.evidence = key;
-      const record = { details, texts: new Set([claim.text]) }; citations.set(key, record);
-      details.append(textElement('summary', sources.length > 1 ? evidence.path + ':' + evidence.start + '–' + evidence.end : '查看依據'));
+      const record = previous || { details, texts: new Set() };
+      record.texts.add(claim.text);
+      citations.set(key, record);
+      const single = numbered && sources.length === 1;
+      const range = evidence.path + ':' + evidence.start + '–' + evidence.end;
+      details.append(textElement('summary', single ? badge : sources.length > 1 ? range : '查看依據', single ? 'claim-status' : ''));
       let loaded = false, loading = false;
       details.addEventListener('toggle', async () => {
         if (!details.open || loaded || loading) return;
@@ -206,7 +269,8 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
           const source = await readExcerpt(evidence, commit);
           if (!details.isConnected) return;
           if (source.commit !== commit || source.path !== evidence.path || source.start !== evidence.start) throw new Error('來源版本或位置不符，請重新查證。');
-          content.replaceChildren(textElement('p', '支持的結論（分析）：' + [...record.texts].join('；')), textElement('p', (claim.label || '來源類型待確認') + '；靜態來源不等於執行驗證。'), textElement('p', source.path + ' · commit ' + commit + ' · 第 ' + source.start + '–' + source.end + ' 行', 'version'));
+          content.replaceChildren(textElement('p', '支持的結論（分析）：' + [...record.texts].join('；')), textElement('p', (claim.label || '來源類型待確認') + '；靜態來源不等於執行驗證。'), textElement('p', source.path + ' · commit ' + commit.slice(0, 7) + ' · 第 ' + source.start + '–' + source.end + ' 行', 'version'));
+          content.querySelector('.version').title = commit;
           content.append(textElement('pre', source.text, 'evidence-excerpt'));
           if (source.end < evidence.end) content.append(textElement('p', '引用較長，先顯示前段；完整範圍請開啟來源。'));
           content.append(actionButton(selectReference ? '在詳情查看來源' : '開啟完整來源', () => loadSource(evidence.path, evidence.start, evidence.end, commit), 'evidence-button'));
@@ -216,6 +280,10 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
         } finally { loading = false; }
       });
       sourceContainer.append(details);
+    }
+    if (numbered) {
+      block.classList.add('numbered');
+      block.querySelector('.claim-status').title = claim.label || claimLabel(claim);
     }
     if (includeText && claim.text.startsWith('技術細節／')) {
       const details = textElement('details', '', 'technical-claim');
@@ -243,7 +311,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
       const positions = flow.positions.filter(({ item }) => item.kind === kind || kind === 'must' && item.kind === 'new');
       if (!positions.length) continue;
       const card = textElement('section', '', 'tier ' + kind);
-      const title = textElement('h4', impactKinds[kind]);
+      const title = textElement('h4', kind === 'must' ? '必須修改＋新增' : impactKinds[kind]);
       title.append(textElement('span', positions.length));
       card.append(title);
       for (const { item, path, symbol, reason, evidence, anchors } of positions) {
@@ -262,36 +330,34 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
           label: anchors ? '修改建議 · 接入或並列位置' : '修改建議 · 來源支持位置與原因' }, answer.commit, false, citations));
         card.append(block);
       }
+      foldAfterThree(card, [...card.querySelectorAll(':scope > .position')]);
       cards.append(card);
     }
     container.append(cards);
     const steps = textElement('div', '', 'plan-steps');
-    answerList(steps, '做法與順序', answer.recommendations, true);
-    const checks = textElement('div', '');
-    answerList(checks, '驗證', answer.verification);
+    answerList(steps, '做法', answer.recommendations, true, true);
     const unresolved = claims.filter(claim => claim.status === 'Unresolved').map(claim => claim.text);
-    answerList(checks, '風險', [...new Set([...(answer.risks || []), ...unresolved])]);
-    if (checks.childElementCount) steps.append(checks);
+    answerList(steps, '先決定', [...new Set([...(answer.risks || []), ...unresolved])], false, true);
     if (steps.childElementCount) container.append(steps);
   }
 
-  function renderAnswer(answer, container, question = '') {
-    renderWarnings(container, answer);
-    const plan = getImpact && ['candidates', 'additions'].some(key => answer[key]?.length);
-    const concise = !plan && /(?:三|3)[^。？！\n]{0,16}(?:步|點)/.test(question) && answer.recommendations?.length === 3;
-    const citations = new Map();
-    const summary = document.createElement('div'); summary.className = 'answer-summary'; markdown(summary, answer.summary); container.append(summary);
-    const allClaims = readingClaims(answer);
-    if (plan) renderPlan(container, answer, citations, allClaims);
-    const summaryLines = summaryStatements(answer.summary);
-    const inSummary = claim => summaryLines.has(claim.text.trim());
-    const claims = allClaims.filter(claim => !inSummary(claim));
-    const matched = allClaims.filter(inSummary);
-    for (const claim of matched.filter(claim => claim.status === 'Inferred'))
-      container.append(renderClaim(claim, answer.commit, false, citations));
-    const points = claims.filter(claim => claim.status !== 'Unresolved');
+  function renderPoints(container, points, commit, citations) {
+    if (!points.length) return;
+    if (getImpact) {
+      const section = textElement('section', '', 'answer-flow');
+      const list = document.createElement('ol');
+      for (const claim of points) {
+        const step = document.createElement('li');
+        step.append(renderClaim(claim, commit, true, citations, true));
+        list.append(step);
+      }
+      section.append(list);
+      container.append(section);
+      return;
+    }
+    // Node explanations retain their semantic headings and separate flow numbering.
     let flowList = null, claimGroup = null, groupHeading = null;
-    for (const claim of (concise || plan ? [] : points)) {
+    for (const claim of points) {
       if (claim.flow) {
         claimGroup = null; groupHeading = null;
         if (!flowList) {
@@ -299,10 +365,10 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
           section.append(textElement('h3', '運作流程'));
           flowList = document.createElement('ol'); section.append(flowList); container.append(section);
         }
-        const step = document.createElement('li'); step.append(renderClaim(claim, answer.commit, true, citations));
+        const step = document.createElement('li'); step.append(renderClaim(claim, commit, true, citations));
         flowList.append(step);
       } else {
-        const point = renderClaim(claim, answer.commit, true, citations);
+        const point = renderClaim(claim, commit, true, citations);
         const heading = point.querySelector(':scope > .claim-heading');
         if (heading) {
           if (groupHeading !== heading.textContent) {
@@ -317,41 +383,57 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
         }
       }
     }
-    const scope = document.createDocumentFragment();
-    for (const gap of answer.reading?.gaps || []) scope.append(textElement('p', gap, 'coverage-warning'));
-    if (answer.reading?.next_step) scope.append(textElement('p', answer.reading.next_step));
+  }
+
+  function renderAnswer(answer, container, question = '', metadata) {
+    renderWarnings(container, answer);
+    const plan = getImpact && ['candidates', 'additions'].some(key => answer[key]?.length);
+    const concise = !plan && /(?:三|3)[^。？！\n]{0,16}(?:步|點)/.test(question) && answer.recommendations?.length === 3;
+    const citations = new Map();
+    const summary = document.createElement('div'); summary.className = 'answer-summary'; markdown(summary, answer.summary); container.append(summary);
+    const allClaims = readingClaims(answer);
+    if (plan) renderPlan(container, answer, citations, allClaims);
+    const summaryLines = summaryStatements(answer.summary);
+    const inSummary = claim => summaryLines.has(claim.text.trim());
+    const claims = allClaims.filter(claim => !inSummary(claim));
+    const matched = allClaims.filter(inSummary);
+    for (const claim of matched.filter(claim => claim.status === 'Inferred'))
+      container.append(renderClaim(claim, answer.commit, false, citations));
+    const points = claims.filter(claim => claim.status !== 'Unresolved');
+    if (!concise && !plan) renderPoints(container, points, answer.commit, citations);
     if (!plan) {
-      const methods = getAnswerMethods(answer);
-      if (methods.length) {
-        const links = textElement('div', '', 'answer-methods');
-        for (const node of methods) links.append(actionButton('查看 ' + node.name + ' · ' + node.path + ':' + node.line, () => selectReference(node, answer.commit, node), 'folder-button'));
-        container.append(links);
-      }
-      const orderTitle = /修改|新增|刪除|變更|實作/.test(question) ? '實作順序' : /接手|閱讀|開始看|開始了解|先看|入門/.test(question) ? '閱讀順序' : '建議順序';
+      const more = textElement('details', '', 'guidance');
+      more.append(textElement('summary', '建議順序、驗證方式與限制'));
+      const target = getImpact ? more : container;
       if (!concise) answerList(container, '影響範圍', answer.impact);
-      answerList(container, concise ? '三個步驟' : orderTitle, answer.recommendations, true);
-      if (!concise) answerList(container, '驗證方式', answer.verification);
-      renderRisks(container, answer, allClaims, 'answer-risks');
+      answerList(concise ? container : target, concise ? '三個步驟' : '建議順序', answer.recommendations, true);
+      answerList(target, '驗證方式', answer.verification);
+      renderRisks(target, answer, allClaims, 'answer-risks');
+      if (more.childElementCount > 1) container.append(more);
     }
-    const details = document.createElement('details'); details.append(textElement('summary', '來源與完整分析'));
-    details.append(textElement('p', 'commit ' + answer.commit.slice(0, 12), 'version'));
+    const open = selectReference || ((ref, commit) => loadSource(ref.path, ref.start, ref.end, commit));
+    const { row, list: details } = disclosure(answer, getLimit?.(), open);
     for (const claim of matched.filter(claim => claim.status !== 'Inferred')) details.append(renderClaim(claim, answer.commit, false, citations));
     for (const claim of claims.filter(c => c.status === 'Unresolved' && c.evidence?.length))
       details.append(renderClaim(claim, answer.commit, true, citations));
     for (const claim of (concise || plan ? points : [])) details.append(renderClaim(claim, answer.commit, true, citations));
-    if (concise) {
-      for (const item of [...(answer.impact || []), ...(answer.verification || [])]) details.append(textElement('p', item));
-    }
-    details.append(scope);
+    if (concise) answerList(details, '影響範圍', answer.impact);
+    if (plan) answerList(details, '驗證方式', answer.verification);
+    for (const gap of answer.reading?.gaps || []) details.append(textElement('p', gap, 'coverage-warning'));
+    if (answer.reading?.next_step) details.append(textElement('p', answer.reading.next_step));
     if (!allClaims.some(c => c.evidence?.length) && answer.evidence?.length) container.append(textElement('p', '此答案尚未逐項配對結論與來源；保留原文與完整來源清單。'));
     const evidence = uniqueEvidence([...(answer.evidence || []), ...claims.flatMap(claim => claim.evidence || []), ...(answer.candidates || []).flatMap(item => item.evidence || [])]);
     evidence.filter(item => !citations.has([answer.commit, item.path, item.start, item.end].join(':')))
-      .forEach(item => details.append(evidenceButton(item, answer.commit))); container.append(details);
+      .forEach(item => details.append(evidenceButton(item, answer.commit)));
+    const version = textElement('div', 'commit ', 'version');
+    version.append(commitLabel(answer.commit));
+    details.append(version);
+    if (metadata) details.append(metadata);
+    container.append(row);
     if (selectReference) {
       const references = [...allClaims.flatMap(claim => claim.evidence), ...evidence, ...(answer.additions || []).flatMap(item => item.anchors || [])];
-      linkPaths(container, references, ref => selectReference(ref, answer.commit));
+      linkReferences(container, references, getAnswerMethods(answer), ({ ref, node }) => selectReference(ref, answer.commit, node));
     }
-    if (answer.sent) container.append(sentList(answer.sent, answer.commit, getLimit?.(), selectReference));
   }
   return { evidenceButton, renderAnswer, renderClaim };
 }

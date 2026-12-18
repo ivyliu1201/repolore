@@ -49,7 +49,7 @@ export function createProject({ state, resetModels, cancelPending, locateNode, r
     state.layers = projectLayers(project, state.nodes);
     $('#currentProject').textContent = project.name;
     $('#currentProject').title = project.path;
-    $('#projectCommit').textContent = project.commit?.slice(0, 12) || '待索引';
+    $('#projectCommit').textContent = project.commit?.slice(0, 7) || '待索引';
     $('#projectCommit').title = project.commit || '';
     $('#indexButton').textContent = project.coverage?.state === 'partial' ? '重試部分解析' : '檢查更新';
     renderCoverage();
