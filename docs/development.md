@@ -34,7 +34,9 @@ py -3.13 -m venv .venv
 | CLI 送出類指令 | `map`、`ask`、`chat` 會送出程式碼片段，專案須先同意送出：第一次加 `--accept-sending`，確認結果保存在該專案的資料庫。`ask` 在專案路徑後接引號包住的問題；`chat` 輸入 `/exit` 結束；`map --rebuild` 重建完整功能地圖。`--database` 可指定目標專案外的 SQLite 檔。 |
 | 開發 Docker 網頁流程 | 完成下方的容器登入後，執行 `.\.venv\Scripts\python.exe -m app.web --port 8766`，開啟終端機顯示的本機位址。 |
 
-`PUA_DATA_DIR` 可指定分析資料目錄，預設為使用者家目錄下的 `.project-understanding-agent`，須位於目標專案外。`PUA_MODEL` 可覆寫設定檔的模型預設。介面中的明確選擇優先。設定範例見 [.env.example](../.env.example)。單一請求的原始碼送出上限由 `config/agent.toml` 的 `request_source_chars` 設定，目前 120,000 字元為暫定值。
+- `PUA_DATA_DIR` 可指定目標專案外的分析資料目錄，預設位置見 [README 的資料與隱私](../README.md#資料與隱私)。
+- `PUA_MODEL` 用於指定模型，選擇優先序見[規格 §8.1](../spec.md#81-模型選擇)。環境變數範例見 [.env.example](../.env.example)。
+- 單一請求的原始碼送出上限由 `config/agent.toml` 的 `request_source_chars` 設定。
 
 ## Docker 建置與登入
 
@@ -66,15 +68,49 @@ docker run @puaArgs pua-mvp:local status /repository
 
 ## 重跑測試
 
+每個任務都須通過完整 pytest 與審查。修改前端時另跑相關 Playwright 案例，階段完成時跑完整 Playwright、ZIP 建置與 `packaging/windows/check.py`。規格取代舊行為時，將原有斷言改寫為新行為的有效斷言，不可單純刪除、略過或放寬。
+
 | 範圍 | 執行方式 |
 | --- | --- |
 | 完整 Python 回歸 | `.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider` |
-| Playwright 瀏覽器回歸 | 安裝開發用 `@playwright/test` 與 Chromium 後，執行 `npx.cmd --no-install playwright test --config tests/ui/playwright.config.mjs`。若沿用外部安裝，將 `PUA_PLAYWRIGHT_RUNTIME` 指向該套件目錄（例如 `C:\Users\<使用者>\node_modules\@playwright\test`），以同一安裝的 `cli.js test --config tests/ui/playwright.config.mjs` 執行。 |
+| Playwright 瀏覽器回歸 | 見下方 [Playwright 安裝與執行](#playwright-安裝與執行)。 |
 | Docker 來源唯讀與外部資料寫入 | 建置映像後執行 `.\.venv\Scripts\python.exe -m tests.live.readonly` |
 | Docker 真實模型 | 執行 `docker run --rm --read-only --tmpfs /tmp --mount type=volume,source=pua-codex,target=/home/agent/.codex --entrypoint python pua-mvp:local -m tests.live.acceptance`。將模組改為 `tests.live.languages` 可驗 Java／Vue。兩者都會產生模型用量。 |
 | Windows 發行包 | 測試命令、各項驗收所用的模型與已知限制見 [驗證紀錄](verification.md)。 |
 
-回歸使用合成 Git 專案。Playwright 啟動本機測試 HTTP 服務、使用模型替身，報告寫入 `artifacts/frontend/<PUA_UI_RUN>`（未設定時為 `run`）。定向測試可在 Playwright 命令後加 `-g "案例名稱"`。
+### Playwright 安裝與執行
+
+儲存庫沒有 `package.json`。請準備 Node.js 與 npm，在儲存庫外的獨立目錄安裝 `@playwright/test`。若已安裝，略過安裝步驟，直接將 `PUA_PLAYWRIGHT_RUNTIME` 指向現有套件目錄。
+
+```powershell
+$uiTools = "$HOME\repolore-ui-tools"
+New-Item -ItemType Directory -Force -Path $uiTools | Out-Null
+npm.cmd install --prefix $uiTools --no-save --package-lock=false @playwright/test
+$env:PUA_PLAYWRIGHT_RUNTIME = "$uiTools\node_modules\@playwright\test"
+node "$env:PUA_PLAYWRIGHT_RUNTIME\cli.js" install chromium
+node "$env:PUA_PLAYWRIGHT_RUNTIME\cli.js" test --config tests/ui/playwright.config.mjs
+```
+
+回歸會開啟 Chromium 視窗，使用合成 Git 專案與模型替身。可在測試命令後加 `-g "案例名稱"`。報告寫入 `artifacts/frontend/<PUA_UI_RUN>`，未設定時使用 `run`。
+
+Playwright 會自動啟動與關閉測試服務。手動審查可在已啟用虛擬環境的終端機單獨執行 `python -m tests.support.web_fixture_server`，瀏覽 `http://127.0.0.1:8767`，按「選擇本機資料夾」載入合成專案。另開 PowerShell 操作下列端點，跑回歸前須先結束手動服務。
+
+```powershell
+# 切到尚未建立地圖的專案，重新整理網頁查看
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8767/__fixture/unmapped
+# 結束服務
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8767/__fixture/stop
+```
+
+### 獨立瀏覽器驗收
+
+以下腳本不隨回歸執行。沿用上述 Playwright 安裝，在 PowerShell 設定 `$env:PUA_WEB_URL` 指向待驗的本機服務。原生與產品旅程會操作專案及對話，連接真實模型前須另取得授權。首次建立地圖時在網頁確認送出。
+
+| 命令 | 前置條件與用途 |
+| --- | --- |
+| `node tests/ui/workspace.acceptance.mjs` | 已選定專案、地圖為最新且有對應方法的功能。檢查實作最多的功能、來源行號與提問脈絡，不送出問題。 |
+| `node tests/ui/native.acceptance.mjs` | 另開終端機執行 `python -m tests.support.native_fixture` 並保持執行，兩邊使用相同的 `PUA_UI_RUN`。依提示選取合成專案。預設驗證跨模型對話，`--restore-conversation` 在重啟後接續驗證。另可用 `--layout` 驗視窗尺寸、`--usage` 驗說明與重開快取、`--reading` 驗閱讀及修改規劃、`--ime` 驗中文輸入法。 |
+| `node tests/ui/product-journey.acceptance.mjs` | 選檔器固定回傳同一驗收專案，從空白對話開始。預設驗含 `parseQuickAddRequest` 的記帳專案，`PUA_SCENARIO=batch` 改驗含 `confirmUpload` 的上傳專案。`PUA_QUESTION_INDEXES` 可用逗號指定從 0 起算的題號。 |
 
 ## 本機維護注意事項
 
@@ -83,14 +119,3 @@ docker run @puaArgs pua-mvp:local status /repository
 - **pytest 暫存目錄**　系統共用的 pytest 暫存目錄可能拒絕存取；加 `--basetemp` 指向新建的獨立目錄，跑完刪除。
 - **成品驗收順序**　先 `packaging/windows/build.py` 再 `packaging/windows/check.py`，不要和 Playwright 同時跑。完整 Playwright、ZIP 建置都耗時，放背景執行。
 - **git worktree**　task worktree 放在 `C:\ivy\code\agent-worktrees\<編號-名稱>`，`.venv` 以 junction 指向主資料夾的虛擬環境。移除 worktree 前先讓 PowerShell 離開該目錄，並只刪 junction，不要刪到主資料夾的 `.venv`。
-
-## 待評估的改進
-
-2026-12-16 架構審查（main `8b9de78`）已完成移除舊相容、合併重複邏輯、單一 worker 管道與獨立模型 session。以下尚未做，動手前要先對照現行程式重新評估：
-
-- **CI**　目前只在打 `v*` tag 時跑；建議 push 時也跑完整 pytest（一個 Windows job）。
-- **搜尋**　改用 Python 逐行比對，索引與搜尋改用 `git cat-file --batch`，可移除內附 ripgrep；忽略大小寫的語意和 rg 略有差異。
-- **快取**　snapshot 依 revision 快取在記憶體，ask 一次少解碼兩次整份 JSON。
-- **持久化**　說明類 JSON 檔改存 SQLite，取得交易原子性（需一次性匯入舊檔）。
-- **coordinator**　手寫同步改單執行緒優先佇列；取消與切換語意要重驗，風險中～高。
-- **前端改版可參考的小功能**　複製引用與答案、斷線時中文說明與重試、背景分頁標題提示回答完成、空白頁列出最近專案（需新端點）。

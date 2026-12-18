@@ -1,6 +1,6 @@
 // Real committed repository, HTTP, Docker and model. Only the OS picker is fixed by the server.
 import { chromium, expect } from './runtime.mjs';
-import { generateIfMissing, openEvidenceParents } from './helpers.mjs';
+import { ensureCurrentMap, generateIfMissing, openEvidenceParents, openFeatureReading, projectAction } from './helpers.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 const output = path.resolve(process.env.PUA_OUTPUT || 'artifacts/productization/live');
@@ -68,15 +68,21 @@ findings.question_indexes = questionIndexes;
 try {
   await page.goto(process.env.PUA_WEB_URL || 'http://127.0.0.1:8771');
   started = performance.now();
+  await expect(page.locator('#folderButton:visible, #mapButton:visible')).toBeVisible({ timeout: 300000 });
   if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
-  await expect(page.locator('.send-button')).toBeEnabled({ timeout: 300000 });
+  await expect(page.locator('#mapButton')).toBeEnabled({ timeout: 300000 });
+  const { project } = await (await page.request.get(new URL('/api/project', page.url()).href)).json();
+  const initial = await ensureCurrentMap(page, project);
   findings.overview_ready_seconds = seconds();
-  const initial = (await (await page.request.get(new URL('/api/project', page.url()).href)).json()).project;
+  expect(initial.sending_confirmed).toBe(true);
   await save('project.json', initial);
   findings.commit = initial.commit; findings.nodes = initial.nodes.length; findings.files = initial.files.length;
   findings.model = await page.locator('#modelSelect').textContent();
-  if (!baseline) await expect(page.locator('#techStack')).toBeHidden();
-  await expect(page.locator('#coverageNotice')).not.toBeEmpty();
+  await expect(page.locator('#featureCatalog')).toBeVisible();
+  await page.locator('#projectSwitchButton').click();
+  await page.locator('#projectSwitchMenu > details > summary').click();
+  await expect(page.locator('#coverage')).toContainText('結構');
+  await page.locator('#projectSwitchButton').click();
   expect(events.filter(e => e.phase === 'request' && e.action === 'explain')).toHaveLength(0);
   await page.screenshot({ path: path.join(output, 'initial.png') });
   const feature = initial.nodes.find(n => n.type === 'Feature' && (batch ? /上傳|upload/i : /AI|自然語言|智慧/).test(n.name)) || initial.nodes.find(n => n.type === 'Feature');
@@ -87,14 +93,13 @@ try {
     await page.locator('#quickLocate').fill(readable.name);
     await page.locator('#quickLocate').press('ArrowDown');
     await page.keyboard.press('Enter');
-    await page.locator('.graph-node.selected .node-explain').click();
+    await expect(page.locator('#detailTitle')).toHaveText(readable.name);
     await generateIfMissing(page, '#detailPanel');
     await page.keyboard.press('Escape');
-    await page.locator('#breadcrumbs button').first().click();
   }
   console.log('Selecting feature', feature.name);
-  await page.getByRole('button', { name: feature.name, exact: true }).click();
-  await generateIfMissing(page, '#featureFlow');
+  await openFeatureReading(page, feature.name);
+  await generateIfMissing(page, '#detailPanel');
   findings.selected_status = await page.locator('#featureFlow').textContent();
   await page.locator('#featureFlow .flow-ask').click();
   await expect(page.locator('#questionContext')).toContainText(feature.name);
@@ -124,9 +129,8 @@ try {
         await page.locator('#quickLocate').fill(readable.name);
         await page.locator('#quickLocate').press('ArrowDown');
         await page.keyboard.press('Enter');
-        await page.locator('.graph-node.selected .node-explain').click();
+        await expect(page.locator('#detailTitle')).toHaveText(readable.name);
         await expect(page.locator('#nodeExplanation')).not.toBeEmpty();
-        await page.locator('#technicalDetails > summary').click();
         await page.locator('#viewSource').click();
         await expect(page.locator('#sourceCommit')).toHaveAttribute('title', initial.commit);
         await expect(page.locator('.pending-answer')).toHaveCount(1);
@@ -178,12 +182,14 @@ try {
     findings.questions.push({ index: index + 1, sent, finished: seconds(), waiting: result.waiting_seconds });
     console.log(JSON.stringify(findings.questions.at(-1)));
     if (batch && [5,6,7].includes(questionIndexes[index])) {
-      await page.locator('.agent-answer').last().locator('.impact-button').click();
-      await expect(page.locator('#impactScope')).toContainText(question);
+      const answer = page.locator('.agent-answer').last();
+      await expect(answer.locator('.impact-graph .nd').first()).toBeVisible();
+      const position = answer.locator('.position-link').first();
+      await position.click();
+      await expect(page.locator('.src pre i').first()).toBeVisible();
       await page.screenshot({path:path.join(output, `impact-${index+1}.png`)});
-      await writeFile(path.join(output, `impact-${index+1}.txt`), await page.locator('#impactScope').innerText());
-      await page.locator('#impactScope').getByRole('button',{name:'返回原回答'}).click();
-      await expect(page.locator('.agent-answer').last()).toBeInViewport();
+      await page.locator('#closeDetail').click();
+      await expect(position).toBeFocused();
     }
   }
   await Promise.allSettled(pendingReads);
@@ -201,43 +207,39 @@ try {
     await expect(page.locator('#locateResults')).toContainText(method);
     await page.locator('#quickLocate').press('ArrowDown');
     await page.keyboard.press('Enter');
-    await expect(page.locator('.graph-node.selected')).toContainText(method);
+    await expect(page.locator('#detailTitle')).toHaveText(method);
     await page.screenshot({path:path.join(output, 'local-lookup.png')});
     expect(calls).toEqual([]);
     page.off('request', record);
     findings.local_lookup = {method, model_requests:0};
     await page.locator('#quickLocate').fill('');
-    await page.locator('#breadcrumbs button').first().click();
   }
-  await page.getByRole('button', { name: feature.name, exact: true }).click();
-  if (!baseline) await expect(page.locator('#featureFlow')).toContainText('不代表函式呼叫');
-  await page.getByRole('button', { name: '查看 ' + feature.name + ' 說明', exact: true }).click();
+  await openFeatureReading(page, feature.name);
   if (!baseline) {
-  const citation = page.locator('#featureFlow .claim-evidence').first();
-  await openEvidenceParents(citation);
-  await citation.locator('summary').click();
-  await expect(citation.locator('.evidence-excerpt')).toBeVisible({ timeout: 30000 });
-  await page.screenshot({ path: path.join(output, 'citation.png') });
-  const full = citation.getByRole('button', { name: '開啟完整來源', exact: true });
-  await full.click();
-  await expect(page.locator('#sourceCommit')).toHaveAttribute('title', initial.commit);
-  await page.screenshot({ path: path.join(output, 'source.png') });
-  await page.locator('#closeReader').click();
-  await expect(full).toBeFocused();
+    const citation = page.locator('#featureDescription .claim-evidence').first();
+    await openEvidenceParents(citation);
+    await citation.locator('summary').click();
+    await expect(citation.locator('.evidence-excerpt')).toBeVisible({ timeout: 30000 });
+    await page.screenshot({ path: path.join(output, 'citation.png') });
+    const full = citation.getByRole('button', { name: '開啟完整來源', exact: true });
+    await full.click();
+    await expect(page.locator('#sourceCommit')).toHaveAttribute('title', initial.commit);
+    await page.screenshot({ path: path.join(output, 'source.png') });
+    await page.locator('#closeReader').click();
+    await expect(full).toBeFocused();
   }
   await page.keyboard.press('Escape');
   for (const [width, height] of [[1366,768],[1600,900],[1780,900],[1100,760],[390,844]]) {
     await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState:'normal', width:width+20, height:height+100 } });
     await page.setViewportSize({ width, height });
     await page.locator('[data-screen="map"]').click();
-    await page.locator('#breadcrumbs button').first().click();
     await page.screenshot({ path:path.join(output, `map-${width}.png`) });
     await page.getByRole('button', { name:feature.name, exact:true }).click();
     await page.screenshot({ path:path.join(output, `flow-${width}.png`) });
     await page.locator('#quickLocate').fill(batch ? 'confirmUpload' : 'parseQuickAddRequest');
     await page.locator('#quickLocate').press('ArrowDown');
     await page.keyboard.press('Enter');
-    await page.locator('.graph-node.selected .node-explain').click();
+    await expect(page.locator('#detailTitle')).toHaveText(batch ? 'confirmUpload' : 'parseQuickAddRequest');
     await page.screenshot({ path:path.join(output, `details-${width}.png`) });
     const box = await page.locator('#detailPanel').boundingBox();
     expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x+box.width).toBeLessThanOrEqual(width+1);
@@ -248,7 +250,7 @@ try {
     findings.windows.push({ width, height });
   }
   await page.setViewportSize({ width:1600, height:900 });
-  if (await page.locator('#projectSwitchButton').isVisible()) await page.locator('#projectSwitchButton').click(); await page.locator('#leaveButton').click();
+  await projectAction(page, '#leaveButton');
   await expect(page.locator('#emptyPage')).toBeVisible();
   findings.reopen_started_at = new Date().toISOString();
   const explained = events.filter(e => e.action === 'explain' && e.phase === 'request').length;

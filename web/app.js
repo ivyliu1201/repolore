@@ -37,7 +37,7 @@ const { renderContext, renderConversation, resizeInput, requestAnswer, renderQue
 const loadPrivacy = createPrivacy({ state, api, runBusy, applyProject, loadExplanations, loadConversation, notify });
 
 function renderProject() {
-  renderMap(state, select, buildMap);
+  renderMap(state, select, buildMap, selectReference);
   renderStructure(state, select);
   if (state.detailOpen && state.screen !== 'reader') renderDetails();
   showScreen(state.screen);

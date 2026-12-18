@@ -1,5 +1,5 @@
 import { $, actionButton, textElement as el } from './dom.js';
-import { markdown, renderWarnings } from './formatting.js';
+import { markdown, renderWarnings, sentList } from './formatting.js';
 
 export function directoryBars(files, sent) {
   const groups = new Map();
@@ -28,7 +28,7 @@ function status(card, label, value) {
   card.append(line);
 }
 
-export function renderMap(state, select, build) {
+export function renderMap(state, select, build, selectReference) {
   const page = $('#mapPage'), { project, layers } = state;
   const { overview, map, commit } = project;
   const head = el('div', '', 'head'), purpose = el('section', '', 'card'), info = el('section', '', 'card');
@@ -51,6 +51,9 @@ export function renderMap(state, select, build) {
     status(info, '地圖建於', (map?.commit || overview.commit).slice(0, 12));
     status(info, '目前版本', commit.slice(0, 12));
     status(info, '有變動', layers.changed.size + ' 個功能');
+    info.append(overview.sent
+      ? sentList(overview.sent, overview.commit, project.request_source_chars, selectReference, '上次建立：')
+      : el('div', '上次建立沒有送出紀錄', 'label'));
   } else {
     purpose.append(el('div', '本機索引完成 · ' + commit.slice(0, 12), 'label'),
       el('p', '已解析 ' + project.files.length + ' 個檔案、' + project.nodes.length + ' 個節點、' + project.edges.length + ' 條關係。'),

@@ -29,9 +29,21 @@ test('T11 local graph precedes consent and explicit map creation', async ({ page
     await page.getByText('先不要').click();
     expect(calls).toEqual([]);
     await button.click();
+    const created = page.waitForResponse('**/api/map');
     await page.getByText('確認並建立功能地圖').click();
     await expect(page.locator('.matrix')).toBeVisible({ timeout: 15000 });
     expect(calls).toEqual(['/api/consent', '/api/map']);
+    const { overview, request_source_chars } = (await (await created).json()).project;
+    const { items, chars } = overview.sent;
+    const list = page.locator('#mapPage .head .sent-list');
+    await expect(list.locator('summary')).toHaveText(`上次建立：讀取 ${items.length} 項 · ${chars.toLocaleString('zh-TW')} 字元`);
+    await expect(list.locator('.usage')).toHaveAttribute('title', chars.toLocaleString('zh-TW') + ' / ' + request_source_chars.toLocaleString('zh-TW'));
+    await expect(list.locator('p').first()).toBeHidden();
+    await list.locator('summary').click();
+    await expect(list.locator('p')).toHaveCount(items.length);
+    await list.getByRole('button', { name: 'service.py:1–2' }).click();
+    await expect(page.locator('.src pre')).toContainText('batch_status');
+    await page.keyboard.press('Escape');
     const rebuilding = page.waitForRequest('**/api/map');
     await button.click();
     expect((await rebuilding).postDataJSON().rebuild).toBe(true);
@@ -41,6 +53,48 @@ test('T11 local graph precedes consent and explicit map creation', async ({ page
   } finally {
     await request.post('/api/select-folder', { data: {}, headers: { 'X-PUA-Request': '1' } });
   }
+});
+
+test('T21 map distinguishes missing receipts from an update without model calls', async ({ page }) => {
+  const project = await indexedProject(page);
+  delete project.overview.sent;
+  project.map.status = 'outdated';
+  await start(page, project);
+  await expect(page.locator('.head')).toContainText('上次建立沒有送出紀錄');
+  await page.route('**/api/map', route => {
+    project.map.status = 'current';
+    project.overview.sent = { items: [], chars: 0, limit_reached: false };
+    return route.fulfill({ json: { project } });
+  });
+  await page.locator('#mapButton').click();
+  const list = page.locator('.head .sent-list');
+  await expect(list.locator('summary')).toHaveText('上次建立：讀取 0 項 · 0 字元');
+  await expect(list.locator('.usage i')).toHaveCSS('width', '0px');
+  await list.locator('summary').press('Enter');
+  await expect(list.locator('p')).toHaveCount(0);
+});
+
+test('T21 map receipts use the map commit and show the request limit', async ({ page }, info) => {
+  const project = await indexedProject(page);
+  project.commit = project.head = 'b'.repeat(40);
+  project.map.status = 'outdated';
+  project.request_source_chars = 4000;
+  await page.route('**/api/explanations', route => route.fulfill({ json: { answers: [] } }));
+  project.overview.sent = { items: [{ kind: 'read', path: 'service.py', start: 1, end: 2 }], chars: 1200, limit_reached: true };
+  await start(page, project);
+  const list = page.locator('.head .sent-list');
+  await expect(list.locator('.flag')).toHaveText('已達送出上限');
+  await expect(list.locator('.usage i')).toHaveCSS('width', '24px');
+  await list.locator('summary').click();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.locator('.head').screenshot({ path: info.outputPath('map-sent-' + width + '.png') });
+  }
+  const read = page.waitForRequest('**/api/source?*');
+  await list.locator('button').click();
+  expect(new URL((await read).url()).searchParams.get('commit')).toBe(project.overview.commit);
+  await expect(page.locator('.src pre')).toContainText('batch_status');
 });
 
 test('T11 changed implementation uses map commit and no current symbol links', async ({ page }) => {

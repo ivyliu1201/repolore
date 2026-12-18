@@ -13,6 +13,19 @@ export async function projectAction(page, selector) {
   await page.locator(selector).click();
 }
 
+// Standalone journeys may open a fresh project. Leave the consent decision to the operator.
+export async function ensureCurrentMap(page, project) {
+  if (project.map.status === 'current') return project;
+  const published = page.waitForResponse('**/api/map', { timeout: 600000 });
+  await page.locator('#mapButton').click();
+  if (!project.sending_confirmed) console.log('Review the sending notice in the browser to proceed.');
+  const result = await (await published).json();
+  expect(result.error).toBeUndefined();
+  expect(result.project.map.status).toBe('current');
+  await expect(page.locator('#mapButton')).toBeEnabled({ timeout: 300000 });
+  return result.project;
+}
+
 export async function mockNodeExplanations(page, handler) {
   await page.route('**/api/explain', handler);
   // Include any nodes supplied by a scenario's project or index response.
@@ -71,15 +84,6 @@ export async function resetConversation({ request }) {
     const response = await request.post('/api/conversation/new', { data: {}, headers: { 'X-PUA-Request': '1' } });
     expect(response.ok()).toBe(true);
   }
-}
-
-// native.acceptance.mjs also runs against previously released Windows builds.
-export async function expandGroups(page) {
-  if (!await page.locator('#graphViewport').isVisible() && await page.locator('#implementationGraph > summary').isVisible()) {
-    await page.locator('#implementationGraph > summary').click();
-  }
-  const names = await page.locator('[data-group][aria-expanded="false"]').evaluateAll(ns => ns.map(n => n.getAttribute('aria-label')));
-  for (const name of names) await page.getByRole('button', { name, exact: true }).click();
 }
 
 export async function openEvidenceParents(citation) {

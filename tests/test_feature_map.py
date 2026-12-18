@@ -50,6 +50,17 @@ def test_local_index_and_explicit_map_contract(repository):
         assert [mode for mode, *_ in backend.calls] == ['overview', 'overview']
 
 
+def test_map_sent_items_survive_reopening(repository):
+    repo, database, *_ = repository
+    project, _ = prepare(repository)
+    expected = dict(items=[dict(kind='read', path='service.py', start=1, end=2)],
+                    chars=len("def batch_status():\n    return 'ready'"), limit_reached=False)
+    with closing(project):
+        assert project.dispatch(dict(action='map'))['project']['overview']['sent'] == expected
+    with closing(WebProject(repo, database, Backend())) as reopened:
+        assert reopened.project()['overview']['sent'] == expected
+
+
 class TwoFeatures(Backend):
     def run(self, mode, question, tools):
         result = super().run(mode, question, tools)
@@ -359,6 +370,7 @@ def test_incremental_prompt_merge_and_turn_receipts(repository, published_map):
     assert [e['claim'] for e in overview['evidence']] == expected
     paths = ['Report.java', 'service.py']
     assert overview['sent']['items'] == [dict(kind='read', path=p, start=1, end=2) for p in paths]
+    assert json.loads(project.overview_path.read_text(encoding='utf-8'))['sent'] == overview['sent']
     with Storage(database) as store:
         rows = store.connection.execute('SELECT action, revision, path FROM disclosures ORDER BY id')
         assert [tuple(row) for row in rows] == [('map', revision, p) for p in paths]
@@ -373,7 +385,9 @@ def test_unrelated_commit_reuses_map_without_sending_and_rebuild_resets_versions
     assert backend.calls == []
     assert current['map'] == dict(status='current', commit=revision, changed_features=[])
     assert overview['commit'] == revision and overview['summary_commit'] == old['commit']
-    assert overview['features'] == old['features'] and overview['sent']['items'] == []
+    assert overview['features'] == old['features']
+    assert overview['sent'] == dict(items=[], chars=0, limit_reached=False)
+    assert json.loads(project.overview_path.read_text(encoding='utf-8'))['sent'] == overview['sent']
     assert project.dispatch(dict(action='disclosures'))['disclosures']['total'] == 0
     rebuilt = project.dispatch(dict(action='map', rebuild=True))['project']['overview']
     assert len(backend.calls) == 1 and 'affected_features' not in backend.calls[0][1]
