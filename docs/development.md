@@ -12,6 +12,8 @@ py -3.13 packaging/windows/build.py
 
 成功後，`artifacts/release/` 內會有發行 ZIP、`.zip.sha256` 與 `.install.txt`。本機建置的指令記錄 ZIP 的絕對路徑，請保留 ZIP 的位置，開啟文字檔，複製全文貼到 Windows PowerShell。若要把成品搬到另一台電腦，可直接帶 ZIP，依包內 `Quickstart.txt` 啟動。
 
+發版前確認 `pyproject.toml` 的版號與要建立的 Git 標籤一致。
+
 手動執行 GitHub Actions 時，下載 `windows-x64` artifact 並解開外層封存檔，在內層 ZIP 所在目錄開啟 PowerShell 再貼上指令。標籤發行則使用 GitHub Release 資產網址。建置、解壓驗證及安裝器測試都在發行流程內。[Windows 發行流程](../.github/workflows/windows-release.yml)
 
 ## 建立開發環境
@@ -28,12 +30,11 @@ py -3.13 -m venv .venv
 | 工作 | 命令與條件 |
 | --- | --- |
 | 開發 Windows 桌面流程 | `.\.venv\Scripts\python.exe -m app.desktop`。使用本機 Codex CLI、Git 與 ripgrep。打包後的桌面捷徑需用成品驗收。 |
-| 查看結構索引狀態 | `.\.venv\Scripts\python.exe -m app.main status C:\code\my-project`。目標須先有索引。 |
-| 建立索引並產生概述 | `.\.venv\Scripts\python.exe -m app.main index C:\code\my-project`。目標須至少有一個 commit。 |
-| 執行專案問答 | 將上列命令的 `index` 改為 `overview`、`explain`、`analyze` 或 `chat`。`explain` 與 `analyze` 在專案路徑後接引號包住的問題，互動式 `chat` 輸入 `/exit` 結束。 |
+| CLI | `.\.venv\Scripts\python.exe -m app.main <指令> C:\code\my-project`。指令為 `index`、`map`、`ask`、`chat`、`status`，行為見[規格 §7.1](../spec.md#71-入口)。目標須至少有一個 commit；`status` 需先有索引。 |
+| CLI 送出類指令 | `map`、`ask`、`chat` 會送出程式碼片段，專案須先同意送出：第一次加 `--accept-sending`，確認結果保存在該專案的資料庫。`ask` 在專案路徑後接引號包住的問題；`chat` 輸入 `/exit` 結束；`map --rebuild` 重建完整功能地圖。`--database` 可指定目標專案外的 SQLite 檔。 |
 | 開發 Docker 網頁流程 | 完成下方的容器登入後，執行 `.\.venv\Scripts\python.exe -m app.web --port 8766`，開啟終端機顯示的本機位址。 |
 
-`PUA_DATA_DIR` 可指定分析資料目錄，預設為使用者家目錄下的 `.project-understanding-agent`，須位於目標專案外。`PUA_MODEL` 可覆寫設定檔的模型預設。介面中的明確選擇優先。設定範例見 [.env.example](../.env.example)。
+`PUA_DATA_DIR` 可指定分析資料目錄，預設為使用者家目錄下的 `.project-understanding-agent`，須位於目標專案外。`PUA_MODEL` 可覆寫設定檔的模型預設。介面中的明確選擇優先。設定範例見 [.env.example](../.env.example)。單一請求的原始碼送出上限由 `config/agent.toml` 的 `request_source_chars` 設定，目前 120,000 字元為暫定值。
 
 ## Docker 建置與登入
 
@@ -68,9 +69,17 @@ docker run @puaArgs pua-mvp:local status /repository
 | 範圍 | 執行方式 |
 | --- | --- |
 | 完整 Python 回歸 | `.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider` |
-| Playwright 瀏覽器回歸 | 安裝開發用 `@playwright/test` 與 Chromium 後，執行 `npx.cmd --no-install playwright test --config tests/ui/playwright.config.mjs`。若沿用外部安裝，將 `PUA_PLAYWRIGHT_RUNTIME` 指向該套件，透過同一安裝的 CLI 執行。 |
+| Playwright 瀏覽器回歸 | 安裝開發用 `@playwright/test` 與 Chromium 後，執行 `npx.cmd --no-install playwright test --config tests/ui/playwright.config.mjs`。若沿用外部安裝，將 `PUA_PLAYWRIGHT_RUNTIME` 指向該套件目錄（例如 `C:\Users\<使用者>\node_modules\@playwright\test`），以同一安裝的 `cli.js test --config tests/ui/playwright.config.mjs` 執行。 |
 | Docker 來源唯讀與外部資料寫入 | 建置映像後執行 `.\.venv\Scripts\python.exe -m tests.live.readonly` |
 | Docker 真實模型 | 執行 `docker run --rm --read-only --tmpfs /tmp --mount type=volume,source=pua-codex,target=/home/agent/.codex --entrypoint python pua-mvp:local -m tests.live.acceptance`。將模組改為 `tests.live.languages` 可驗 Java／Vue。兩者都會產生模型用量。 |
 | Windows 發行包 | 測試命令、各項驗收所用的模型與已知限制見 [驗證紀錄](verification.md)。 |
 
-回歸使用合成 Git 專案。Playwright 啟動本機測試 HTTP 服務、使用模型替身並將報告寫入 `artifacts/frontend/`。定向測試可在 Playwright 命令後加 `-g "案例名稱"`。
+回歸使用合成 Git 專案。Playwright 啟動本機測試 HTTP 服務、使用模型替身，報告寫入 `artifacts/frontend/<PUA_UI_RUN>`（未設定時為 `run`）。定向測試可在 Playwright 命令後加 `-g "案例名稱"`。
+
+## 本機維護注意事項
+
+- **資料分開處理**　發行成品在 `artifacts/release/`，測試輸出在 `artifacts/` 其他目錄（整個 `artifacts/` 不進版控），使用者的索引與對話在 `PUA_DATA_DIR`。清理測試輸出時不要動到使用者資料。
+- **ripgrep**　主機 PATH 沒有 `rg` 時，可把本機的 `artifacts\tools`（內含 `rg.exe`）加進 PATH 再跑測試。
+- **pytest 暫存目錄**　系統共用的 pytest 暫存目錄可能拒絕存取；加 `--basetemp` 指向新建的獨立目錄，跑完刪除。
+- **成品驗收順序**　先 `packaging/windows/build.py` 再 `packaging/windows/check.py`，不要和 Playwright 同時跑。完整 Playwright、ZIP 建置都耗時，放背景執行。
+- **git worktree**　task worktree 放在 `C:\ivy\code\agent-worktrees\<編號-名稱>`，`.venv` 以 junction 指向主資料夾的虛擬環境。移除 worktree 前先讓 PowerShell 離開該目錄，並只刪 junction，不要刪到主資料夾的 `.venv`。

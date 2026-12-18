@@ -16,7 +16,7 @@ Windows 安裝指令／桌面捷徑             Docker 開發入口
                                       ↓ 長操作依序執行
                                workspace.project
                      ┌────────────────┼─────────────────┐
-                 catalog          cache／knowledge     agent.session
+             catalog／feature_map  cache／knowledge     agent.session
                      ↓                                   ↓
                   indexer                        Codex SDK／MCP
                      ↓                                   ↓
@@ -24,7 +24,7 @@ Windows 安裝指令／桌面捷徑             Docker 開發入口
                      └───────────── storage ─────────────┘
 ```
 
-HTTP 層驗證 loopback 來源並轉換請求。協調器依專案工作階段安排順序，專案物件決定使用主對話或隔離說明工作階段。Agent 鎖定 commit，選取索引與必要原文，驗證來源後才保存答案與引用。CLI 的 `app.main` 可直接調用相同分析與資料元件。
+HTTP 層驗證 loopback 來源並轉換請求。協調器依專案工作階段安排順序，專案物件決定使用主對話或隔離說明工作階段。Agent 鎖定 commit，選取索引與必要原文，驗證來源後才保存答案與引用。CLI 的 `app.main` 不經 HTTP 與 worker，直接使用同一個 `ProjectCatalog` 與 `AgentSession`，未指定 `--database` 時與 Windows 原生網頁版用同一個 `database_path`，共用本機索引、功能地圖、送出同意與排除規則。
 
 ## 從需求找到修改位置
 
@@ -35,23 +35,28 @@ HTTP 層驗證 loopback 來源並轉換請求。協調器依專案工作階段�
 | HTTP 端點與工作排程 | `app/workspace/http.py` 管同源、安全標頭、明列靜態資產與錯誤映射；`coordinator.py` 管專案切換、工作身分、取消與單題排隊。 | `tests/test_web.py`、`tests/test_workspace_cancel.py`、`tests/test_conversations.py` |
 | 本機／Docker 程序傳輸 | `app/web_bridge.py` 依請求 ID 分派回應、管理 Docker 容器。原生 worker 與同專案鎖由 `app/workspace/native.py` 管理，`windows_job.py` 回收子程序。 | `tests/test_worker_pipe.py`、`tests/test_windows_desktop.py` |
 | Worker 協定與專案操作 | `app/web_worker.py` 解析 JSON 與 CLI 旗標、分派工作。`app/workspace/project.py` 組裝專案操作與工作階段，由 `load_explanations` 組合本機說明與快取。 | `tests/test_lifecycle.py`、`tests/test_performance.py`、`tests/test_web.py` |
+| CLI | `app/main.py` 解析 `index`、`map`、`ask`、`chat`、`status` 與 `--accept-sending`、`--rebuild`、`--database`，送出類指令先檢查專案已同意送出。 | `tests/test_cli.py` |
+| 功能地圖建立與更新 | `app/workspace/catalog.py` 的 `build_map` 決定本次是完整建立（`prompts/tasks/overview-web.md`）、只查證受影響功能與新入口（`map-update.md`），或同版只更新說明文字。`app/feature_map.py` 依 evidence 檔案 blob 判斷「實作有變動」的功能，找出沒有歸屬的新 API 入口，合併增量結果並回報 `missing`／`outdated`／`current`。 | `tests/test_feature_map.py`、`tests/test_cli.py`、`tests/test_web.py` |
 | 索引與概述的發布、恢復 | `app/workspace/catalog.py` 對齊快照與概述，發布時原子替換概述；失敗恢復前一有效版本。概述閱讀版本獨立於節點說明，同 commit 更新介紹保留功能身分與來源，不使既有節點說明失效。`app/indexer.py` 負責增量解析、快照與覆蓋摘要。 | `tests/test_index_reuse.py`、`tests/test_updates.py`、`tests/test_web.py` |
+| 排除規則 | `app/source_policy.py` 的 `ExclusionPolicy` 合併不可關閉的預設排除與專案自訂規則（`.gitignore` 語法，最多 500 條），以規則指紋比對快照，並把依據落在被排除檔案的功能、說明與答案標為 `evidence_excluded`。`ProjectCatalog.update_exclusions` 保存規則後重建該專案所有已存 commit 的快照。 | `tests/test_exclusions.py` |
+| 送出同意、送出紀錄與上限 | `app/storage.py` 的 `project_settings` 保存每個專案的送出同意與自訂排除，`disclosures` 只存送出項目的定位（commit、路徑、行號、類型），不存原始碼。`app/source_tools.py` 每次工具回傳後寫入 JSONL 收據，並依 `config/agent.toml` 的 `request_source_chars`（由 `app/settings.py` 讀取）累計單一請求的原始碼字元數，超過即拒絕並記一筆 `limit`。`app/agent/disclosure.py` 把收據整理成回答附帶的 `sent` 清單與資料庫列，`app/workspace/readers.py` 依檔案彙總累計紀錄。 | `tests/test_send_limit.py`、`tests/test_storage.py`、`tests/test_agent.py`、`tests/test_web.py` |
 | 已提交來源、語言與圖譜 | `app/repository.py` 讀提交樹與 blob；`source_policy.py` 過濾路徑及敏感內容；`app/parsers/` 解析語言；`app/graph.py` 建立節點及可查證關係。 | `tests/test_indexer.py`、`tests/test_languages.py` |
 | 讀檔、符號搜尋、歷史與引用 | `app/source_tools.py` 管理固定版本、行號範圍及證據紀錄，透過 `app/repository.py` 讀取 `blame` 與 `commit_info` 所需的 Git 歷史。`app/tools.py` 將八項查詢包成 stdio MCP。`app/workspace/readers.py` 獨立讀取來源與 SQLite 對話。 | `tests/test_tools.py`、`tests/test_history.py`、`tests/test_runtime_policy.py` |
 | 問答、模型與登入 | `app/agent/session.py` 管索引版本、模型回合、修正與保存順序；`codex_backend.py` 管 SDK start／resume／close；`models.py` 讀模型目錄；`cli_runtime.py` 定位本機 CLI 與可用登入環境。 | `tests/test_agent.py`、`tests/test_models.py`、`tests/test_reasoning.py` |
 | 模型限制與輸出品質 | `app/agent/runtime_policy.py` 強制唯讀與工具範圍；`schema.py` 定義格式；`validation.py` 驗證 commit、來源與候選。 `prompts/system.md` 管共用指令，`prompts/tasks/` 管各任務；`prompt_loader.py` 只載入產品允許的名稱。 | `tests/test_runtime_policy.py`、`tests/test_agent.py` |
 | 節點說明與知識重用 | `app/agent/explanations.py` 產生節點提示、規則與衍生說明，並驗證來源。`app/workspace/cache.py` 驗證依賴指紋與原子保存，`knowledge.py` 依本題選取同版摘要。 | `tests/test_explanations.py`、`tests/test_knowledge.py` |
 | 儲存、進度與效能 | `app/questions.py` 共用問題驗證與訊息 ID 比對，`app/storage.py` 管 SQLite 快照／FTS／會話／訊息，`app/agent/progress.py` 對應單題暫存進度，`telemetry.py` 記錄階段耗時與實際數量。 | `tests/test_storage.py`、`tests/test_conversations.py`、`tests/test_performance.py` |
-| 畫面與操作 | `web/app.js` 管跨頁狀態、事件與焦點；`web/modules/` 依問答、說明、圖譜、來源、模型選擇拆分。`graph-data.js` 依宣告種類分組並整理已查證的呼叫方向。`graph.js` 在選取卡片顯示呼叫端與對象，`details.js` 提供完整清單、載入快取並處理使用者要求的單一節點說明與更新。 | `tests/ui/frontend.spec.mjs` 與 `tests/ui/cases/` |
+| 畫面與操作 | `web/app.js` 管跨頁狀態、事件與焦點，`runModelWork` 在送出類操作前以 `window.confirm` 顯示送出告知與本次說明（排除規則與累計送出紀錄目前只有 `/api/exclusions`、`/api/disclosures`，沒有畫面）；`web/modules/` 依問答、說明、圖譜、來源、模型選擇拆分。`graph-data.js` 依宣告種類分組並整理已查證的呼叫方向。`graph.js` 在選取卡片顯示呼叫端與對象，`details.js` 提供完整清單、載入快取並處理使用者要求的單一節點說明與更新。 | `tests/ui/frontend.spec.mjs` 與 `tests/ui/cases/` |
 
 ## 邊界與資料擁有者
 
 - **程序與權限。** Windows 以內附 Python 執行 worker，產品外部的資料目錄保存快取與對話。Docker 以非 root 使用者執行、唯讀掛載來源，資料與登入分別置於 volume。兩者共用 SDK 限制與八個 MCP 工具。程式驗證每次 start／resume 的唯讀、拒絕升權、指令來源及工具；未符合即停止。技術條件見規格 §5、§9。
 - **登入與設定。** 個人 Codex 有全域指令時，由使用者在產品專用環境完成官方登入。SDK 自行管理憑證與 thread；產品設定由 `app/settings.py` 載入 `config/agent.toml`。產品外資料不能替代系統 Prompt、提供任意工具或切換來源版本。
 - **請求與回應。** 原生與 Docker 主機各以單一管道連接專案 worker，雙方以鎖保護逐行 JSON 寫入。主機為每個請求產生字串 `id`，讀取執行緒依同名欄位將回應交給等待者，忽略未知或已逾時的 ID。管道中斷立即通知所有等待者。
-- **排程。** Worker 以最多兩條執行緒處理 `source`、`conversation` 與 `version`，其餘操作依序執行。同一專案同時只執行一個模型工作。`index` 或 `explain` 執行中可排一題 `ask`，對話查詢以 `queued` 回報等待狀態。等待超過 240 秒可重試，其他操作忙碌時直接回報錯誤。
+- **排程。** Worker 以最多兩條執行緒處理 `source`、`conversation`、`disclosures` 與 `version`，其餘操作依序執行。同一專案同時只執行一個模型工作。`index`、`map` 或 `explain` 執行中可排一題 `ask`，對話查詢以 `queued` 回報等待狀態。等待超過 240 秒可重試，其他操作忙碌時直接回報錯誤。
 - **對話與說明。** 同一專案有一個目前會話，先保存問題，再執行模型。工作階段建立成功時保存 thread ID，驗證後才保存答案。一般概述與說明在隔離環境執行，開新對話重置 thread 與證據紀錄，保留索引和歷史。唯讀查詢不建立專案物件，也不改寫 pending 訊息。專案切換以 session ID 隔離過期請求與回應。
-- **索引與快取。** 概述負責建立功能目錄。載入專案時，`POST /api/explanations` 只讀已索引版本，依序重新驗證可沿用的說明、補規則與衍生說明，再回傳快取與待處理節點。使用者按「產生說明」或更新時，`POST /api/explain` 才可呼叫模型。兩者都不改寫圖譜。SQLite 保存結構與歷史，專案外的 JSON 保存相容概述與說明。已驗證知識可作為新題定位起點，不能充當新題已讀來源。原生版以正規化專案路徑隔離資料庫；同專案同時只允許一個原生 worker 持鎖。
+- **送出關口。** `AgentSession.ask` 與 `build_map` 在呼叫模型前檢查專案已同意送出，未同意即拋出 `SendingNotConfirmed`，本機索引與瀏覽不受影響。網頁經 `POST /api/consent` 保存同意，CLI 用 `--accept-sending`。每次模型請求開始時寫入一筆 `turn` 收據設定上限；結束時不論成功或失敗，都把該次收據寫入 `disclosures`。清除紀錄走獨立的 `POST /api/disclosures/clear`。
+- **索引與快取。** 功能地圖（概述）只在使用者按「建立／更新功能地圖」或 CLI `map` 時由模型建立，載入專案與建立索引都不呼叫模型。載入專案時，`POST /api/explanations` 只讀已索引版本，依序重新驗證可沿用的說明、補規則與衍生說明，再回傳快取與待處理節點。使用者按「產生說明」或更新時，`POST /api/explain` 才可呼叫模型。兩者都不改寫圖譜。SQLite 保存結構與歷史，專案外的 JSON 保存相容概述與說明。已驗證知識可作為新題定位起點，不能充當新題已讀來源。原生版以正規化專案路徑隔離資料庫；同專案同時只允許一個原生 worker 持鎖。
 - **呈現與資料。** 前端在目前工作階段與固定 commit 內合併相同來源請求；失敗不進快取、切專案清除。UI 儲存閱讀定位與草稿，完整來源及答案由後端取得。圖譜投影、關係分組與影響標示只改變顯示，不回寫節點或邊。
 - **模組入口。** 保留 `python -m app.main`、`python -m app.web`、`python -m app.tools` 與 `python -m app.web_worker`。Docker 啟動時由主機與 worker 共用 `app/build_info.py` 計算原始碼指紋，通過比對才建立專案。
 
