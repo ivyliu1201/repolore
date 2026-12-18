@@ -149,6 +149,7 @@ test('P21 ordinary answers keep their flow and citations visible despite verific
   await expect(page.locator('.agent-answer .claim-evidence summary')).toBeVisible();
   await expect(page.locator('.agent-answer')).toContainText('閱讀順序');
   await expect(page.locator('.agent-answer')).not.toContainText('實作順序');
+  await expect(page.getByRole('heading', { name: '建議新增' })).toHaveCount(0);
 });
 
 test('A05 A06 all five flow steps are visible and repeated citations share a preview', async ({ page }) => {
@@ -326,7 +327,13 @@ test('T05 R16 visible change plan with code tests and documentation', async ({ p
   await expect(page.locator('.agent-answer table')).toBeVisible();
   for (const path of ['service.py', 'test_service.py', 'README.md']) await expect(page.locator('.agent-answer table')).toContainText(path);
   await expect(page.getByRole('heading', { name: '實作順序', exact: true })).toBeVisible();
-  await expect(page.locator('.agent-answer ol')).toContainText('建議新增 docs/migration.md');
+  const additions = page.locator('.answer-section').filter({ has: page.getByRole('heading', { name: '建議新增' }) });
+  await expect(additions.locator('code')).toHaveText(['docs/migration.md', 'service.py', 'format_status']);
+  await expect(additions).toContainText('從專案說明連到遷移指南。');
+  await expect(additions.locator('.shared-citation')).toBeVisible();
+  await additions.locator('.claim-evidence summary').click();
+  await expect(additions.locator('.evidence-preview')).toContainText('README.md · commit');
+  await expect(page.locator('.agent-answer ol')).not.toContainText('docs/migration.md');
   await expect(page.getByRole('heading', { name: '驗證方式', exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath('change-plan.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });

@@ -165,7 +165,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
   }
   function renderAnswer(answer, container, question = '', showImpact, locateMethod) {
     renderWarnings(container, answer);
-    const plan = ['candidates', 'impact'].some(key => answer[key]?.length);
+    const plan = ['candidates', 'additions', 'impact'].some(key => answer[key]?.length);
     const concise = /(?:三|3)[^。？！\n]{0,16}(?:步|點)/.test(question) && answer.recommendations?.length === 3;
     const citations = new Map();
     const summary = document.createElement('div'); summary.className = 'answer-summary'; markdown(summary, answer.summary); container.append(summary);
@@ -232,6 +232,20 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
       }
       wrapper.append(table); section.append(wrapper);
     }
+    function renderAdditions(parent) {
+      if (!answer.additions?.length) return;
+      const section = textElement('section', '', 'answer-section wide');
+      section.append(textElement('h3', '建議新增'));
+      for (const item of answer.additions) {
+        const location = textElement('h4', '');
+        location.append(textElement('code', item.path));
+        if (item.symbol) location.append(' · ', textElement('code', item.symbol));
+        section.append(location, renderClaim({ text: item.reason, evidence: item.anchors,
+          label: '修改建議 · 接入或並列位置' }, answer.commit, true, citations));
+      }
+      parent.append(section);
+    }
+    if (!concise) renderAdditions(sections);
     for (const [key, title] of [['impact', '影響範圍'], ['recommendations', '實作順序'], ['verification', '驗證方式']]) {
       if (!answer[key]?.length) continue;
       if (concise && key !== 'recommendations') continue;
@@ -256,6 +270,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     for (const claim of (concise ? points : [])) details.append(renderClaim(claim, answer.commit, true, citations));
     if (concise) {
       for (const candidate of answer.candidates || []) details.append(renderClaim({ text: candidate.path + ' · ' + candidate.classification + ' · ' + candidate.reason, evidence: candidate.evidence }, answer.commit, true, citations));
+      renderAdditions(details);
       for (const item of [...(answer.impact || []), ...(answer.verification || [])]) details.append(textElement('p', item));
     }
     details.append(scope);

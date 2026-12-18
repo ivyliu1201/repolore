@@ -18,6 +18,6 @@ class Backend:
         evidence = [{"path": "absent.py" if self.invalid else "service.py", "start": 1, "end": 2}]
         return {"commit": tools.revision, "summary": "Batch status returns ready.",
                 "claims": [{"text": "Returns ready.", "status": "Verified", "evidence": evidence}],
-                "candidates": [], "impact": [], "recommendations": [], "risks": [], "verification": [],
+                "candidates": [], "additions": [], "impact": [], "recommendations": [], "risks": [], "verification": [],
                 "features": [{"name": "Batch status", "description": "Get batch status", "evidence": evidence}]}
 

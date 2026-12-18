@@ -164,7 +164,7 @@ class ProjectCatalog:
             prompt, check = self._reading_request(policy)
         try:
             if prompt is None:
-                answer = dict(features=[], claims=[], candidates=[], request='', sent=sent_items([]))
+                answer = dict(features=[], claims=[], candidates=[], additions=[], request='', sent=sent_items([]))
             else:
                 with general_session() as session:
                     answer = session.ask('overview', prompt, revision=revision, check_overview=check,

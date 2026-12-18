@@ -226,6 +226,10 @@ def test_feature_and_candidate_flags_are_independent():
     assert policy.mark_evidence(original) == {
         'evidence_excluded': True, 'features': [{**hidden, 'evidence_excluded': True}, visible]}
     assert policy.mark_evidence({'candidates': [hidden]})['evidence_excluded']
+    plan = {'additions': [dict(path='new.py', symbol='', reason='匯出', anchors=[
+        {'path': 'other.py', 'start': 1, 'end': 2}, {'path': 'billing/rates.py', 'start': 3, 'end': 5}])]}
+    assert policy.mark_evidence(plan) == {**plan, 'evidence_excluded': True}
+    assert 'evidence_excluded' not in plan
     assert not policy.evidence_excluded({'claims': [visible]})
     assert 'evidence_excluded' not in original and 'evidence_excluded' not in hidden
 

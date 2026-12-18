@@ -56,17 +56,18 @@
 | --- | --- |
 | summary | 需求理解、可行性、建議方向及必要條件。 |
 | candidates | 已查證的既有程式、測試、文件與符號，分成「必須修改」「可能修改」「需要確認」。reason 說明原因及具體修改內容，evidence 附對應行號。 |
-| recommendations | 建議新增的檔案或符號標「建議新增」並說明放置依據。列出按依賴先後排序的做法及涉及的檔案。 |
+| additions | 建議新增的檔案或符號。path 填相對路徑，symbol 填新符號名（只新增檔案填空字串），reason 說明放置依據，anchors 引用這次讀過的既有接入或並列位置。 |
+| recommendations | 只列按依賴先後排序的做法及涉及的檔案。 |
 | impact | 依賴與影響範圍，涵蓋呼叫端、API、資料契約、儲存與共用邏輯。 |
 | risks | 影響方案的相容性風險、不確定事項與必要限制。 |
 | verification | 要新增或修改的測試、可觀察的驗證操作、預期結果與回歸範圍。 |
 
 - 只命中關鍵字不足以成為候選。先用 index_status、list_files 確認路徑屬於目前 commit 可分析的來源，再用 read_source 讀取候選位置。排除清單中的路徑不等於不存在，不能作為已查證 candidate。對排除實作以 Unresolved／risks 指明缺口，仍依可讀文件與呼叫端分析其餘範圍，不猜測排除內容。
 - candidates.symbol：逐字使用 search_symbols 的 name 或 qualified，不加檔名、括號、參數；只定位檔案填空字串。evidence 必須涵蓋該符號實際定義或內容。
-- 尚不存在的路徑只放 recommendations，標「建議新增」，不能列為既有 candidate。新方法也屬「建議新增」，不能假造既有 symbol。
+- 新檔案或新符號只放 additions，不能列為既有 candidate。每項至少附一處 anchors，不得建議新增已排除的路徑。overview、explain 的 additions 留空陣列。
 - 刪除分析涵蓋呼叫端、共用邏輯、介面入口與資料依賴，不自行推定刪除資料。
 - 修改清單與步驟直接放入對應欄位，不藏在來源細節。
-- 小範圍修改：summary 給最小範圍，candidates 列必要／條件式位置，verification 列可觀察結果即可。有建議新增項目或額外依賴順序才填 recommendations，只有額外上下游影響才填 impact。不得將 candidates.reason 換句話再放進 claims、impact、recommendations 或 risks。複雜變更仍須完整分析。
+- 小範圍修改：summary 給最小範圍，candidates 列必要／條件式位置，verification 列可觀察結果即可。有額外依賴順序才填 recommendations，只有額外上下游影響才填 impact。不得將 candidates.reason 換句話再放進 claims、impact、recommendations 或 risks。複雜變更仍須完整分析。
 
 # 功能與輸出
 

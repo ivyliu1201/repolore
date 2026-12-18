@@ -72,7 +72,7 @@ def file_explanation(node, tools, saved):
     summary = '\n'.join(summaries)
     answer = {'commit': tools.revision, 'summary': summary,
               'claims': [{'text': summary, 'status': 'Inferred', 'evidence': unique}],
-              'risks': list(dict.fromkeys(risks)), 'candidates': [], 'impact': [], 'recommendations': [], 'verification': [], 'features': []}
+              'risks': list(dict.fromkeys(risks)), 'candidates': [], 'additions': [], 'impact': [], 'recommendations': [], 'verification': [], 'features': []}
     return validate_explanations({'answers': [{'node': node['id'], 'answer': answer}]}, [node], tools)
 
 
@@ -111,7 +111,7 @@ def structural_explanation(node, tools):
         return None
     answer = {'commit': tools.revision, 'summary': summary,
               'claims': [{'text': summary, 'status': 'Verified' if evidence else 'Unresolved', 'evidence': evidence}],
-              'risks': [], 'candidates': [], 'impact': [], 'recommendations': [], 'verification': [], 'features': []}
+              'risks': [], 'candidates': [], 'additions': [], 'impact': [], 'recommendations': [], 'verification': [], 'features': []}
     return validate_explanations({'answers': [{'node': node['id'], 'answer': answer}]}, [node], tools)
 
 
@@ -124,7 +124,7 @@ def validate_explanations(response, nodes, tools):
         try:
             if len(matches) != 1 or set(matches[0]) != {'node', 'answer'}:
                 raise ValueError('節點說明缺漏、重複或格式錯誤')
-            answer = validate_answer(matches[0]['answer'], tools)
+            answer = validate_answer(matches[0]['answer'], tools, mode='explain')
             if not answer['summary'].strip():
                 raise ValueError('節點說明不得空白')
             expected = source_ranges(node, tools.snapshot)

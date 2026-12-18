@@ -1,8 +1,10 @@
 """Validate source evidence before publishing answers."""
 import json
+from pathlib import PureWindowsPath
 import re
 from app.source_policy import sensitive
-from .schema import ANSWER_SCHEMA
+from .disclosure import current_turn, read_receipts
+from .schema import ADDITION, ANSWER_SCHEMA
 
 
 class CandidateValidationError(ValueError):
@@ -35,30 +37,66 @@ def reading_context(answer, snapshot):
                          if gaps else ''}
 
 
-def validate_answer(answer, tools):
-    if not isinstance(answer, dict) or set(answer) != set(ANSWER_SCHEMA["properties"]):
+def _check_addition(item, tools, mode):
+    if mode != "chat":
+        raise ValueError("功能地圖與節點說明的 additions 必須為空陣列")
+    if (item.keys() != ADDITION["properties"].keys()
+            or not all(isinstance(item[key], str) for key in ("path", "symbol", "reason"))):
+        raise ValueError("建議新增欄位格式錯誤，須提供 path、symbol、reason 與 anchors")
+    path, symbol = item["path"], item["symbol"]
+    location = PureWindowsPath(path)
+    if (not path.strip() or location.anchor or not location.name or ".." in path or "\0" in path
+            or any(PureWindowsPath(part).drive for part in location.parts)):
+        raise ValueError("建議新增須使用不含 .. 或磁碟代號的相對路徑")
+    path = location.as_posix()
+    if tools.policy.path_category(path) or any(e["path"] == path for e in tools.snapshot.get("excluded", [])):
+        raise ValueError("路徑已被排除，不可作為建議新增")
+    if path in tools.snapshot["files"]:
+        if not symbol:
+            raise ValueError("建議新增的檔案已存在，應列為既有候選")
+        if any(n["path"] == path and symbol in {n["name"], n["qualified"]} for n in tools.snapshot["nodes"]):
+            raise ValueError("建議新增的符號已存在")
+    return path
+
+
+def _anchor_reads(tools, reads):
+    # The session log spans questions. The initial attempt and repair share one turn.
+    if not tools.evidence_log:
+        return reads
+    _, receipts = current_turn(read_receipts(tools.evidence_log))
+    return [r for r in receipts if r.get("kind", "read") == "read"]
+
+
+def validate_answer(answer, tools, *, mode="chat"):
+    # Report missing additions with the other repairable planning errors below.
+    if not isinstance(answer, dict) or (answer.keys() | {"additions"}) != ANSWER_SCHEMA["properties"].keys():
         raise ValueError("模型回覆缺少必要欄位或包含未定義欄位")
     if answer["commit"] != tools.revision:
         raise ValueError("模型引用了不同的 commit")
     if not isinstance(answer["summary"], str) or sensitive(json.dumps(answer, ensure_ascii=False)):
         raise ValueError("模型輸出無效或包含疑似敏感內容")
     reads, commits = tools.session_evidence()
-    for key in ("summary", "claims", "candidates", "recommendations", "risks", "impact", "verification"):
-        for prefix in re.findall(r"commit:([0-9a-f]{7,64})(?![0-9a-f])", json.dumps(answer[key]).lower()):
+
+    def check_commits(value):
+        for prefix in re.findall(r"commit:([0-9a-f]{7,64})(?![0-9a-f])", json.dumps(value).lower()):
             if not any(commit.startswith(prefix) for commit in commits):
                 raise ValueError("模型引用了未查證的 commit")
 
-    def check_evidence(evidence, required=True):
+    for key in ("summary", "claims", "candidates", "recommendations", "risks", "impact", "verification"):
+        check_commits(answer[key])
+
+    def check_evidence(evidence, required=True, source_reads=reads):
         if not isinstance(evidence, list) or (required and not evidence):
             raise ValueError("具體結論缺少來源證據")
         for item in evidence:
             if (not isinstance(item, dict) or set(item) != {"path", "start", "end"}
                     or not isinstance(item["start"], int) or not isinstance(item["end"], int)
-                    or item["path"] not in tools.snapshot["files"] or item["start"] < 1 or item["end"] < item["start"]
+                    or not isinstance(item["path"], str) or item["path"] not in tools.snapshot["files"]
+                    or item["start"] < 1 or item["end"] < item["start"]
                     or item["end"] > tools.snapshot["files"][item["path"]]["line_count"]):
                 raise ValueError("模型引用了不存在的來源或行號")
             covered = item["start"] - 1
-            ranges = sorted((r["start"], r["end"]) for r in reads
+            ranges = sorted((r["start"], r["end"]) for r in source_reads
                             if r["commit"] == tools.revision and r["path"] == item["path"])
             for start, end in ranges:
                 if start > covered + 1:
@@ -103,6 +141,22 @@ def validate_answer(answer, tools):
                    for e in candidate["evidence"]):
             candidate_errors.append({'path': candidate['path'], 'symbol': candidate.get('symbol'),
                                      'reason': '修改候選缺少對應符號的來源證據'})
+    additions = answer.get("additions")
+    if not isinstance(additions, list):
+        candidate_errors.append({"reason": "建議新增欄位 additions 必須為陣列"})
+    elif additions:
+        anchor_reads = _anchor_reads(tools, reads)
+        for item in additions:
+            if not isinstance(item, dict):
+                candidate_errors.append({"reason": "建議新增項目必須為物件"})
+                continue
+            try:
+                # Store the normalized path so the published plan matches indexed paths.
+                item["path"] = _check_addition(item, tools, mode)
+                check_commits(item)
+                check_evidence(item["anchors"], source_reads=anchor_reads)
+            except ValueError as error:
+                candidate_errors.append({"path": item.get("path"), "symbol": item.get("symbol"), "reason": str(error)})
     for feature in answer["features"]:
         if not isinstance(feature.get("name"), str) or not isinstance(feature.get("description"), str):
             raise ValueError("無效的功能描述")

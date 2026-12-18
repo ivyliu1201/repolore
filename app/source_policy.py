@@ -65,6 +65,8 @@ class ExclusionPolicy:
     def evidence_excluded(self, answer):
         if answer.get("evidence_excluded") or any(self.path_category(span["path"]) for span in answer.get("evidence", [])):
             return True
+        if any(self.path_category(span["path"]) for item in answer.get("additions", []) for span in item["anchors"]):
+            return True
         return any(self.evidence_excluded(item) for group in ("claims", "candidates", "features")
                    for item in answer.get(group, []))
 

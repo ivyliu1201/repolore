@@ -19,7 +19,7 @@ class Backend:
         evidence = [{"path": "hello.py", "start": 1, "end": 2}]
         return {"commit": tools.revision, "summary": "Greeting module.",
                 "claims": [{"text": "Returns hello.", "status": "Verified", "evidence": evidence}],
-                "candidates": [], "impact": [], "recommendations": [], "risks": [], "verification": [],
+                "candidates": [], "additions": [], "impact": [], "recommendations": [], "risks": [], "verification": [],
                 "features": [{"name": "Greeting", "description": "Produce a greeting", "evidence": evidence}]}
 
 
@@ -165,6 +165,23 @@ def test_question_cli_uses_evidence(repository, cli):
     assert result["coverage"]["semantic_state"] == "pending"
     assert result["sent"]["chars"] == len("def hello():\n    return 'hi'")
     assert [mode for mode, _ in backend.calls] == ["chat", "chat"]
+
+
+def test_ask_outputs_proposed_file_and_read_anchor(cli, monkeypatch):
+    invoke, _, backend = cli
+    run = backend.run
+
+    def propose(mode, question, tools):
+        answer = run(mode, question, tools)
+        answer["additions"] = [dict(path="test_hello.py", symbol="", reason="測試問候語",
+                                    anchors=answer["claims"][0]["evidence"])]
+        return answer
+
+    monkeypatch.setattr(backend, "run", propose)
+    result = invoke("ask", "新增問候語測試", "--accept-sending")
+    assert result["additions"] == [dict(path="test_hello.py", symbol="", reason="測試問候語",
+                                        anchors=[dict(path="hello.py", start=1, end=2)])]
+    assert result["recommendations"] == []
 
 
 def test_ask_repairs_invalid_candidate_once(cli, monkeypatch):

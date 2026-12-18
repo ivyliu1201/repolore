@@ -51,7 +51,12 @@ class UIBackend(Backend):
                                          'evidence': [{'path': path, 'start': 1, 'end': 2}]} for path, reason in
                                         [('service.py', '調整狀態處理邏輯。'), ('test_service.py', '更新輸出契約測試。'), ('README.md', '同步功能文件與範例。')]]
                 answer['impact'] = ['檢查 caller 與共用處理、入口及資料依賴；不刪除歷史資料。']
-                answer['recommendations'] = ['先調整 service.py 的行為。', '更新 test_service.py 的回歸案例。', '更新 README.md；若需要遷移指南，建議新增 docs/migration.md。']
+                answer['additions'] = [
+                    dict(path='docs/migration.md', symbol='', reason='從專案說明連到遷移指南。',
+                         anchors=[dict(path='README.md', start=1, end=1)]),
+                    dict(path='service.py', symbol='format_status', reason='集中處理狀態格式。',
+                         anchors=[dict(path='service.py', start=1, end=2)])]
+                answer['recommendations'] = ['先調整 service.py 的行為。', '更新 test_service.py 的回歸案例。', '更新 README.md。']
                 answer['verification'] = ['執行測試並確認輸出與呼叫端相容。']
         if mode == 'overview':
             tools.read_source('README.md', 1, 5)
