@@ -40,6 +40,7 @@ class ProjectCatalog:
     def __init__(self, repository, database):
         self.repository = repository
         self.database = database
+        self.last_parsed_files = 0
         self.overview_path = self.database.with_suffix('.overview.json')
         self.overview = json.loads(self.overview_path.read_text(encoding='utf-8')) if self.overview_path.exists() else None
         if self.overview:
@@ -117,6 +118,8 @@ class ProjectCatalog:
                           for path, data in snapshot['files'].items()]}
 
     def refresh(self, current, timings, *, retry_parser=False):
+        # Snapshot coverage records the original parse, even when this refresh reuses it.
+        self.last_parsed_files = 0
         if not current['needs_index'] and not retry_parser:
             return current
         revision = current['head']
@@ -125,8 +128,9 @@ class ProjectCatalog:
         try:
             with timings.measure('index', commit=revision):
                 # The indexer selects a cached snapshot when its parser and exclusions match.
-                index_repository(self.repository.root, self.database, revision, retry=retry_parser is True)
+                indexed = index_repository(self.repository.root, self.database, revision, retry=retry_parser is True)
             self.reconcile()
+            self.last_parsed_files = indexed['parsed_files']
         except Exception:
             if previous:
                 with Storage(self.database) as store:

@@ -54,7 +54,7 @@ def run():
         def command(mode, question=None):
             print("Running multilingual CLI:", mode, flush=True)
             result = subprocess.run([sys.executable, "-m", "app.main", mode, str(repo),
-                                     *([question] if question else []), "--database", str(database)],
+                                     *([question] if question else []), "--database", str(database), "--accept-sending"],
                                     env=env, capture_output=True, text=True, encoding="utf-8", timeout=210)
             assert result.returncode == 0, result.stderr
             return json.loads(result.stdout)
@@ -85,14 +85,16 @@ class BatchControllerTest {
         git("add", "src/BatchController.java")
 
         indexed = command("index")
-        assert indexed["state"] == indexed["semantic_state"] == "complete"
+        assert indexed["state"] == "complete" and indexed["map"]["status"] == "missing"
         assert {"Java", "Vue 3", "TypeScript"} <= set(indexed["languages"])
-        assert indexed["understanding"]["features"]
-        check(indexed["understanding"], first)
-        explanation = command("explain", "請說明 Vue 按鈕到 HTTP 請求，以及 Spring 路由到方法的流程，引用原始碼並區分靜態事實與推論。")
+        mapped = command("map")
+        assert mapped["commit"] == first and mapped["map"]["status"] == "current"
+        assert mapped["features"] and all(f["evidence"] for f in mapped["features"])
+        assert "UNCOMMITTED_SENTINEL" not in json.dumps(mapped)
+        explanation = command("ask", "請說明 Vue 按鈕到 HTTP 請求，以及 Spring 路由到方法的流程，引用原始碼並區分靜態事實與推論。")
         check(explanation, first)
         assert {"src/Batch.vue", "src/api.ts", "src/BatchController.java"} <= {e["path"] for e in explanation["evidence"]}
-        analysis = command("analyze", "批次狀態回應要新增 failureReason 並在 Vue 頁面顯示，請找出 Java、TypeScript 與 Vue 的候選修改位置和測試。")
+        analysis = command("ask", "批次狀態回應要新增 failureReason 並在 Vue 頁面顯示，請找出 Java、TypeScript 與 Vue 的候選修改位置和測試。")
         check(analysis, first)
         assert {"src/BatchStatus.java", "src/Batch.vue", "src/types.ts"} <= {c["path"] for c in analysis["candidates"]}
         assert analysis["verification"]
@@ -101,7 +103,7 @@ class BatchControllerTest {
         git("mv", "src/api.ts", "src/http.ts")
         write("src/Batch.vue", VUE.replace("'./api'", "'./http'"))
         second = commit()
-        updated = command("explain", "目前 Spring 回傳的狀態值與 Vue 匯入的請求檔案是什麼？請在摘要寫出原始值與路徑，並引用來源。")
+        updated = command("ask", "目前 Spring 回傳的狀態值與 Vue 匯入的請求檔案是什麼？請在摘要寫出原始值與路徑，並引用來源。")
         check(updated, second)
         assert "finished" in updated["summary"] and "http" in updated["summary"]
         assert updated["coverage"]["parsed_files"] == 3

@@ -4,6 +4,7 @@ from copy import deepcopy
 import pytest
 
 from app.agent.session import AgentSession, SendingNotConfirmed
+from app.agent.prompt_loader import PROMPT_ROOT, load_prompt
 from app.indexer import index_repository
 from app.storage import Storage
 
@@ -18,10 +19,29 @@ def test_session_requires_confirmation_before_backend(repository):
     index_repository(repo, database)
     backend = Backend()
     with closing(AgentSession(repo, database, backend)) as session:
-        for mode in ('chat', 'analyze', 'overview', 'explain'):
+        for mode in ('chat', 'overview', 'explain'):
             with pytest.raises(SendingNotConfirmed):
                 session.ask(mode, 'Explain')
+        with pytest.raises(ValueError, match='Unknown question mode'):
+            session.ask('analyze', '增加功能')
     assert backend.calls == []
+
+
+def test_engineering_prompts_and_change_planning():
+    for key in ('index-cli', 'overview-cli'):
+        with pytest.raises(KeyError):
+            load_prompt(key)
+    prompts = '\n'.join(path.read_text(encoding='utf-8') for path in PROMPT_ROOT.rglob('*.md'))
+    for removed in ('日常用語', '剛接觸專案', '不用 API、Worker', '避免以 Worker', '白話提醒', 'analyze'):
+        assert removed not in prompts
+    system = load_prompt('system')
+    for required in ('接手專案的工程師', '流程／', '技術細節／', '技術棧／', '生效條件／',
+                     'Verified：來源直接支持的程式事實', 'Inferred：', 'Unresolved：證據不足',
+                     '**這個方法是什麼**', '**資料輸入**', '**資料輸出**', '**處理流程**',
+                     '只命中關鍵字不足以成為候選', '建議新增', 'candidates.symbol'):
+        assert required in system
+    for field in ('summary', 'candidates', 'recommendations', 'impact', 'risks', 'verification'):
+        assert f'| {field} |' in system
 
 
 def test_sent_includes_repair_but_not_previous_question(repository):
@@ -66,7 +86,7 @@ def test_disclosure_failure_does_not_mask_backend_error(repository, monkeypatch)
 
     with closing(AgentSession(repo, database, FailingBackend())) as session:
         with pytest.raises(RuntimeError, match='backend failed'):
-            session.ask('analyze', 'Question')
+            session.ask('chat', 'Question')
         with Storage(database) as store:
             row = store.connection.execute('SELECT action, tool FROM disclosures').fetchone()
             assert tuple(row) == ('ask', 'list_files')
@@ -324,7 +344,7 @@ def test_candidate_must_cite_its_actual_symbol(repository):
     session = AgentSession(repo, database, WrongEvidence())
     try:
         with pytest.raises(ValueError, match="候選.*證據"):
-            session.ask("analyze", "Change behavior")
+            session.ask("chat", "Change behavior")
     finally:
         session.close()
 
@@ -344,10 +364,10 @@ def test_proposed_new_path_is_only_a_recommendation(repository, as_candidate):
     try:
         if as_candidate:
             with pytest.raises(ValueError, match='候選檔案不存在'):
-                session.ask('analyze', '增加功能')
+                session.ask('chat', '增加功能')
             assert len(session.backend.calls) == 2
         else:
-            assert session.ask('analyze', '增加功能')['recommendations']
+            assert session.ask('chat', '增加功能')['recommendations']
     finally:
         session.close()
 

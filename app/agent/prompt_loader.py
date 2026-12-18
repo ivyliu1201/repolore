@@ -4,8 +4,6 @@ from pathlib import Path
 PROMPT_ROOT = Path(__file__).resolve().parents[2] / 'prompts'
 PROMPTS = {
     'system': 'system.md',
-    'index-cli': 'tasks/index-cli.md',
-    'overview-cli': 'tasks/overview-cli.md',
     'overview-web': 'tasks/overview-web.md',
     'map-update': 'tasks/map-update.md',
     'explain-node': 'tasks/explain-node.md',
