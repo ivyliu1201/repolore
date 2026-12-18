@@ -2,9 +2,11 @@
 from functools import partial
 import json
 
+from app.agent.disclosure import sent_items
 from app.agent.prompt_loader import load_prompt
-from app.agent.session import SendingNotConfirmed
-from app.feature_map import OVERVIEW_READING_VERSION, changed_features, evidence_sources, map_status, needs_reading_update
+from app.agent.session import SendingNotConfirmed, answer_result
+from app.feature_map import (OVERVIEW_READING_VERSION, changed_features, map_status, merge_update,
+                             new_entries, with_map_metadata)
 from app.graph import add_features
 from app.indexer import index_repository, snapshot_current, status_summary
 from app.source_policy import ExclusionPolicy
@@ -40,10 +42,22 @@ class ProjectCatalog:
         self.database = database
         self.overview_path = self.database.with_suffix('.overview.json')
         self.overview = json.loads(self.overview_path.read_text(encoding='utf-8')) if self.overview_path.exists() else None
-        if self.overview and 'sources' not in self.overview:
-            with Storage(self.database) as store:
-                original = store.snapshot(str(self.repository.root), self.overview['commit'])
-            self.overview['sources'] = evidence_sources(self.overview, original) if original else {}
+        if self.overview:
+            original = None
+            if ('entries' not in self.overview or 'claim_sources' not in self.overview
+                    or any('sources' not in feature for feature in self.overview['features'])):
+                with Storage(self.database) as store:
+                    original = store.snapshot(str(self.repository.root), self.overview['commit'])
+            self.overview = with_map_metadata(self.overview, original)
+
+    @staticmethod
+    def _project(overview, snapshot, policy):
+        features = [feature for feature in overview['features'] if not policy.evidence_excluded(feature)]
+        add_features(snapshot, features, changed=changed_features(overview, snapshot),
+                     evidence_commit=overview['commit'])
+        if overview['commit'] == snapshot['commit']:
+            # Older versions let a failed question overwrite a successful overview.
+            snapshot['semantic_state'] = 'complete'
 
     def reconcile(self):
         """Project the published map onto the selected snapshot without running the model."""
@@ -55,16 +69,9 @@ class ProjectCatalog:
             policy = ExclusionPolicy(store.exclusions(root))
             if not policy.matches_snapshot(saved):
                 return
-            previous_catalog = (saved['nodes'], saved['edges'])
-            same_commit = self.overview['commit'] == saved['commit']
-            features = [feature for feature in self.overview['features'] if not policy.evidence_excluded(feature)]
-            add_features(saved, features, changed=() if same_commit else changed_features(self.overview, saved),
-                         evidence_commit=self.overview['commit'])
-            repair = same_commit and saved['semantic_state'] != 'complete'
-            if repair:
-                # Older versions let a failed question overwrite a successful overview.
-                saved['semantic_state'] = 'complete'
-            if repair or previous_catalog != (saved['nodes'], saved['edges']):
+            previous = (saved['nodes'], saved['edges'], saved['semantic_state'])
+            self._project(self.overview, saved, policy)
+            if previous != (saved['nodes'], saved['edges'], saved['semantic_state']):
                 store.save(saved, select=False)
 
     def update_exclusions(self, patterns):
@@ -133,20 +140,42 @@ class ProjectCatalog:
         if not rebuild and current['map']['status'] == 'current':
             return current
         revision = current['commit']
-        prompt, check = self._map_request(revision, rebuild, ExclusionPolicy(current['exclusions']))
         with Storage(self.database) as store:
             snapshot = store.snapshot(str(self.repository.root), revision)
+        policy = ExclusionPolicy(current['exclusions'])
+        affected = set(current['map']['changed_features'])
+        existing = None if rebuild else self.overview
+        entries = new_entries(existing, snapshot) if existing else []
+        check = None
+        incremental = False
+        if not existing:
+            prompt = load_prompt('overview-web')
+        elif affected or entries:
+            incremental = True
+            prompt = self._update_prompt(affected, entries, policy)
+        elif existing['commit'] != revision:
+            incremental = True
+            prompt = None
+        else:
+            prompt, check = self._reading_request(policy)
         try:
-            with general_session() as session:
-                answer = session.ask('overview', prompt, revision=revision, check_overview=check,
-                                     model=model, reasoning_effort=reasoning_effort)
-                answer.update(model=session.model, reasoning_effort=session.reasoning_effort,
-                              product_reading_version=OVERVIEW_READING_VERSION,
-                              sources=evidence_sources(answer, snapshot))
-            pending = self.overview_path.with_suffix('.pending.json')
-            pending.write_text(json.dumps(answer, ensure_ascii=False), encoding='utf-8')
-            pending.replace(self.overview_path)
-            self.overview = answer
+            if prompt is None:
+                answer = dict(features=[], claims=[], candidates=[], request='', sent=sent_items([]))
+            else:
+                with general_session() as session:
+                    answer = session.ask('overview', prompt, revision=revision, check_overview=check,
+                                         model=model, reasoning_effort=reasoning_effort)
+                    answer.update(model=session.model, reasoning_effort=session.reasoning_effort)
+            if incremental:
+                merged = merge_update(self.overview, answer, affected, snapshot)
+                # Derive coverage and citations from the merged map without changing the rollback snapshot.
+                projection = dict(snapshot)
+                self._project(merged, projection, policy)
+                answer = answer_result(merged, merged['request'], projection)
+            else:
+                answer = with_map_metadata(answer, snapshot)
+                answer['product_reading_version'] = OVERVIEW_READING_VERSION
+            self._publish(answer, incremental)
         except Exception:
             # AgentSession writes the graph before the overview file is published.
             if not self.overview:
@@ -156,10 +185,43 @@ class ProjectCatalog:
             raise
         return self.state()
 
-    def _map_request(self, revision, rebuild, policy):
+    def _replace_overview(self, content):
+        pending = self.overview_path.with_suffix('.pending.json')
+        try:
+            pending.write_bytes(content)
+            pending.replace(self.overview_path)
+        finally:
+            pending.unlink(missing_ok=True)
+
+    def _publish(self, answer, incremental):
+        previous = self.overview
+        original = self.overview_path.read_bytes() if incremental else None
+        self._replace_overview(json.dumps(answer, ensure_ascii=False).encode('utf-8'))
+        self.overview = answer
+        if incremental:
+            try:
+                self.reconcile()
+            except Exception:
+                self.overview = previous
+                self._replace_overview(original)
+                raise
+
+    def _update_prompt(self, affected, entries, policy):
+        changes = dict(affected_features=[], new_entries=entries, retained_names=[])
+        for feature in self.overview['features']:
+            if policy.evidence_excluded(feature):
+                continue
+            if feature['name'] in affected:
+                paths = list(dict.fromkeys(span['path'] for span in feature['evidence']))
+                changes['affected_features'].append(dict(name=feature['name'], description=feature['description'],
+                                                         evidence_paths=paths))
+            else:
+                changes['retained_names'].append(feature['name'])
+        return load_prompt('map-update', changes=json.dumps(changes, ensure_ascii=False))
+
+    def _reading_request(self, policy):
         prompt = load_prompt('overview-web')
-        if (rebuild or not self.overview or self.overview['commit'] != revision
-                or not needs_reading_update(self.overview) or policy.evidence_excluded(self.overview)):
+        if policy.evidence_excluded(self.overview):
             return prompt, None
         original = self.overview['features']
         reference = {key: self.overview[key] for key in ('commit', 'summary', 'claims', 'risks') if key in self.overview}

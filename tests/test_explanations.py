@@ -198,12 +198,13 @@ def test_reuse_revalidates_current_commit_and_invalidates_changed_source(reposit
             assert answers[target]['model'] == backend.model
             assert answers[target]['reasoning_effort'] == backend.reasoning_effort
             assert answers[target]['provenance'] == 'revalidated'
-        assert len(backend.calls) == before + 1
+        assert len(backend.calls) == before
         repository[2]('service.py', "def batch_status():\n    return 'changed'\n")
         third = repository[3]()
         project.dispatch({'action': 'index'})
         project.dispatch({'action': 'map'})
         result = project.load_explanations(third)
+        assert [(mode, revision) for mode, _, revision in backend.calls[before:]] == [('overview', third)]
         assert target in result['pending'] and all(item['node'] != target for item in result['answers'])
         assert (first, target) in project.explanations
 

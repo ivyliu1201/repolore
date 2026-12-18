@@ -116,6 +116,11 @@ def related(snapshot, node_id, direction="both", depth=1):
     return {"nodes": [known[n] for n in sorted(visited) if n in known], "edges": selected, "truncated": False}
 
 
+def overlaps_evidence(node, evidence):
+    return any(node['path'] == span['path'] and node['line'] <= span['end']
+               and node['end_line'] >= span['start'] for span in evidence)
+
+
 def add_features(snapshot, features, *, changed=(), evidence_commit=None):
     """Replace the overview catalog; responsibility plus source identifies duplicates."""
     old_ids = {n['id'] for n in snapshot['nodes'] if n['type'] == 'Feature'}
@@ -138,11 +143,10 @@ def add_features(snapshot, features, *, changed=(), evidence_commit=None):
         snapshot["edges"] = [e for e in snapshot["edges"] if e["target"] != entity["id"]]
         snapshot["nodes"].append(entity)
         if feature['name'] in changed:
-            entity.update(implementation_changed=True, evidence_commit=evidence_commit)
+            entity.update(implementation_changed=True, evidence_commit=feature.get('verified_commit', evidence_commit))
             continue
         targets = [n for n in snapshot["nodes"] if n["type"] in {"Symbol", "API", "DataModel", "Test"}
-                   and any(n["path"] == e["path"] and n["line"] <= e["end"] and n["end_line"] >= e["start"]
-                           for e in feature["evidence"])]
+                   and overlaps_evidence(n, feature["evidence"])]
         for target in targets:
             snapshot["edges"].append({"source": target["id"], "target": entity["id"], "type": "IMPLEMENTS",
                                       "path": target["path"], "line": target["line"], "status": "Inferred",
