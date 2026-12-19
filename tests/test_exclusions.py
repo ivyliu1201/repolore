@@ -266,11 +266,11 @@ def test_http_exclusions_origin_headers_limits_and_project_state(repository):
                 pool.submit(server.handle_request)
                 data = json.dumps({'patterns': patterns}).encode()
                 request = Request(base + '/api/exclusions', data=data, headers={
-                    'Content-Type': 'application/json', 'X-PUA-Request': '1', 'Origin': base, **headers})
+                    'Content-Type': 'application/json', 'X-RepoLore-Request': '1', 'Origin': base, **headers})
                 with urlopen(request, timeout=10) as response:
                     return json.load(response)['project']
 
-            for headers in ({'Origin': 'http://other.example'}, {'X-PUA-Request': '0'}):
+            for headers in ({'Origin': 'http://other.example'}, {'X-RepoLore-Request': '0'}):
                 with pytest.raises(HTTPError) as error:
                     post([], **headers)
                 assert error.value.code == 403

@@ -12,7 +12,7 @@ import tempfile
 
 
 def run(questions_only=False):
-    with tempfile.TemporaryDirectory(prefix="pua-live-acceptance-") as directory:
+    with tempfile.TemporaryDirectory(prefix="repolore-live-acceptance-") as directory:
         root = Path(directory)
         repo = root / "repo"
         repo.mkdir()

@@ -160,20 +160,20 @@ class WorkerProcess:
 
 
 class DockerProject(WorkerProcess):
-    start_error = 'Docker 後端無法啟動，請確認 Docker 已啟動且 pua-mvp:local 映像已建置'
+    start_error = 'Docker 後端無法啟動，請確認 Docker 已啟動且 repolore:local 映像已建置'
 
     def __init__(self, repository, *, volume=None):
         self.root = Path(repository).resolve()
         digest = hashlib.sha256(os.path.normcase(str(self.root)).encode('utf-8')).hexdigest()[:24]
-        self.volume = volume or 'pua-web-' + digest
-        self.name = 'pua-web-session-' + uuid.uuid4().hex[:12]
+        self.volume = volume or 'repolore-web-' + digest
+        self.name = 'repolore-web-session-' + uuid.uuid4().hex[:12]
         model = resolve_model()
         command = ['docker', 'run', '--rm', '-i', '--name', self.name, '--read-only', '--tmpfs', '/tmp',
-                   *(['--env', 'PUA_MODEL=' + model] if model else []),
+                   *(['--env', 'REPOLORE_MODEL=' + model] if model else []),
                    '--mount', mount('type=bind', f'source={self.root}', 'target=/repository', 'readonly'),
                    '--mount', mount('type=volume', f'source={self.volume}', 'target=/data'),
-                   '--mount', 'type=volume,source=pua-codex,target=/home/agent/.codex',
-                   '--entrypoint', 'python', 'pua-mvp:local', '-m', 'app.web_worker', '/repository']
+                   '--mount', 'type=volume,source=repolore-codex,target=/home/agent/.codex',
+                   '--entrypoint', 'python', 'repolore:local', '-m', 'app.web_worker', '/repository']
         expected = source_fingerprint(ROOT)
         try:
             self._start(command)
@@ -188,7 +188,7 @@ class DockerProject(WorkerProcess):
             # Docker run reserves 125–127 for failures starting the container or command.
             if result is None and self.process.poll() in (125, 126, 127):
                 raise RuntimeError(self.start_error)
-            raise RuntimeError('Docker 映像與目前程式不一致，請在專案根目錄執行 docker build -t pua-mvp:local . 後重新選擇專案')
+            raise RuntimeError('Docker 映像與目前程式不一致，請在專案根目錄執行 docker build -t repolore:local . 後重新選擇專案')
 
     def close(self):
         with self.close_lock:
@@ -212,7 +212,7 @@ class DockerProject(WorkerProcess):
     def read_saved_conversation(self):
         command = ['docker', 'run', '--rm', '--network', 'none', '--read-only',
                    '--mount', mount('type=volume', f'source={self.volume}', 'target=/data', 'readonly'),
-                   '--entrypoint', 'python', 'pua-mvp:local', '-m', 'app.web_worker', '/repository', '--conversation']
+                   '--entrypoint', 'python', 'repolore:local', '-m', 'app.web_worker', '/repository', '--conversation']
         result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8',
                                 creationflags=CREATE_FLAGS, timeout=30)
         if result.returncode:

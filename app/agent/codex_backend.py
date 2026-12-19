@@ -1,9 +1,8 @@
 """SDK process, thread lifecycle and bounded model calls."""
 import json
-import os
 from pathlib import Path
 import threading
-from app.settings import resolve_model
+from app.settings import env, resolve_model
 from .models import list_models, validate_effort
 from .schema import ANSWER_SCHEMA
 from .prompt_loader import INSTRUCTIONS
@@ -102,8 +101,8 @@ class CodexBackend:
                     with self._client_lock:
                         self._check_stop()
                         self.client = CodexClient(CodexConfig(cwd=self.cwd, config_overrides=overrides,
-                                                             codex_bin=os.environ.get('PUA_DESKTOP_CODEX_BIN'),
-                                                             client_name="project_understanding_agent"))
+                                                             codex_bin=env('DESKTOP_CODEX_BIN'),
+                                                             client_name="repolore"))
                         self.client.start()
                     self._check_stop()
                     self.client.initialize()
@@ -122,12 +121,12 @@ class CodexBackend:
                     catalog = self.client.request("mcpServerStatus/list", {"threadId": self.thread.id},
                                                   response_model=ListMcpServerStatusResponse)
                     enabled = [server for server in catalog.data if server.tools]
-                    foreign = {server.name for server in catalog.data} - {"pua"} - self.disabled_servers
+                    foreign = {server.name for server in catalog.data} - {"repolore"} - self.disabled_servers
                     if foreign and attempt == 0 and not catalog.next_cursor:
                         self.disabled_servers.update(foreign)
                         self.close()
                         continue
-                    if catalog.next_cursor or {server.name for server in enabled} != {"pua"}:
+                    if catalog.next_cursor or {server.name for server in enabled} != {"repolore"}:
                         raise RuntimeError("Codex 工具範圍不符合本專案限制；已停止分析")
                     break
                 if set(enabled[0].tools) != set(ENABLED_TOOLS):

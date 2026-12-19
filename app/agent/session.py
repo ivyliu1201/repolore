@@ -56,7 +56,7 @@ class AgentSession:
         self.thread_id = None
         self.on_thread = None
         self.on_model = None
-        self._temporary = tempfile.TemporaryDirectory(prefix="pua-session-")
+        self._temporary = tempfile.TemporaryDirectory(prefix="repolore-session-")
 
     def stop(self):
         with self._turn_lock:
@@ -104,7 +104,7 @@ class AgentSession:
         if self.backend is not None:
             self.backend.reset()
         self._temporary.cleanup()
-        self._temporary = tempfile.TemporaryDirectory(prefix="pua-session-")
+        self._temporary = tempfile.TemporaryDirectory(prefix="repolore-session-")
         if self.backend is not None and hasattr(self.backend, "cwd"):
             self.backend.cwd = self._temporary.name
 

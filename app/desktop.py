@@ -1,29 +1,31 @@
 """Portable Windows entry point. The standard app.web entry keeps its Docker transport."""
 import argparse
+from functools import partial
 import os
 from pathlib import Path
 import sys
 import webbrowser
 
 from app.agent.cli_runtime import prepare_desktop_cli
+from app.settings import prepare_data_dir
 from app.workspace.coordinator import Workspace
 from app.workspace.http import create_server
 
 
 def _open_workspace(url):
-    print('正在開啟 Agent 首頁…', flush=True)
+    print('正在開啟 RepoLore 首頁…', flush=True)
     try:
         opened = webbrowser.open(url)
     except (OSError, webbrowser.Error):
         opened = False
     if not opened:
-        print('請將下列網址貼到瀏覽器，即可開啟 Agent。', flush=True)
+        print('請將下列網址貼到瀏覽器，即可開啟 RepoLore。', flush=True)
     print(url, flush=True)
     print('使用期間請保留此視窗。按 Ctrl+C 可結束。', flush=True)
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Project Understanding Agent for Windows x64')
+    parser = argparse.ArgumentParser(description='RepoLore for Windows x64')
     parser.add_argument('--port', type=int, default=0)
     parser.add_argument('--project', type=Path, help='Open an existing committed Git repository')
     mode = parser.add_mutually_exclusive_group()
@@ -56,7 +58,10 @@ def main():
     from app.workspace.native import NativeProject
 
     prepare_desktop_cli(interactive=not args.no_browser)
-    workspace = Workspace(factory=NativeProject)
+    directory, warning = prepare_data_dir()
+    if warning:
+        print(warning, file=sys.stderr, flush=True)
+    workspace = Workspace(factory=partial(NativeProject, data_dir=directory))
     with create_server(args.port, workspace=workspace) as server:
         try:
             if project:
@@ -86,7 +91,7 @@ def run():
     try:
         main()
     except KeyboardInterrupt:
-        print('已取消啟動。準備好後可重新開啟 Agent。', file=sys.stderr, flush=True)
+        print('已取消啟動。準備好後可重新開啟 RepoLore。', file=sys.stderr, flush=True)
         return 130
     except (ValueError, RuntimeError, OSError) as error:
         print(str(error), file=sys.stderr, flush=True)

@@ -35,7 +35,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
-          path: artifacts/release/ProjectAgent-*
+          path: artifacts/release/RepoLore-*
           if-no-files-found: error
 
   release:
@@ -57,7 +57,7 @@ jobs:
             cat <<'INTRO'
           ## 安裝 Windows x64 版
 
-          先備妥 Codex CLI。展開下方指令，按程式碼右上角的複製按鈕，貼到 PowerShell 後按 Enter。若出現 Codex 登入頁，完成授權後就會開啟 Agent。
+          先備妥 Codex CLI。展開下方指令，按程式碼右上角的複製按鈕，貼到 PowerShell 後按 Enter。若出現 Codex 登入頁，完成授權後就會開啟 RepoLore。
 
           <details><summary>顯示 PowerShell 安裝指令</summary>
 
@@ -69,7 +69,7 @@ jobs:
 
           </details>
 
-          下次雙擊桌面的「Project Understanding Agent」即可開啟。要手動安裝，請下載本頁的 ZIP 並依包內 Quickstart.txt 操作。
+          下次雙擊桌面的「RepoLore」即可開啟。要手動安裝，請下載本頁的 ZIP 並依包內 Quickstart.txt 操作。
           END
           } > "$RUNNER_TEMP/windows-install.md"
           gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file "$RUNNER_TEMP/windows-install.md" --generate-notes

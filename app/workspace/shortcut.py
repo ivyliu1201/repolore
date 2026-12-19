@@ -8,8 +8,8 @@ from win32com.shell import shell
 import pythoncom
 
 
-TITLE = 'Project Understanding Agent'
-DESCRIPTION = 'Project Understanding Agent • 本機專案分析'
+TITLE = 'RepoLore'
+DESCRIPTION = 'RepoLore • 本機專案分析'
 ARGUMENTS = '-B -X utf8 -m app.desktop'
 
 

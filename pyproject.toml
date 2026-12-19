@@ -1,7 +1,7 @@
 [project]
-name = "project-understanding-agent"
-version = "0.1.0"
-description = "Commit-scoped project understanding with Python Codex SDK"
+name = "repolore"
+version = "0.2.0"
+description = "RepoLore commit analysis with Python Codex SDK"
 requires-python = ">=3.13"
 dependencies = [
   "openai-codex==0.167.1",

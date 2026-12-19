@@ -511,6 +511,7 @@ def test_sdk_disables_inherited_mcp_servers_before_model_turn(repository, monkey
     class Client:
         def __init__(self, config):
             self.config = tomllib.loads("\n".join(config.config_overrides))
+            assert config.client_name == 'repolore'
             configurations.append(self.config)
         def start(self): pass
         def initialize(self): pass
@@ -523,7 +524,7 @@ def test_sdk_disables_inherited_mcp_servers_before_model_turn(repository, monkey
                                        approval_policy=SimpleNamespace(root='never'), instruction_sources=[],
                                        model='synthetic-a',
                                        thread=SimpleNamespace(id="synthetic-thread"))
-            servers = [SimpleNamespace(name="pua", tools=dict.fromkeys(names))]
+            servers = [SimpleNamespace(name="repolore", tools=dict.fromkeys(names))]
             if self.config["mcp_servers"].get("foreign", {}).get("enabled", True):
                 servers.append(SimpleNamespace(name="foreign", tools={"unrestricted_read": {}}))
             return SimpleNamespace(data=servers, next_cursor=None)
@@ -539,8 +540,9 @@ def test_sdk_disables_inherited_mcp_servers_before_model_turn(repository, monkey
     try:
         backend.run("overview", "Introduce", source)
         assert len(configurations) == 2
+        assert set(configurations[0]["mcp_servers"]) == {"repolore"}
         assert configurations[-1]["mcp_servers"]["foreign"]["enabled"] is False
-        assert set(configurations[-1]["mcp_servers"]["pua"]["enabled_tools"]) == names
+        assert set(configurations[-1]["mcp_servers"]["repolore"]["enabled_tools"]) == names
         assert configurations[-1]["features"]["shell_tool"] is False
         assert turns == [1]
     finally:

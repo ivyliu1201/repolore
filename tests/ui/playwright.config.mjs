@@ -1,9 +1,9 @@
-import { defineConfig } from './runtime.mjs';
+import { defineConfig, env } from './runtime.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const projectRoot = fileURLToPath(new URL('../..', import.meta.url));
 const python = path.join(projectRoot, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
-const output = path.resolve('artifacts/frontend', process.env.PUA_UI_RUN || 'run');
+const output = path.resolve('artifacts/frontend', env('UI_RUN') || 'run');
 export default defineConfig({
   testDir: '.', testMatch: 'frontend.spec.mjs', timeout: 120000, workers: 1, retries: 0,
   globalTeardown: './teardown.mjs',

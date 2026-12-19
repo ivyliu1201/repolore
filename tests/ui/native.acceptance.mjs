@@ -1,11 +1,11 @@
 // Actual UI and Docker SDK; the server provides native or explicitly controlled selection.
 // No HTTP route overrides or synthetic input events.
-import { chromium, expect } from './runtime.mjs';
+import { chromium, expect, env } from './runtime.mjs';
 import { ensureCurrentMap, generateIfMissing, openFeatureReading, projectAction, selectModel } from './helpers.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const output = path.resolve('artifacts/frontend', process.env.PUA_UI_RUN || 'clean-native');
+const output = path.resolve('artifacts/frontend', env('UI_RUN') || 'clean-native');
 await mkdir(output, { recursive: true });
 const fixture = JSON.parse(await readFile(path.join(output, 'fixture.json'), 'utf8'));
 const reading = process.argv.includes('--reading');
@@ -13,7 +13,7 @@ const usage = process.argv.includes('--usage');
 const restore = process.argv.includes('--restore-conversation'), ime = process.argv.includes('--ime'), layout = process.argv.includes('--layout');
 const browser = await chromium.launch({ headless: false, slowMo: 650, args: ['--start-maximized'] });
 // Manual input follows the real window; fixed emulation can extend beyond its visible content area.
-const page = await browser.newPage({ baseURL: process.env.PUA_WEB_URL || 'http://127.0.0.1:8766', viewport: null });
+const page = await browser.newPage({ baseURL: env('WEB_URL') || 'http://127.0.0.1:8766', viewport: null });
 const errors = []; page.on('pageerror', error => errors.push(error.message));
 const loads = [], requests = [];
 if (usage) {

@@ -117,7 +117,7 @@ def test_stopped_native_worker_reads_saved_messages_without_changing_pending(rep
     repo, _, write, commit, _ = repository
     write('service.py', 'value = 1\n')
     revision = commit()
-    monkeypatch.setenv('PUA_DATA_DIR', str(tmp_path))
+    monkeypatch.setenv('REPOLORE_DATA_DIR', str(tmp_path))
     with closing(NativeProject(repo)) as worker:
         worker.dispatch({'action': 'project'})
         conversation = worker.read_conversation({})['conversation']

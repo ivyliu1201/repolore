@@ -122,7 +122,7 @@ def test_sdk_default_reloads_thread_configuration_after_explicit_effort(tmp_path
                 return NS(sandbox=NS(root=NS(type='readOnly')), approval_policy=NS(root='never'),
                           instruction_sources=[], thread=NS(id='same-thread'), model='a',
                           reasoning_effort='high' if method == 'thread/resume' else 'low')
-            return NS(data=[NS(name='pua', tools=dict.fromkeys(['index_status', 'list_files',
+            return NS(data=[NS(name='repolore', tools=dict.fromkeys(['index_status', 'list_files',
                 'search_symbols', 'read_source', 'search_source', 'dependencies', 'blame', 'commit_info']))], next_cursor=None)
 
     class Thread:
@@ -169,7 +169,7 @@ def test_resumed_thread_default_uses_fresh_environment_not_persisted_effort(tmp_
                 return NS(sandbox=NS(root=NS(type='readOnly')), approval_policy=NS(root='never'), instruction_sources=[],
                           thread=NS(id='baseline' if probe else 'saved-thread'), model='a',
                           reasoning_effort=environment if probe else 'high')
-            return NS(data=[NS(name='pua', tools=dict.fromkeys(['index_status', 'list_files',
+            return NS(data=[NS(name='repolore', tools=dict.fromkeys(['index_status', 'list_files',
                 'search_symbols', 'read_source', 'search_source', 'dependencies', 'blame', 'commit_info']))], next_cursor=None)
 
     class Thread:

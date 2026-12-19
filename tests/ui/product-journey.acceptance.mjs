@@ -1,10 +1,10 @@
 // Real committed repository, HTTP, Docker and model. Only the OS picker is fixed by the server.
-import { chromium, expect } from './runtime.mjs';
+import { chromium, expect, env } from './runtime.mjs';
 import { ensureCurrentMap, generateIfMissing, openFeatureReading, projectAction } from './helpers.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-const output = path.resolve(process.env.PUA_OUTPUT || 'artifacts/productization/live');
-const baseline = process.env.PUA_BASELINE === '1';
+const output = path.resolve(env('OUTPUT') || 'artifacts/productization/live');
+const baseline = env('BASELINE') === '1';
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ headless: false });
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
@@ -39,7 +39,7 @@ page.on('response', response => {
     await save('events.json', events);
   }).catch(error => errors.push(String(error))));
 });
-const batch = process.env.PUA_SCENARIO === 'batch';
+const batch = env('SCENARIO') === 'batch';
 const questionSet = batch ? [
   '我剛接手這個專案，這個系統在做什麼？建議先從哪個功能開始看？',
   '使用者按下確認上傳後，實際由哪個方法處理？檔案真的會送到伺服器嗎？請完整說明從上傳到保存及完成回饋，包含 batches.js 到 persistence.js。',
@@ -58,15 +58,15 @@ const questionSet = batch ? [
   '如果要調整 AI 記帳的確認流程，需要先檢查哪些部分？',
   '那請只給我三個最重要的步驟。',
 ];
-const questionIndexes = process.env.PUA_QUESTION_INDEXES
-  ? process.env.PUA_QUESTION_INDEXES.split(',').map(Number) : questionSet.map((_, index) => index);
+const indexes = env('QUESTION_INDEXES');
+const questionIndexes = indexes ? indexes.split(',').map(Number) : questionSet.map((_, index) => index);
 for (const index of questionIndexes) {
   if (!Number.isInteger(index) || !questionSet[index]) throw new Error('Invalid question index: ' + index);
 }
 const questions = questionIndexes.map(index => questionSet[index]);
 findings.question_indexes = questionIndexes;
 try {
-  await page.goto(process.env.PUA_WEB_URL || 'http://127.0.0.1:8771');
+  await page.goto(env('WEB_URL') || 'http://127.0.0.1:8771');
   started = performance.now();
   await expect(page.locator('#folderButton:visible, #mapButton:visible')).toBeVisible({ timeout: 300000 });
   if (await page.locator('#emptyPage').isVisible()) await page.locator('#folderButton').click();
@@ -107,7 +107,7 @@ try {
   await expect(page.locator('#questionContext')).toContainText(feature.name);
   await page.locator('#questionContext').click();
   await expect(page.locator('#questionContext')).toBeHidden();
-  if (process.env.PUA_FRESH_CONVERSATION === '1') {
+  if (env('FRESH_CONVERSATION') === '1') {
     await page.locator('#newConversation').click();
     await expect(page.locator('.user-question')).toHaveCount(0);
     await expect(page.locator('.send-button')).toBeEnabled();
@@ -264,7 +264,7 @@ try {
   await page.locator('[data-screen="question"]').click();
   await expect(page.locator('.user-question')).toHaveCount(questions.length);
   expect(events.filter(e => e.action === 'explain' && e.phase === 'request')).toHaveLength(explained);
-  if (process.env.PUA_NEW_CONVERSATION === '1') {
+  if (env('NEW_CONVERSATION') === '1') {
     await page.locator('#newConversation').click();
     await expect(page.locator('.question-welcome')).toBeVisible();
     expect((await (await page.request.get(new URL('/api/project', page.url()).href)).json()).project.commit).toBe(initial.commit);

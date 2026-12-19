@@ -361,7 +361,7 @@ function saveReadingPosition() {
   if (!state.project || state.switching) return;
   const source = state.source && Object.fromEntries(['path', 'commit', 'start', 'anchor', 'end', 'raw', 'wrapped', 'returnScreen'].map(key => [key, state.source[key]]));
   try {
-    sessionStorage.setItem('pua-reading', JSON.stringify({ path: state.project.path, commit: state.project.commit,
+    sessionStorage.setItem('repolore-reading', JSON.stringify({ path: state.project.path, commit: state.project.commit,
       screen: state.screen, selected: state.selected, feature: state.feature, context: state.context,
       structureOpen: state.structureOpen, mapScrollTop: $('#mapPage').scrollTop,
       panelOpen: state.detailOpen, detailScroll: $('.detail-body').scrollTop, draft: $('#questionInput').value,
@@ -370,7 +370,7 @@ function saveReadingPosition() {
 }
 async function restoreReadingPosition() {
   let saved;
-  try { saved = JSON.parse(sessionStorage.getItem('pua-reading')); } catch { return; }
+  try { saved = JSON.parse(sessionStorage.getItem('repolore-reading')); } catch { return; }
   if (!saved || saved.path !== state.project?.path) return;
   if (saved.commit !== state.project.commit) { notify('專案版本已改變，已返回目前版本總覽'); return; }
   for (const key of ['selected', 'feature', 'context']) state[key] = state.nodes.has(saved[key]) ? saved[key] : null;

@@ -31,7 +31,7 @@ def test_desktop_login_context_keeps_personal_configuration(tmp_path, monkeypatc
     instructions.write_text('User preferences', encoding='utf-8')
     cli_runtime.prepare_desktop_cli(interactive=False)
     assert calls == [([str(codex), 'login', 'status'], str(home)) for home in
-                     (personal, local / 'ProjectUnderstandingAgent/codex')]
+                     (personal, local / 'RepoLore/codex')]
     assert instructions.read_text(encoding='utf-8') == 'User preferences'
 
 
@@ -46,7 +46,7 @@ def test_first_login_continues_in_same_context(tmp_path, monkeypatch, capsys, de
         (personal / 'AGENTS.override.md').write_text('Personal instructions', encoding='utf-8')
     monkeypatch.setenv('CODEX_HOME', str(personal))
     monkeypatch.setenv('LOCALAPPDATA', str(local))
-    monkeypatch.setenv('PUA_DESKTOP_CODEX_BIN', '')
+    monkeypatch.setenv('REPOLORE_DESKTOP_CODEX_BIN', '')
     binary = tmp_path / 'codex.exe'
     monkeypatch.setattr(cli_runtime, 'windows_codex', lambda: binary)
     calls = []
@@ -59,7 +59,7 @@ def test_first_login_continues_in_same_context(tmp_path, monkeypatch, capsys, de
     monkeypatch.setattr(cli_runtime.subprocess, 'run', run)
     cli_runtime.prepare_desktop_cli(interactive=True)
     cli_runtime.prepare_desktop_cli(interactive=True)
-    expected = str(local / 'ProjectUnderstandingAgent/codex') if dedicated else str(personal)
+    expected = str(local / 'RepoLore/codex') if dedicated else str(personal)
     assert calls == [(args, expected) for args in (['login', 'status'], ['login'],
                                                    ['login', 'status'], ['login', 'status'])]
     output = capsys.readouterr().out
@@ -71,7 +71,7 @@ def test_login_timeout_explains_next_action(tmp_path, monkeypatch):
     import app.agent.cli_runtime as cli_runtime
 
     monkeypatch.setenv('CODEX_HOME', str(tmp_path))
-    monkeypatch.setenv('PUA_DESKTOP_CODEX_BIN', '')
+    monkeypatch.setenv('REPOLORE_DESKTOP_CODEX_BIN', '')
     monkeypatch.setattr(cli_runtime, 'windows_codex', lambda: tmp_path / 'codex.exe')
     def timed_out(command, **kwargs):
         raise subprocess.TimeoutExpired(command, 20)
@@ -85,7 +85,7 @@ def test_unsuccessful_login_can_resume(tmp_path, monkeypatch, outcome):
     import app.agent.cli_runtime as cli_runtime
 
     monkeypatch.setenv('CODEX_HOME', str(tmp_path))
-    monkeypatch.setenv('PUA_DESKTOP_CODEX_BIN', '')
+    monkeypatch.setenv('REPOLORE_DESKTOP_CODEX_BIN', '')
     monkeypatch.setattr(cli_runtime, 'windows_codex', lambda: tmp_path / 'codex.exe')
     def run(arguments, **kwargs):
         if arguments[1:] == ['login'] and outcome == 'interrupt':
@@ -93,7 +93,7 @@ def test_unsuccessful_login_can_resume(tmp_path, monkeypatch, outcome):
         code = 0 if arguments[1:] == ['login'] and outcome == 'unconfirmed' else 1
         return subprocess.CompletedProcess(arguments, code)
     monkeypatch.setattr(cli_runtime.subprocess, 'run', run)
-    with pytest.raises(RuntimeError, match='重新開啟 Agent'):
+    with pytest.raises(RuntimeError, match='重新開啟 RepoLore'):
         cli_runtime.prepare_desktop_cli(interactive=True)
 
 
@@ -101,7 +101,7 @@ def test_headless_login_failure_never_opens_login(tmp_path, monkeypatch):
     import app.agent.cli_runtime as cli_runtime
 
     monkeypatch.setenv('CODEX_HOME', str(tmp_path))
-    monkeypatch.setenv('PUA_DESKTOP_CODEX_BIN', '')
+    monkeypatch.setenv('REPOLORE_DESKTOP_CODEX_BIN', '')
     binary = tmp_path / 'codex.exe'
     monkeypatch.setattr(cli_runtime, 'windows_codex', lambda: binary)
     calls = []
@@ -144,7 +144,7 @@ def test_browser_handoff_always_shows_address(monkeypatch, capsys, outcome):
     desktop._open_workspace(url)
     lines = capsys.readouterr().out.splitlines()
     assert calls == [url] and url in lines
-    assert ('請將下列網址貼到瀏覽器，即可開啟 Agent。' in lines) == (outcome != 'opens')
+    assert ('請將下列網址貼到瀏覽器，即可開啟 RepoLore。' in lines) == (outcome != 'opens')
     assert any('Ctrl+C' in line for line in lines)
 
 
@@ -178,6 +178,7 @@ def test_shortcut_preserves_collisions_and_updates_portable_path(tmp_path):
     for install in (previous, current):
         (install / 'runtime').mkdir(parents=True)
         (install / 'runtime/python.exe').touch()
+    assert TITLE == 'RepoLore'
     foreign = desktop / (TITLE + '.lnk')
     link = new_link()
     link.SetDescription('捷徑屬於使用者')
@@ -185,6 +186,7 @@ def test_shortcut_preserves_collisions_and_updates_portable_path(tmp_path):
     link.QueryInterface(pythoncom.IID_IPersistFile).Save(str(foreign), 1)
     foreign_bytes = foreign.read_bytes()
     path = install_shortcut(previous, desktop)
+    assert path.name == 'RepoLore (2).lnk'
     assert path != foreign and path.is_file()
     timestamp = path.stat().st_mtime_ns
     assert install_shortcut(previous, desktop) == path
@@ -236,7 +238,7 @@ def test_native_worker_reads_commit_and_releases_project_lease(repository, monke
     from app.workspace.native import NativeProject
 
     repo, fixture_db, write, commit, _ = repository
-    monkeypatch.setenv('PUA_DATA_DIR', str(Path(fixture_db).parent / 'user data'))
+    monkeypatch.setenv('REPOLORE_DATA_DIR', str(Path(fixture_db).parent / 'user data'))
     write('service.py', 'def cost():\n    return 100\n')
     revision = commit()
     write('service.py', 'def uncommitted(): pass\n')

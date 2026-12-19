@@ -282,7 +282,7 @@ def test_numbered_read_uses_real_mcp_response_and_host_turn(source, tmp_path):
     from mcp import ClientSession
     from mcp.client.stdio import StdioServerParameters, stdio_client
 
-    config = runtime_config(source, tmp_path)['mcp_servers']['pua']
+    config = runtime_config(source, tmp_path)['mcp_servers']['repolore']
     args = config['args']
     assert args[args.index('--send-limit') + 1] == '1000'
     source.begin_turn()

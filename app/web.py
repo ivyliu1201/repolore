@@ -5,7 +5,7 @@ from app.workspace.http import create_server
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Project Understanding Agent local web app')
+    parser = argparse.ArgumentParser(description='RepoLore local web app')
     parser.add_argument('--port', type=int, default=8766)
     args = parser.parse_args()
     server = create_server(args.port)

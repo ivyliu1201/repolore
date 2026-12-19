@@ -133,7 +133,7 @@ def post(server, path, **fields):
     with ThreadPoolExecutor() as pool:
         pool.submit(server.handle_request)
         req = Request(f'http://127.0.0.1:{server.server_port}/api/{path}', json.dumps(fields).encode(),
-                      {'Content-Type': 'application/json', 'X-PUA-Request': '1'})
+                      {'Content-Type': 'application/json', 'X-RepoLore-Request': '1'})
         with urlopen(req, timeout=10) as response:
             return json.load(response)
 

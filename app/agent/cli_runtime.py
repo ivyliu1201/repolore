@@ -22,7 +22,7 @@ def windows_codex():
                 candidate = base / vendor / folder / 'codex.exe'
                 if candidate.is_file():
                     return candidate.resolve()
-    raise RuntimeError('找不到 Codex CLI。請先安裝 Windows x64 版 Codex CLI，在新開的 PowerShell 確認 codex --version 可執行，再重新開啟 Agent。')
+    raise RuntimeError('找不到 Codex CLI。請先安裝 Windows x64 版 Codex CLI，在新開的 PowerShell 確認 codex --version 可執行，再重新開啟 RepoLore。')
 
 
 def _logged_in(binary):
@@ -30,9 +30,9 @@ def _logged_in(binary):
         status = subprocess.run([str(binary), 'login', 'status'], stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, timeout=20)
     except subprocess.TimeoutExpired:
-        raise RuntimeError('確認 Codex 登入狀態逾時。請確認 codex --version 可執行，再重新開啟 Agent。') from None
+        raise RuntimeError('確認 Codex 登入狀態逾時。請確認 codex --version 可執行，再重新開啟 RepoLore。') from None
     except OSError as error:
-        raise RuntimeError(f'無法執行 Codex CLI。請確認 codex --version 可執行，再重新開啟 Agent。\n{error}') from None
+        raise RuntimeError(f'無法執行 Codex CLI。請確認 codex --version 可執行，再重新開啟 RepoLore。\n{error}') from None
     return status.returncode == 0
 
 
@@ -44,20 +44,20 @@ def prepare_desktop_cli(interactive):
     dedicated = any(path.is_file() and path.stat().st_size
                     for path in (home / 'AGENTS.override.md', home / 'AGENTS.md'))
     if dedicated:
-        home = Path(os.environ['LOCALAPPDATA']) / 'ProjectUnderstandingAgent/codex'
+        home = Path(os.environ['LOCALAPPDATA']) / 'RepoLore/codex'
         home.mkdir(parents=True, exist_ok=True)
         os.environ['CODEX_HOME'] = str(home)
-    os.environ['PUA_DESKTOP_CODEX_BIN'] = str(binary)
+    os.environ['REPOLORE_DESKTOP_CODEX_BIN'] = str(binary)
     if _logged_in(binary):
         return
     if not interactive:
-        raise RuntimeError(r'Codex 尚未登入。請從桌面捷徑開啟 Agent，或在安裝目錄執行 .\runtime\python.exe -B -X utf8 -m app.desktop 完成授權。')
+        raise RuntimeError(r'Codex 尚未登入。請從桌面捷徑開啟 RepoLore，或在安裝目錄執行 .\runtime\python.exe -B -X utf8 -m app.desktop 完成授權。')
     if dedicated:
-        print('Agent 使用專用環境，首次開啟需要登入。', flush=True)
-    print('請在 Codex 官方登入頁完成授權，接著會自動開啟 Agent。', flush=True)
+        print('RepoLore 使用專用環境，首次開啟需要登入。', flush=True)
+    print('請在 Codex 官方登入頁完成授權，接著會自動開啟 RepoLore。', flush=True)
     try:
         login = subprocess.run([str(binary), 'login'])
     except KeyboardInterrupt:
-        raise RuntimeError('已取消登入。準備好後，重新開啟 Agent 即可繼續。') from None
+        raise RuntimeError('已取消登入。準備好後，重新開啟 RepoLore 即可繼續。') from None
     if login.returncode or not _logged_in(binary):
-        raise RuntimeError('登入尚未完成。請重新開啟 Agent，再依 Codex 官方畫面完成授權。')
+        raise RuntimeError('登入尚未完成。請重新開啟 RepoLore，再依 Codex 官方畫面完成授權。')

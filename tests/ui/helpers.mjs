@@ -64,7 +64,7 @@ export async function selectModel(page, model, effort = '預設') {
 }
 
 export async function indexedProject(page) {
-  const headers = { 'X-PUA-Request': '1' };
+  const headers = { 'X-RepoLore-Request': '1' };
   let { project } = await (await page.request.get('/api/project')).json();
   if (!project) ({ project } = await (await page.request.post('/api/select-folder', { data: {}, headers })).json());
   if (project.needs_index) ({ project } = await (await page.request.post('/api/index', { data: {}, headers })).json());
@@ -81,7 +81,7 @@ export async function resetConversation({ request }) {
       if (!response.ok()) return 'busy';
       return (await response.json()).work?.action || null;
     }, { timeout: 90000 }).toBeNull();
-    const response = await request.post('/api/conversation/new', { data: {}, headers: { 'X-PUA-Request': '1' } });
+    const response = await request.post('/api/conversation/new', { data: {}, headers: { 'X-RepoLore-Request': '1' } });
     expect(response.ok()).toBe(true);
   }
 }

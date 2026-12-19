@@ -66,7 +66,7 @@ def create_server(port=8766, workspace=None):
         def do_POST(self):
             expected_origin = 'http://' + self.headers.get('Host', '')
             if (not self.valid_host() or self.headers.get('Origin') not in (None, expected_origin)
-                    or self.headers.get('X-PUA-Request') != '1'
+                    or self.headers.get('X-RepoLore-Request') != '1'
                     or self.headers.get('Content-Type', '').split(';')[0] != 'application/json'):
                 return self.send_json(403, {'error': '不允許的來源'})
             action = {'/api/select-folder': 'select', '/api/index': 'index', '/api/ask': 'ask',
@@ -92,7 +92,7 @@ def create_server(port=8766, workspace=None):
 
         def perform(self, request):
             try:
-                result = workspace.execute({**request, 'expected_session': self.headers.get('X-PUA-Session')})
+                result = workspace.execute({**request, 'expected_session': self.headers.get('X-RepoLore-Session')})
                 self.send_json(502 if result.get('ok') is False else 200, result)
             except CancelledOperation as error:
                 self.send_json(409, {'error': str(error), 'cancelled': True})

@@ -17,7 +17,7 @@ if (-not $PackageUrl.IsAbsoluteUri -or (-not $localPackage -and $PackageUrl.Sche
 }
 
 $digest = $Sha256.ToLowerInvariant()
-$root = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'ProjectUnderstandingAgent'))
+$root = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'RepoLore'))
 $install = Join-Path $root $digest.Substring(0, 16)
 $marker = Join-Path $install '.installed-sha256'
 $python = Join-Path $install 'runtime\python.exe'
@@ -39,7 +39,7 @@ if (Test-Path -LiteralPath $install) {
     if (-not (Test-InstalledPackage)) {
         throw "安裝資料夾已有其他內容。請先將它移至別處，再貼上安裝指令：$install"
     }
-    Write-Host '此版本已安裝，正在啟動 Agent。'
+    Write-Host '此版本已安裝，正在啟動 RepoLore。'
 } else {
     [void][IO.Directory]::CreateDirectory($root)
     $temporary = Join-Path $root ([IO.Path]::GetRandomFileName())
@@ -54,7 +54,7 @@ if (Test-Path -LiteralPath $install) {
                 throw '無法讀取本機發行包。請確認 ZIP 仍在原處，且磁碟有足夠空間。'
             }
         } else {
-            Write-Host '正在下載 Windows 版 Agent…'
+            Write-Host '正在下載 Windows 版 RepoLore…'
             try {
                 Invoke-WebRequest -Uri $PackageUrl -UseBasicParsing -OutFile $archive -TimeoutSec 300
             } catch {
@@ -67,7 +67,7 @@ if (Test-Path -LiteralPath $install) {
         }
         Write-Host '正在解壓縮並安裝…'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
-        $package = Join-Path $temporary 'ProjectAgent'
+        $package = Join-Path $temporary 'RepoLore'
         try {
             $zone = [IO.File]::ReadAllBytes((Get-ExtendedPath $archive) + ':Zone.Identifier')
         } catch [IO.FileNotFoundException] {
@@ -81,7 +81,7 @@ if (Test-Path -LiteralPath $install) {
             $zip = [IO.Compression.ZipFile]::OpenRead((Get-ExtendedPath $archive))
             foreach ($entry in $zip.Entries) {
                 $name = $entry.FullName
-                if (-not $name.StartsWith('ProjectAgent/') -or $name -match '[:\\]|(?:^|/)\.\.(?:/|$)') {
+                if (-not $name.StartsWith('RepoLore/') -or $name -match '[:\\]|(?:^|/)\.\.(?:/|$)') {
                     throw '發行包包含無效路徑。'
                 }
                 if (-not $entry.Name) { continue }
@@ -120,10 +120,24 @@ if (Test-Path -LiteralPath $install) {
     }
 }
 
+$oldRoot = Join-Path $env:LOCALAPPDATA 'ProjectUnderstandingAgent'
+if (Test-Path -LiteralPath $oldRoot -PathType Container) {
+    Write-Host "請改用 RepoLore 捷徑。關閉舊版並確認資料已沿用後，可在檔案總管刪除舊安裝資料夾：$oldRoot"
+}
+$desktop = [Environment]::GetFolderPath('DesktopDirectory')
+if ($desktop) {
+    $links = Get-ChildItem -LiteralPath $desktop -File -Filter 'Project Understanding Agent*.lnk' -ErrorAction SilentlyContinue
+    foreach ($link in $links) {
+        if ($link.Name -match '^Project Understanding Agent( \(\d+\))?\.lnk$') {
+            Write-Host "舊捷徑仍指向舊版，請改用 RepoLore 捷徑。確認目標後可在桌面刪除舊捷徑：$($link.FullName)"
+        }
+    }
+}
+
 Push-Location -LiteralPath $install
 try {
     & $python -B -X utf8 -m app.desktop
-    if ($LASTEXITCODE -ne 0) { throw 'Agent 啟動失敗。請依上方提示處理，再貼上同一段安裝指令。' }
+    if ($LASTEXITCODE -ne 0) { throw 'RepoLore 啟動失敗。請依上方提示處理，再貼上同一段安裝指令。' }
 } finally {
     Pop-Location
 }

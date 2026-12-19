@@ -39,7 +39,7 @@ def test_unsafe_start_or_resume_never_reaches_model(repository, monkeypatch, tmp
                 names.add('write_source')
             if violation == 'missing_history':
                 names.remove('commit_info')
-            return NS(data=[NS(name='pua', tools=dict.fromkeys(names))], next_cursor=None)
+            return NS(data=[NS(name='repolore', tools=dict.fromkeys(names))], next_cursor=None)
 
     class Thread:
         def __init__(self, client, id): self.id = id

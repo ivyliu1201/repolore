@@ -35,7 +35,7 @@ print(json.dumps({'source_write_refused': True, 'external_index_saved': True, 'c
         result = subprocess.run(['docker', 'run', '--rm', '--network', 'none', '--read-only', '--tmpfs', '/tmp',
                                  '--mount', mount('type=bind', f'source={repo}', 'target=/repository', 'readonly'),
                                  '--mount', mount('type=bind', f'source={data}', 'target=/data'),
-                                 '--entrypoint', 'python', 'pua-mvp:local', '-c', script],
+                                 '--entrypoint', 'python', 'repolore:local', '-c', script],
                                 capture_output=True, text=True, encoding='utf-8', timeout=60)
         assert result.returncode == 0, result.stderr
         output = json.loads(result.stdout)

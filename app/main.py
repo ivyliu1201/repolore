@@ -10,12 +10,13 @@ from app.agent.disclosure import sent_items
 from app.agent.session import AgentSession, SendingNotConfirmed
 from app.agent.telemetry import Timings
 from app.repository import Repository, database_path, validate_database
+from app.settings import prepare_data_dir
 from app.storage import Storage
 from app.workspace.catalog import ProjectCatalog
 
 
 def _arguments(argv):
-    parser = argparse.ArgumentParser(description="分析 Git 專案已提交的版本")
+    parser = argparse.ArgumentParser(description="RepoLore 分析 Git 專案已提交的版本")
     parser.add_argument("command", choices=["index", "map", "ask", "chat", "status"])
     parser.add_argument("repository")
     parser.add_argument("question", nargs="?")
@@ -75,7 +76,12 @@ def _chat(catalog, session):
 
 def _execute(args):
     repo = Repository(args.repository)
-    database = args.database or database_path(repo.root)
+    database = args.database
+    if database is None:
+        directory, warning = prepare_data_dir()
+        if warning:
+            print(warning, file=sys.stderr)
+        database = database_path(repo.root, directory)
     validate_database(repo.root, database)
     with Storage(database) as store:
         if args.accept_sending:
