@@ -327,15 +327,14 @@ def symbol_layers(snapshot, layers, saved=None):
         key = path + "#" + node.get("qualified", node["name"])
         if key in labels:
             layer = labels[key]["layer"]
-        elif (file_layer == "資料" and path.endswith((".py", ".rb"))
-              and node["declaration"] == "method_definition"):
-            # Django and Rails models often contain business methods.
-            layer = _name_layer(node["name"]) or file_layer
-        elif file_layer:
+        elif file_layer == "入口":
+            # Handlers in pages and routes stay entries.
             continue
         else:
+            # A file label summarizes the file, so a symbol's own name and calls may refine it.
             layer = _name_layer(node["name"])
-            if not layer:
+            # Coordination mostly corrects storage files that also orchestrate; keep explicit domain or flow paths.
+            if not layer and file_layer in (None, "資料"):
                 candidates.add(node_id)
         if layer and layer != file_layer:
             result[node_id] = layer

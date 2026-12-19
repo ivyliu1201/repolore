@@ -26,7 +26,8 @@ def test_symbol_layers_respect_saved_labels_and_test_files():
     layers = resolve_layers(snapshot, saved)
     assert layers['Order.java']['layer'] == '資料'
     assert all(layers[path]['layer'] == '測試' for path in ('OrdersTest.java', 'tests/helpers.py', 'Flow.java'))
-    assert symbol_layers(snapshot, layers) == {}
+    # A file label summarizes the file; a symbol's own name still refines it.
+    assert symbol_layers(snapshot, layers) == {'Order.java': '規則'}
 
 
 def test_path_precedes_symbol_prefixes():
@@ -61,7 +62,8 @@ def test_coordination_uses_direct_callees_and_preserves_name_and_file_precedence
         'validateX': '規則', 'checkOnlyRules': '規則', 'createBatchTransactions': '流程',
         'listX': '資料', 'insertY': '資料'}
     saved = {transactions: dict(layer='資料', side='後端', reason='寫入交易', blob='1')}
-    assert symbol_layers(snapshot, resolve_layers(snapshot, saved)) == {}
+    assert symbol_layers(snapshot, resolve_layers(snapshot, saved)) == {
+        'validateX': '規則', 'checkOnlyRules': '規則', 'createBatchTransactions': '流程'}
 
 
 def test_method_coordinates_file_layers_but_not_two_rule_calls_or_a_class():
