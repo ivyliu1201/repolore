@@ -30,16 +30,21 @@ def _entry_ids(snapshot):
     return [list(_entry_id(node)) for node in snapshot.get('nodes', []) if node['type'] == 'API']
 
 
-def _saved_layers(items, snapshot):
-    saved = {}
+def _saved_layers(items, snapshot, previous=None):
+    previous = previous or {}
+    layers = matching_layers(snapshot, previous.get('layers'))
+    symbols = matching_layers(snapshot, previous.get('symbol_labels'), symbols=True)
     for item in items:
         path = item['path']
         if path not in snapshot['files']:
             continue
         side = None if item['side'] == '無' else item['side']
-        saved[path] = dict(layer=item['layer'], side=side, reason=item['reason'],
-                           blob=snapshot['files'][path]['blob'], commit=snapshot['commit'])
-    return saved
+        label = dict(layer=item['layer'], side=side, reason=item['reason'], blob=snapshot['files'][path]['blob'])
+        if symbol := item.get('symbol'):
+            symbols[f'{path}#{symbol}'] = label
+        else:
+            layers[path] = dict(label, commit=snapshot['commit'])
+    return {'layers': layers, 'symbol_labels': symbols}
 
 
 def with_map_metadata(overview, snapshot):
@@ -47,7 +52,7 @@ def with_map_metadata(overview, snapshot):
     result = dict(overview)
     result.setdefault('unread', [])
     if isinstance(result.get('layers'), list):
-        result['layers'] = _saved_layers(result['layers'], snapshot)
+        result.update(_saved_layers(result['layers'], snapshot))
     sources = result.pop('sources', None)
     if sources is None:
         sources = evidence_sources(overview, snapshot)
@@ -116,10 +121,9 @@ def merge_update(overview, answer, affected, snapshot):
     sources = overview.get('claim_sources', overview.get('sources', {}))
     claims = [claim for claim in overview['claims'] if _unchanged(claim, sources, snapshot['files'])]
     claims.extend(answer['claims'])
-    layers = matching_layers(snapshot, overview.get('layers'))
-    layers.update(_saved_layers(answer.get('layers', []), snapshot))
+    labels = _saved_layers(answer.get('layers', []), snapshot, overview)
     return {**overview, **answer, 'commit': revision, 'features': features, 'entries': _entry_ids(snapshot),
-            'layers': layers, 'unread': overview.get('unread', []),
+            **labels, 'unread': overview.get('unread', []),
             'summary': overview['summary'], 'summary_commit': overview.get('summary_commit', overview['commit']),
             'risks': overview['risks'], 'claims': claims, 'claim_sources': _sources(claims, snapshot)}
 
@@ -136,8 +140,8 @@ def merge_continuation(overview, answer, snapshot):
             merged['entry'] = previous['entry']
         merged['sources'] = _sources([merged], snapshot)
         features[name] = merged
-    layers = {**overview.get('layers', {}), **_saved_layers(answer.get('layers', []), snapshot)}
-    return {**overview, 'features': list(features.values()), 'layers': layers,
+    labels = _saved_layers(answer.get('layers', []), snapshot, overview)
+    return {**overview, 'features': list(features.values()), **labels,
             'risks': answer['risks'], 'unread': answer['unread'],
             'sent': merge_sent(overview['sent'], answer['sent']),
             'model': answer.get('model'), 'reasoning_effort': answer.get('reasoning_effort')}

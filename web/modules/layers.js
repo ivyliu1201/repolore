@@ -1,11 +1,12 @@
 const layers = ['入口', '流程', '規則', '資料', '測試'];
 const frontend = ['頁面', '狀態與流程', '邏輯', 'API 與儲存', '測試'];
-const overrides = { API: '入口', Test: '測試', DataModel: '資料' };
+const overrides = { API: '入口', Test: '測試' };
 
 export function classify(node, project) {
   const { side, layer } = project.layers?.[node.path] || {};
-  const rank = layers.indexOf(project.symbol_layers?.[node.id] || overrides[node.type] || layer);
-  const label = rank < 0 ? '未分類' : (side === '前端' ? frontend : layers)[rank];
+  const role = node.direction === 'outbound' ? '資料' : overrides[node.type];
+  const rank = layers.indexOf(project.symbol_layers?.[node.id] || role || layer);
+  const label = rank < 0 ? '其他' : (side === '前端' ? frontend : layers)[rank];
   return { ...node, side, label, rank: rank < 0 ? layers.length : rank };
 }
 
@@ -22,13 +23,18 @@ function changedPaths(project, features, changed) {
 }
 
 export function layerColumns(project) {
-  const labels = Object.values(project.layers || {});
-  const sides = ['後端', '前端'].filter(side => labels.some(item => item.side === side));
+  const labels = project.layers || {};
+  const classified = new Set(Object.keys(labels).filter(path => labels[path].layer));
+  for (const node of project.nodes || []) {
+    if (project.symbol_layers?.[node.id]) classified.add(node.path);
+  }
+  const present = new Set([...classified].map(path => labels[path]?.side));
+  const sides = ['後端', '前端'].filter(side => present.has(side));
   const mixed = sides.length === 2;
   const columns = mixed ? ['前端', ...layers] : [...(sides.includes('前端') ? frontend : layers)];
   function place(node) {
     const item = classify(node, project);
-    if (item.label === '未分類') {
+    if (item.label === '其他') {
       if (!columns.includes(item.label)) columns.push(item.label);
       item.column = item.label;
     } else {
@@ -36,7 +42,7 @@ export function layerColumns(project) {
     }
     return item;
   }
-  return { columns, place, sides, verified: labels.filter(item => item.source === 'model').length };
+  return { columns, place, sides, classified, verified: Object.values(labels).filter(item => item.source === 'model').length };
 }
 
 function visibleColumns(project, nodes, columns, sides) {
@@ -50,7 +56,7 @@ function visibleColumns(project, nodes, columns, sides) {
   }
   for (const [path, label] of Object.entries(project.layers || {})) include(path, label.layer);
   for (const [id, layer] of Object.entries(project.symbol_layers || {})) include(nodes.get(id)?.path, layer);
-  return columns.filter(column => column === '未分類' || column === '前端' || present.has(column));
+  return columns.filter(column => column === '其他' || column === '前端' || present.has(column));
 }
 
 function importedTests(project, nodes) {
@@ -67,7 +73,7 @@ function importedTests(project, nodes) {
 }
 
 export function projectLayers(project, nodes) {
-  const { columns, place, sides, verified } = layerColumns(project);
+  const { columns, place, sides, classified, verified } = layerColumns(project);
   const testsByPath = importedTests(project, nodes);
   const features = project.nodes.filter(node => node.type === 'Feature');
   const changed = new Set(project.map?.changed_features);
@@ -86,7 +92,7 @@ export function projectLayers(project, nodes) {
   }
   const endpoints = new Map();
   for (const node of project.nodes) {
-    if (node.type !== 'API') continue;
+    if (node.type !== 'API' || node.direction === 'outbound') continue;
     if (!endpoints.has(node.path)) endpoints.set(node.path, []);
     endpoints.get(node.path).push(node);
   }
@@ -100,7 +106,7 @@ export function projectLayers(project, nodes) {
   }
   for (const row of rows.values()) {
     const evidence = row.feature.evidence || [];
-    row.sides = new Set(evidence.map(ref => project.layers?.[ref.path]?.side));
+    row.sides = new Set(evidence.filter(ref => classified.has(ref.path)).map(ref => project.layers[ref.path]?.side));
     const items = [...row.implementations.values()];
     const sources = new Set(items.map(item => item.path));
     for (const ref of evidence) sources.add(ref.path);

@@ -1,0 +1,8 @@
+{
+  "cmd/orders/main.go": ["入口", "後端"],
+  "handlers/orders.go": ["入口", "後端"],
+  "mux.go": ["入口", "後端"],
+  "services/checkout.go": ["流程", "後端"],
+  "repository/orders.go": ["資料", "後端"],
+  "handlers/orders_test.go": ["測試", "後端"]
+}

@@ -50,7 +50,7 @@ def _map_output(project, sent):
             label = project["layers"][symbol["path"]]
             features[edge["target"]]["implements"].append({
                 "qualified": symbol["qualified"], "location": f"{symbol['path']}:{symbol['line']}",
-                "layer": label["layer"], "side": label["side"]})
+                "layer": project["symbol_layers"].get(symbol["id"], label["layer"]), "side": label["side"]})
     return {"commit": project["commit"], "map": project["map"], "summary": project["overview"]["summary"],
             "features": list(features.values()), "unread": project["overview"]["unread"], "sent": sent}
 

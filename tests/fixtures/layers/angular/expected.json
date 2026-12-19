@@ -1,0 +1,7 @@
+{
+  "src/app/home.component.ts": ["入口", "前端"],
+  "src/app/cart.service.ts": ["流程", "前端"],
+  "src/app/cart.guard.ts": ["規則", "前端"],
+  "src/app/cart.model.ts": ["資料", "前端"],
+  "src/app/shared.ts": [null, null]
+}

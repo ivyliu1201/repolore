@@ -52,7 +52,7 @@ def test_local_index_and_explicit_map_contract(repository):
 
 def test_full_map_hints_and_incremental_unread(repository, monkeypatch):
     _, _, write, commit, _ = repository
-    write('worker/src/index.ts', 'export default {};\n')
+    write('worker/src/index.ts', 'export default { async fetch(request) {} };\n')
     write('web/api/client.ts', 'export const request = () => 1;\n')
     write('web/App.vue', '<template>App</template>\n')
     unread = [dict(path='web/App.vue', reason='確認操作入口')]
@@ -254,7 +254,7 @@ class IncrementalBackend(Backend):
 def test_map_layers_follow_read_files_and_blobs(repository):
     repo, database, write, commit, git = repository
     write('misc/util.py', 'def price():\n    return 2\n')
-    write('shared.ts', 'export type Amount = number\n')
+    write('shared.ts', 'export class Amount { value = 0 }\n')
     write('unread.py', 'x = 0\n')
     write('unused.py', 'x = 1\n')
     label = dict(path='misc/util.py', layer='規則', side='後端', reason='計算價格')
@@ -267,7 +267,7 @@ def test_map_layers_follow_read_files_and_blobs(repository):
                 tools.read_source('shared.ts')
                 tools.read_source('unused.py')
                 answer['layers'].extend([
-                    dict(label, path='shared.ts', side='無', layer='資料', reason='定義金額型別'),
+                    dict(label, path='shared.ts', side='無', layer='資料', reason='定義金額資料模型'),
                     dict(label, path='unused.py'),
                     dict(label, path='unread.py'),
                     dict(label, path='service.py', layer='其他'),
@@ -288,7 +288,7 @@ def test_map_layers_follow_read_files_and_blobs(repository):
         assert set(saved) == {'misc/util.py', 'shared.ts', 'unused.py'}
         assert saved['misc/util.py'] == dict(layer='規則', side='後端', reason='計算價格', commit=first,
                                              blob=git('rev-parse', f'{first}:misc/util.py'))
-        assert current['layers']['shared.ts'] == dict(layer='資料', side=None, source='model', reason='定義金額型別')
+        assert current['layers']['shared.ts'] == dict(layer='資料', side=None, source='model', reason='定義金額資料模型')
         assert current['layers']['misc/util.py'] == dict(layer='規則', side='後端', source='model', reason='計算價格')
         for path in ('unread.py', 'service.py'):
             assert current['layers'][path] == local[path]
@@ -350,15 +350,19 @@ def test_reading_upgrade_preserves_layers_and_legacy_map_stays_current(repositor
         old['product_reading_version'] = OVERVIEW_READING_VERSION - 1
         old['layers'] = {'service.py': dict(layer='規則', side='後端', reason='判斷狀態',
                                             commit=old['commit'], blob=old['features'][0]['sources']['service.py'])}
+        old['symbol_labels'] = {'service.py#batch_status': dict(
+            layer='資料', side='後端', reason='查詢狀態', blob=old['layers']['service.py']['blob'])}
         reopened.overview_path.write_text(json.dumps(old), encoding='utf-8')
     with closing(WebProject(repo, database, backend)) as reopened:
         updated = reopened.dispatch(dict(action='map'))['project']
+        assert updated['overview']['symbol_labels'] == old['symbol_labels']
         assert 'existing_features' in backend.calls[-1][1]
         assert 'reading_hints' not in json.loads(backend.calls[-1][1].splitlines()[-1])
         assert updated['overview']['layers'] == old['layers']
         assert updated['layers']['service.py']['source'] == 'model'
         rebuilt = reopened.dispatch(dict(action='map', rebuild=True))['project']
         assert rebuilt['overview']['layers'] == {}
+        assert rebuilt['overview']['symbol_labels'] == {}
         assert rebuilt['layers'] == current['layers']
 
 
@@ -523,3 +527,48 @@ def test_projection_failure_restores_published_map_and_snapshot(repository, publ
     assert project.project() == before
     assert project.overview_path.read_bytes() == original
     assert not project.overview_path.with_suffix('.pending.json').exists()
+
+
+def test_symbol_labels_follow_read_functions_and_blobs(repository):
+    repo, database, write, commit, git = repository
+    path = 'worker/src/transactions.ts'
+    source = ('export function createBatchTransactions() { validateX(); insertY(); }\n'
+              'class Batch { validateX() {} save() {} }\n'
+              'function insertY() {}\n')
+    write(path, source)
+    write('unread.ts', 'function other() {}')
+
+    class Symbols(IncrementalBackend):
+        def run(self, mode, question, tools):
+            result = super().run(mode, question, tools)
+            if len(self.calls) == 1:
+                label = dict(path=path, symbol='', layer='資料', side='後端', reason='寫入交易')
+                result['layers'] = [
+                    label, dict(label, symbol='createBatchTransactions', layer='流程'),
+                    dict(label, symbol='validateX', layer='流程'),
+                    dict(label, symbol='save'), dict(label, symbol='Batch.save'),
+                    dict(label, symbol='insertY'), dict(label, symbol='missing'),
+                    dict(label, symbol='Batch'), dict(label, symbol=' validateX'),
+                    dict(label, path='unread.ts', symbol='other'),
+                ]
+            return result
+
+    backend = Symbols()
+    backend.features = [('Batch', path)]
+    project, first = prepare(repository, backend)
+    with closing(project):
+        state = project.dispatch(dict(action='map'))['project']
+        assert len(backend.calls) == 1
+        ids = {n['qualified']: n['id'] for n in state['nodes'] if n['path'] == path}
+        symbols = state['overview']['symbol_labels']
+        assert set(symbols) == {path + '#' + name for name in ('createBatchTransactions', 'Batch.validateX', 'insertY')}
+        assert symbols[path + '#Batch.validateX'] == dict(
+            layer='流程', side='後端', reason='寫入交易', blob=git('rev-parse', f'{first}:{path}'))
+        assert state['symbol_layers'] == {ids['createBatchTransactions']: '流程', ids['Batch.validateX']: '流程'}
+    with closing(WebProject(repo, database, backend)) as reopened:
+        assert reopened.project()['symbol_layers'] == state['symbol_layers']
+        write(path, source.replace('validateX(); insertY();', ''))
+        commit()
+        indexed = reopened.dispatch(dict(action='index'))['project']
+        assert indexed['symbol_layers'] == {ids['Batch.validateX']: '規則', ids['Batch.save']: '資料', ids['insertY']: '資料'}
+        assert reopened.dispatch(dict(action='map'))['project']['overview']['symbol_labels'] == {}

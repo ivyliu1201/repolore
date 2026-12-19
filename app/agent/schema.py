@@ -10,7 +10,7 @@ STRING = {"type": "string"}
 EVIDENCE = object_schema({"path": STRING, "start": {"type": "integer"}, "end": {"type": "integer"}})
 EVIDENCES = {"type": "array", "items": EVIDENCE}
 ADDITION = object_schema({"path": STRING, "symbol": STRING, "reason": STRING, "anchors": EVIDENCES})
-LAYER = object_schema({"path": STRING, "layer": {"type": "string", "enum": list(LAYERS)},
+LAYER = object_schema({"path": STRING, "symbol": STRING, "layer": {"type": "string", "enum": list(LAYERS)},
                        "side": {"type": "string", "enum": list(SIDES)}, "reason": STRING})
 ANSWER_SCHEMA = object_schema({
     "commit": STRING, "summary": STRING,

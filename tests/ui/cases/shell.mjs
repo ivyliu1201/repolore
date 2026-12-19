@@ -144,7 +144,7 @@ test('T18 backend layers and verified count', async ({ page }, info) => {
   const project = layered(await indexedProject(page));
   await start(page, project);
   await expect(page.locator('.matrix th:not(:first-child)')).toHaveText(['流程', '規則']);
-  await expect(page.locator('.layer-info')).toHaveAttribute('title', '1 個檔案由模型查證分層，其餘依檔名推論');
+  await expect(page.locator('.layer-info')).toHaveAttribute('title', '1 個檔案由模型查證分層，其餘依程式碼與路徑推論');
   await expect(page.locator('.matrix td:nth-child(3) .sym')).toHaveText('batch_status');
   await page.screenshot({ path: info.outputPath('map.png') });
 });
@@ -153,7 +153,7 @@ test('T18 frontend columns and unclassified implementations', async ({ page }) =
   const project = layered(await indexedProject(page), '前端');
   project.layers['service.py'].layer = null;
   await start(page, project);
-  await expect(page.locator('.matrix th:not(:first-child)')).toHaveText(['狀態與流程', '未分類']);
+  await expect(page.locator('.matrix th:not(:first-child)')).toHaveText(['狀態與流程', '其他']);
   await expect(page.locator('.matrix td:last-child .sym')).toHaveText('batch_status');
 });
 

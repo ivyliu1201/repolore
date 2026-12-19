@@ -100,7 +100,7 @@ export function renderTable(state, select) {
   const headers = compact ? [] : visible;
   for (const label of ['功能', ...headers]) heading.append(el('th', label));
   const tip = el('button', 'ⓘ', 'layer-info');
-  tip.title = state.layers.verified + ' 個檔案由模型查證分層，其餘依檔名推論';
+  tip.title = state.layers.verified + ' 個檔案由模型查證分層，其餘依程式碼與路徑推論';
   tip.setAttribute('aria-label', tip.title);
   const note = el('span', tip.title, 'layer-note');
   note.hidden = true;

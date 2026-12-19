@@ -116,7 +116,8 @@ def test_map_only_requests_changed_feature(repository, cli, monkeypatch):
 
     def two_features(mode, question, tools):
         answer = run(mode, question, tools)
-        answer["layers"] = [dict(path="hello.py", layer="規則", side="後端", reason="決定問候語")]
+        answer["layers"] = [dict(path="hello.py", symbol="", layer="流程", side="後端", reason="組合問候"),
+                            dict(path="hello.py", symbol="hello", layer="規則", side="後端", reason="決定問候語")]
         if tools.revision == first:
             tools.read_source("other.py", 1, 2)
             answer["features"].append(dict(name="Other", description="Other result",

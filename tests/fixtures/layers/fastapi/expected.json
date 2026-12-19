@@ -1,0 +1,6 @@
+{
+  "orders.py": ["入口", "後端"],
+  "base.py": ["資料", "後端"],
+  "session.py": ["資料", "後端"],
+  "tests/helpers.py": ["測試", "後端"]
+}

@@ -1,0 +1,7 @@
+{
+  "orders/urls.py": ["入口", "後端"],
+  "orders/views.py": ["入口", "後端"],
+  "orders/models.py": ["資料", "後端"],
+  "orders/services.py": ["流程", "後端"],
+  "orders/__init__.py": [null, null]
+}

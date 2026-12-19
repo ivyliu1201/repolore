@@ -1,0 +1,9 @@
+{
+  "src/pages/Home.tsx": ["入口", "前端"],
+  "src/components/Orders.tsx": ["入口", "前端"],
+  "src/slices/cart.ts": ["流程", "前端"],
+  "src/services/api.ts": ["資料", "前端"],
+  "src/hooks/useCart.ts": ["流程", "前端"],
+  "src/handlers/orders.ts": ["流程", "前端"],
+  "src/pages/Home.test.tsx": ["測試", "前端"]
+}

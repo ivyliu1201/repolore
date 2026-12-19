@@ -1,9 +1,9 @@
 """Validate source evidence before publishing answers."""
-from collections import Counter
+from collections import Counter, defaultdict
 import json
 from pathlib import PureWindowsPath
 import re
-from app.layers import LAYERS, SIDES, is_implementation
+from app.layers import FUNCTION_DECLARATIONS, LAYERS, SIDES, is_implementation
 from app.source_policy import sensitive
 from .disclosure import read_receipts, split_turn
 from .schema import ADDITION, ANSWER_SCHEMA, LAYER
@@ -90,21 +90,34 @@ def _unread_sources(items, tools, read_paths):
 
 
 def _verified_layers(items, tools, paths):
-    counts = Counter(item["path"] for item in items
-                     if isinstance(item, dict) and isinstance(item.get("path"), str))
+    names = defaultdict(list)
+    for node in tools.snapshot["nodes"]:
+        if (node["path"] in paths and node["type"] == "Symbol"
+                and node.get("declaration") in FUNCTION_DECLARATIONS):
+            for name in {node["name"], node["qualified"]}:
+                names[node["path"], name].append(node["qualified"])
     verified = []
     for item in items:
-        if (not isinstance(item, dict) or item.keys() != LAYER["properties"].keys()
+        if not isinstance(item, dict):
+            continue
+        item = {"symbol": "", **item}  # File labels from older backends.
+        if (item.keys() != LAYER["properties"].keys()
                 or not all(isinstance(value, str) for value in item.values())):
             continue
-        path = item["path"]
-        if (counts[path] != 1 or path not in paths or path not in tools.snapshot["files"]
-                or tools.policy.path_category(path) or not is_implementation(path)
+        path, symbol = item["path"], item["symbol"]
+        if (path not in paths or path not in tools.snapshot["files"]
+                or tools.policy.path_category(path) or not is_implementation(path, tools.snapshot["files"][path])
                 or item["layer"] not in LAYERS or item["side"] not in SIDES
                 or not 1 <= len(item["reason"].strip()) <= 30):
             continue
-        verified.append({**item, "reason": item["reason"].strip()})
-    return verified
+        if symbol:
+            matches = names[path, symbol]
+            if len(matches) != 1:
+                continue
+            symbol = matches[0]
+        verified.append({**item, "symbol": symbol, "reason": item["reason"].strip()})
+    counts = Counter((item["path"], item["symbol"]) for item in verified)
+    return [item for item in verified if counts[item["path"], item["symbol"]] == 1]
 
 
 def _followups(items):
@@ -250,7 +263,8 @@ def validate_answer(answer, tools, *, mode="chat"):
         candidate_errors.append({"reason": "問答與節點說明的 layers 必須為空陣列"})
     elif layers:
         with Timings(tools.database).measure("validation", mode=mode, commit=tools.revision) as timing:
-            verified = _verified_layers(layers, tools, read_paths)
+            paths = {r["path"] for r in fresh_reads if r["commit"] == tools.revision}
+            verified = _verified_layers(layers, tools, paths)
             timing["layers_dropped"] = len(layers) - len(verified)
             answer = {**answer, "layers": verified}
     for feature in answer["features"]:

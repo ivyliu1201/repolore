@@ -1,0 +1,7 @@
+{
+  "src/views/Home.vue": ["入口", "前端"],
+  "src/components/Orders.vue": ["入口", "前端"],
+  "src/stores/cart.ts": ["流程", "前端"],
+  "src/api/orders.ts": ["資料", "前端"],
+  "src/utils/amount.ts": ["規則", "前端"]
+}

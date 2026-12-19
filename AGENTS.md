@@ -15,6 +15,7 @@
 - `app/workspace/` 負責 HTTP、工作階段、快照及本機讀取，來源與歷史共用固定版本和排除規則。
 - `web/` 負責網頁框架、面板、畫面切換與全域鍵盤操作。
 - `web/modules/` 負責分層與圖形、功能地圖、詳情、結構、隱私、送出同意、問答及來源閱讀。
+- `tests/fixtures/layers/` 存放跨生態系的合成專案與預期分層，僅供索引測試。
 - `tests/ui/` 負責瀏覽器回歸入口與共用操作，合成專案及模型替身由 `tests/support/` 提供。
 - `tests/ui/cases/` 依使用情境驗證操作及顯示結果。
 
@@ -35,6 +36,6 @@
 
 模組分工、資料流與對應測試見[架構文件](docs/architecture.md)。
 
-- 開啟專案與本機探索 → `app/workspace/`、`app/`、`web/modules/` → 索引與來源閱讀。
+- 開啟專案與本機探索 → `app/workspace/`、`app/`、`web/modules/` → 依 commit 建立索引與框架訊號快照，合併同 blob 的分層標記並提供來源閱讀。
 - 建立或補讀地圖、產生節點說明、提問或繼續查證 → `web/`、`app/workspace/`、`app/agent/`、`app/` → 依收據自動續讀、顯示進度，發布一次地圖或保存同一則回答與各輪送出紀錄。
 - 查看隱私與調整排除 → `web/modules/`、`app/workspace/` → 專案紀錄與排除設定。
