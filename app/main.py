@@ -40,7 +40,7 @@ def _map_output(project, sent):
     for node in project["nodes"]:
         if node["type"] != "Feature":
             continue
-        feature = {key: node[key] for key in ("name", "description", "implementation_changed") if key in node}
+        feature = {key: node[key] for key in ("name", "description", "entry", "implementation_changed") if key in node}
         feature["evidence"] = [{key: span[key] for key in ("path", "start", "end")} for span in node["evidence"]]
         feature["implements"] = []
         features[node["id"]] = feature

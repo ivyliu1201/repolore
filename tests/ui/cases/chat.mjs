@@ -75,7 +75,7 @@ test('T10 excluded evidence is marked in overview, features, explanations and an
   await expect(saved.locator(':scope > :first-child')).toHaveText(notice);
   await expect(page.locator('#coverage')).toContainText('billing/rates.py — Excluded path（自訂）');
   await page.getByRole('button', { name: feature.name, exact: true }).click();
-  await expect(page.locator('#featureDescription > :first-child')).toHaveText(notice);
+  await expect(page.locator('#detailPanel .explain')).toHaveCount(0);
   await page.getByRole('button', { name: 'batch_status', exact: true }).click();
   await page.locator('.node-more > summary').click();
   await expect(page.locator('#nodeExplanation > :first-child')).toHaveText(notice);
@@ -98,8 +98,10 @@ test('T9 send limit notice follows answers and node explanations', async ({ page
   } }));
   await page.goto('/');
   await page.getByRole('button', { name: feature.name, exact: true }).click();
-  await expect(page.locator('#featureDescription > :first-child')).toHaveText(answer.summary);
-  await expect(page.locator('#featureDescription .limit-info')).toHaveText(notice);
+  await page.locator('#featureFlow .nd[aria-label="batch_status"]').click();
+  await page.locator('.node-more > summary').click();
+  await expect(page.locator('#nodeExplanation > :first-child')).toHaveText(answer.summary);
+  await expect(page.locator('#nodeExplanation .limit-info')).toHaveText(notice);
   await page.locator('[data-screen="question"]').click();
   await page.locator('#questionInput').fill('這個功能如何運作？');
   await expect(page.locator('.send-button')).toBeEnabled();
@@ -157,7 +159,8 @@ test('A01 A03 busy reload reconnects history once and preserves editable draft',
   await expect(page.locator('.send-button')).toBeEnabled({ timeout: 90000 });
   await page.locator('[data-screen="map"]').click();
   await page.getByRole('button', { name: feature.name, exact: true }).click();
-  await expect(page.locator('#featureDescription')).toContainText(cachedSummary);
+  await expect(page.locator('#featureFlow')).toContainText(feature.description);
+  await expect(page.locator('#detailPanel')).not.toContainText(cachedSummary);
   await page.locator('#featureFlow .flow-ask').click();
   await page.locator('#questionInput').fill('重整等待並讀取來源');
   await page.locator('#questionInput').press('Enter');
@@ -622,7 +625,10 @@ test('T19 ordinary answer preserves evidence and links the collapsed disclosure 
       { kind: 'metadata', tool: 'dependencies', calls: 2 }], chars: 1200, limit_reached: true } });
   const answer = page.locator('.agent-answer');
   await expect(answer.locator('.impact-graph')).toHaveCount(0);
-  await expect(answer.locator('.claim-status')).toHaveText('已確認 · 依據 1');
+  await expect(answer.locator('.claim-status')).toHaveText('依據 1');
+  await expect(answer.locator('.points-status')).toContainText('已確認');
+  await expect(answer.locator('.continue-reading')).toHaveCount(0);
+  await expect(page.locator('.answer-next-questions')).toBeHidden();
   await answer.locator('.answer-summary').getByRole('button', { name: 'service.py' }).click();
   await expect(page.locator('#detailTitle')).toHaveText('batch_status');
   await page.keyboard.press('Escape');
@@ -756,7 +762,7 @@ test('T23 ordinary and planning answers retain every passage, with inline links 
 test('T24 only the latest answer can be continued, stopped and retried in place', async ({ page }) => {
   const project = await indexedProject(page);
   project.request_source_chars = 120000;
-  const limited = { summary: '第一輪回答', sent: { items: [], chars: 50, limit_reached: true } };
+  const limited = { summary: '第二輪回答', sent: { items: [], chars: 50, rounds: 2, limit_reached: true } };
   await openChat(page, project, limited);
   const input = page.locator('#questionInput');
   await input.fill('補充另一題');
@@ -767,7 +773,7 @@ test('T24 only the latest answer can be continued, stopped and retried in place'
   await expect(answers.locator('.limit-info')).toHaveCount(2);
   await expect(answers.first().locator('.continue-reading')).toHaveCount(0);
   const latest = answers.last();
-  const next = latest.getByRole('button', { name: '繼續查證' });
+  const next = latest.getByRole('button', { name: '再讀一輪' });
   await expect(next).toHaveAttribute('title', '最多再送 120,000 字元');
 
   let stop, attempts = 0;
@@ -782,7 +788,7 @@ test('T24 only the latest answer can be continued, stopped and retried in place'
       await stopped;
       return route.fulfill({ status: 503, json: { error: '已停止，可重試' } });
     }
-    const answer = { commit: project.commit, summary: '完整回答', sent: { items: [], chars: 85, rounds: 2, limit_reached: false } };
+    const answer = { commit: project.commit, summary: '完整回答', sent: { items: [], chars: 85, rounds: 3, limit_reached: false } };
     return route.fulfill({ json: { project, answer, message_id: id, status: 'complete' } });
   });
   await next.click();
@@ -795,7 +801,23 @@ test('T24 only the latest answer can be continued, stopped and retried in place'
   await latest.getByRole('button', { name: '重試', exact: true }).click();
   await expect(latest.locator('.answer-summary')).toHaveText('完整回答');
   await expect(latest.locator('.answer-summary')).toBeFocused();
-  await expect(latest.locator('.sent-list summary')).toContainText('85 字元 · 共 2 輪');
+  await expect(latest.locator('.sent-list summary')).toContainText('85 字元 · 共 3 輪');
   await expect(answers).toHaveCount(2);
   await expect(answers.locator('.continue-reading')).toHaveCount(0);
+});
+
+test('T25 incomplete automatic answer keeps its evidence, single status and retry', async ({ page }) => {
+  const project = await indexedProject(page);
+  await openChat(page, project, {
+    summary: '批次尚待確認。', followups: [],
+    claims: ['建議重試批次', '先核對資料'].map(text => ({ text, status: 'Inferred', evidence: [service] })),
+    sent: { items: [], chars: 110000, limit_reached: true, incomplete_round: 2 },
+  });
+  const answer = page.locator('.agent-answer');
+  await expect(answer.locator('.numbered .claim-status')).toHaveText(['依據 1', '依據 1']);
+  await answer.locator('.sent-list > summary').click();
+  await expect(answer.locator('.points-status')).toHaveText('所有重點皆為推論');
+  await expect(page.locator('.answer-next-questions')).toBeHidden();
+  await expect(answer.locator('.disclosure')).toContainText('第 2 輪未完成，可重試');
+  await expect(answer.locator('.continue-reading')).toHaveText('重試');
 });

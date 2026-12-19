@@ -25,8 +25,8 @@ test('T11 local graph precedes consent and explicit map creation', async ({ page
     await expect(button).toHaveCSS('background-color', 'rgb(138, 79, 0)');
     await button.click();
     await expect(page.locator('.pop')).toContainText(
-      '問答與說明每次最多 ' + project.request_source_chars.toLocaleString('zh-TW') +
-      ' 字元，建立功能地圖每次最多 ' + project.map_source_chars.toLocaleString('zh-TW') + ' 字元');
+      '問答每輪最多 ' + project.request_source_chars.toLocaleString('zh-TW') +
+      ' 字元、讀不完會自動再讀一輪；建立功能地圖每輪最多 ' + project.map_source_chars.toLocaleString('zh-TW') + ' 字元、同樣最多兩輪。');
     await page.screenshot({ path: info.outputPath('consent.png') });
     await page.getByText('先不要').click();
     expect(calls).toEqual([]);
@@ -143,9 +143,9 @@ function layered(project, side = '後端') {
 test('T18 backend layers and verified count', async ({ page }, info) => {
   const project = layered(await indexedProject(page));
   await start(page, project);
-  await expect(page.locator('.matrix th:not(:first-child)')).toHaveText(['入口', '流程', '規則', '資料', '測試']);
+  await expect(page.locator('.matrix th:not(:first-child)')).toHaveText(['流程', '規則']);
   await expect(page.locator('.layer-info')).toHaveAttribute('title', '1 個檔案由模型查證分層，其餘依檔名推論');
-  await expect(page.locator('.matrix td:nth-child(4) .sym')).toHaveText('batch_status');
+  await expect(page.locator('.matrix td:nth-child(3) .sym')).toHaveText('batch_status');
   await page.screenshot({ path: info.outputPath('map.png') });
 });
 
@@ -153,7 +153,7 @@ test('T18 frontend columns and unclassified implementations', async ({ page }) =
   const project = layered(await indexedProject(page), '前端');
   project.layers['service.py'].layer = null;
   await start(page, project);
-  await expect(page.locator('.matrix th:not(:first-child)')).toHaveText(['頁面', '狀態與流程', '邏輯', 'API 與儲存', '測試', '未分類']);
+  await expect(page.locator('.matrix th:not(:first-child)')).toHaveText(['狀態與流程', '未分類']);
   await expect(page.locator('.matrix td:last-child .sym')).toHaveText('batch_status');
 });
 
@@ -173,7 +173,8 @@ test('T18 mixed flow, typed edges, compact selection and node context', async ({
     await expect(page.locator('.matrix tbody tr').first().locator('td').nth(column).locator('.sym')).toHaveText(nodes[index].name);
   }
   await openFeatureReading(page, 'Batch status');
-  await expect(page.locator('.compact tbody tr').first().locator('.dots i')).toHaveCount(8);
+  await expect(page.locator('.compact tbody tr').first().locator('.side-markers .filled')).toHaveText(['前', '後']);
+  await expect(page.locator('.compact tbody tr').nth(1).locator('.side-markers .filled')).toHaveCount(0);
   await expect(page.locator('.graph .section')).toHaveText(['前端', '後端']);
   await expect(page.locator('.graph .nd')).toHaveCount(8);
   await expect(page.locator('.graph .ln')).toHaveCount(5);
@@ -237,7 +238,7 @@ test('T18 changed files, filtered structure and incremental map update', async (
   await expect(page.locator('.tree .file')).toHaveCount(2);
   await page.locator('.tree button[title="service.py"]').click();
   await expect(page.locator('#detailTitle')).toHaveText('service.py');
-  await expect(page.locator('.compact .dots i.changed')).toHaveCount(3);
+  await expect(page.locator('.compact tr.changed .side-markers .filled')).toHaveText('後');
   const update = page.waitForRequest('**/api/map');
   await page.getByText('1 個功能有變動 · 更新').click();
   expect((await update).postDataJSON().rebuild).toBe(false);
@@ -251,7 +252,7 @@ test('T18 panels release space and Escape closes details at desktop sizes', asyn
     const full = await width();
     await page.locator('#toggleStructure').click();
     await openFeatureReading(page, 'Batch status');
-    await expect.poll(width).toBe(full - 710);
+    await expect.poll(width).toBe(full - 770);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(w);
     expect(await page.locator('#projectCommit').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath('both-' + w + '.png') });
@@ -343,11 +344,9 @@ test('T18 privacy aggregates disclosures, saves all patterns and confirms cleari
   await start(page, project);
   await page.locator('[data-screen=privacy]').click();
   await expect(page.locator('.bars .brow').filter({ hasText: 'src/' })).toContainText('12 / 13');
-  await expect(page.locator('.top-files .brow')).toHaveCount(10);
-  await expect(page.locator('.top-files code').first()).toHaveText('src/11.py');
   await expect(page.locator('#privacyPage')).not.toContainText('Excluded path');
-  await expect(page.locator('.cols2 tbody tr').first()).toContainText('116,622');
-  await expect(page.locator('.cols2 tbody td').last()).toHaveText('—');
+  await expect(page.locator('.recent-actions tbody tr').first()).toContainText('116,622');
+  await expect(page.locator('.recent-actions tbody td').last()).toHaveText('—');
   await page.screenshot({ path: info.outputPath('privacy.png') });
   await page.getByLabel('自訂排除').fill('src/local.py');
   await page.getByText('新增排除').click();
@@ -361,7 +360,7 @@ test('T18 privacy aggregates disclosures, saves all patterns and confirms cleari
   expect(clears).toBe(0);
   await page.getByText('清除送出紀錄', { exact: true }).click();
   await page.getByText('確認清除').click();
-  await expect(page.locator('.cols2 table')).toHaveCount(0);
+  await expect(page.locator('.recent-actions table')).toHaveCount(0);
   expect(clears).toBe(1);
 });
 
@@ -381,7 +380,7 @@ test('T18 filenames and model markup remain inert text', async ({ page }) => {
   expect(await page.evaluate(() => window.executed)).toBeUndefined();
 });
 
-test('T19 privacy scales file counts and distinguishes empty exclusions', async ({ page }) => {
+test('T19 privacy distinguishes empty exclusions', async ({ page }) => {
   const project = await indexedProject(page);
   project.exclusions = [];
   project.coverage.excluded = [];
@@ -389,11 +388,6 @@ test('T19 privacy scales file counts and distinguishes empty exclusions', async 
   await page.route('**/api/disclosures', route => route.fulfill({ json: { disclosures: { files, actions: [] } } }));
   await start(page, project);
   await page.locator('[data-screen=privacy]').click();
-  const bars = page.locator('.top-files .brow');
-  await expect(bars.locator('code')).toHaveText(['service.py', 'README.md']);
-  await expect(bars.locator('.num')).toHaveText(['5', '2']);
-  await expect(bars.first().locator('i')).toHaveCSS('width', '90px');
-  await expect(bars.last().locator('i')).toHaveCSS('width', '36px');
   await expect(page.getByText('目前沒有被排除的檔案')).toBeVisible();
 });
 
@@ -481,7 +475,9 @@ test('T24 continuing a map adds the frontend implementation to the original feat
   const project = await indexedProject(page);
   const feature = project.nodes.find(node => node.type === 'Feature');
   project.map_source_chars = 200000;
-  project.overview.sent = { items: [], chars: 100, limit_reached: true };
+  project.overview.sent = { items: [], chars: 100, rounds: 2, limit_reached: true };
+  project.layers['App.vue'] = { layer: '入口', side: '前端' };
+  project.entry_paths = { 前端: ['App.vue'] };
   project.layers['service.py'] = { layer: '流程', side: '後端' };
   await page.route('**/api/map', route => {
     const request = route.request().postDataJSON();
@@ -489,18 +485,81 @@ test('T24 continuing a map adds the frontend implementation to the original feat
     expect(request.rebuild).toBeFalsy();
     const node = { id: 'vue-submit', type: 'Symbol', name: 'submitBatch', path: 'App.vue', line: 2, end_line: 4 };
     project.nodes.push(node);
+    feature.evidence.push({ path: node.path, start: 2, end: 4 });
     project.edges.push({ type: 'IMPLEMENTS', source: node.id, target: feature.id });
     project.layers[node.path] = { layer: '入口', side: '前端', source: 'model' };
-    project.overview.sent = { items: [], chars: 180, rounds: 2, limit_reached: false };
+    project.overview.sent = { items: [], chars: 180, rounds: 3, limit_reached: false };
     return route.fulfill({ json: { project } });
   });
   await start(page, project);
   const cell = page.locator('#featureCatalog tbody tr').filter({ hasText: feature.name }).locator('[data-column="前端"]');
   await expect(cell.getByText('submitBatch')).toHaveCount(0);
-  const next = page.getByRole('button', { name: '補讀未讀部分' });
+  await expect(cell).toHaveCount(0);
+  await page.getByText('前端 未讀到').click();
+  await expect(page.locator('.missing-side code')).toHaveText('App.vue');
+  const next = page.getByRole('button', { name: '再讀一輪' });
   await expect(next).toHaveAttribute('title', '最多再送 200,000 字元');
   await next.click();
   await expect(cell.getByText('submitBatch')).toBeVisible();
-  await expect(page.locator('.head .sent-list summary')).toContainText('共 2 輪');
+  await expect(page.locator('.head .sent-list summary')).toContainText('共 3 輪');
+  await expect(page.locator('.side-coverage')).toContainText('前端 1 個功能有實作依據');
   await expect(next).toHaveCount(0);
+});
+
+test('T25 route, symbol breaks and adjustable details survive reopening', async ({ page }) => {
+  const project = layered(await indexedProject(page));
+  const feature = project.nodes.find(n => n.name === 'Batch status');
+  const handler = project.nodes.find(n => n.name === 'batch_status');
+  feature.entry = 'POST /api/transactions/batch';
+  project.layers[handler.path].layer = '入口';
+  const method = project.nodes.find(n => n.name === 'process_0');
+  method.name = 'validateBatch_upload';
+  await start(page, project);
+  const row = page.locator('.matrix tbody tr').first();
+  await expect(row.locator('[data-column="入口"] .sym')).toHaveText(feature.entry);
+  await expect(row.locator('.sym').filter({ hasText: method.name }).locator('wbr')).toHaveCount(2);
+  await openFeatureReading(page, feature.name);
+  await expect(page.locator('#featureFlow .flow-label').filter({ hasText: feature.entry })).toBeVisible();
+  await expect(page.locator('#featureFlow .flow-label').filter({ hasText: method.name }).locator('wbr')).toHaveCount(2);
+  await expect(page.locator('#detailPanel .explain')).toHaveCount(0);
+  const handle = page.getByRole('separator', { name: '調整詳情寬度' });
+  const panel = page.locator('#detailPanel');
+  await expect(panel).toHaveCSS('width', '520px');
+  await handle.press('ArrowLeft');
+  await expect(panel).toHaveCSS('width', '540px');
+  const box = await handle.boundingBox();
+  await page.mouse.move(box.x + 2, box.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(100, 100);
+  await expect(panel).toHaveCSS('width', '900px');
+  await page.mouse.move(page.viewportSize().width - 200, 100);
+  await page.mouse.up();
+  await expect(panel).toHaveCSS('width', '420px');
+  await page.reload();
+  await expect(panel).toHaveCSS('width', '420px');
+  await page.locator('#featureFlow .nd').first().click();
+  await expect(page.locator('.selection-card pre')).toHaveCSS('white-space', 'pre');
+});
+
+test('T25 map progress and retry after a missed side without a limit', async ({ page }) => {
+  const project = await indexedProject(page);
+  await start(page, project);
+  let release;
+  const gate = new Promise(resolve => release = resolve);
+  await page.route('**/api/conversation', route => route.fulfill({ json: { conversation: { map_progress: {
+    stage: 'model', round: 2, sides: { 後端: { read: 9, total: 24 }, 前端: { read: 3, total: 16 } },
+    latest: { path: 'App.vue', start: 7 },
+  } } } }));
+  await page.route('**/api/map', async route => {
+    await gate;
+    project.overview.sent = { items: [], chars: 200, limit_reached: false, incomplete_round: 2 };
+    await route.fulfill({ json: { project } });
+  });
+  await page.locator('#mapButton').click();
+  try {
+    await expect(page.locator('#statusLine')).toContainText('第 2 輪 · 補讀未讀部分 · 後端 已讀 9／24 檔 · 前端 已讀 3／16 檔 · App.vue:7');
+    await expect(page.locator('.stop-model')).toHaveCount(1);
+  } finally { release(); }
+  await expect(page.locator('.head .disclosure')).toContainText('第 2 輪未完成，可重試');
+  await expect(page.locator('.head .continue-reading')).toHaveText('重試');
 });

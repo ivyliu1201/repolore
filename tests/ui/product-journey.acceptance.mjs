@@ -1,6 +1,6 @@
 // Real committed repository, HTTP, Docker and model. Only the OS picker is fixed by the server.
 import { chromium, expect } from './runtime.mjs';
-import { ensureCurrentMap, generateIfMissing, openEvidenceParents, openFeatureReading, projectAction } from './helpers.mjs';
+import { ensureCurrentMap, generateIfMissing, openFeatureReading, projectAction } from './helpers.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 const output = path.resolve(process.env.PUA_OUTPUT || 'artifacts/productization/live');
@@ -99,7 +99,9 @@ try {
   }
   console.log('Selecting feature', feature.name);
   await openFeatureReading(page, feature.name);
-  await generateIfMissing(page, '#detailPanel');
+  await expect(page.locator('#featureFlow')).toContainText(feature.description);
+  await expect(page.locator('#detailPanel .explain')).toHaveCount(0);
+  findings.selected_readable_seconds = seconds();
   findings.selected_status = await page.locator('#featureFlow').textContent();
   await page.locator('#featureFlow .flow-ask').click();
   await expect(page.locator('#questionContext')).toContainText(feature.name);
@@ -193,11 +195,8 @@ try {
     }
   }
   await Promise.allSettled(pendingReads);
-  expect(explanations.get(feature.id).answer.commit).toBe(initial.commit);
   for (const item of explanations.values()) expect(item.answer.commit).toBe(initial.commit);
   findings.explanations = explanations.size;
-  findings.first_feature_seconds = events.find(e => e.completed?.some(id => initial.nodes.some(n => n.type === 'Feature' && n.id === id)))?.seconds;
-  findings.selected_readable_seconds = events.find(e => e.completed?.includes(feature.id))?.seconds;
   await page.locator('[data-screen="map"]').click();
   if (!baseline) {
     const method = batch ? 'confirmUpload' : 'parseQuickAddRequest', calls = [];
@@ -216,12 +215,10 @@ try {
   }
   await openFeatureReading(page, feature.name);
   if (!baseline) {
-    const citation = page.locator('#featureDescription .claim-evidence').first();
-    await openEvidenceParents(citation);
-    await citation.locator('summary').click();
-    await expect(citation.locator('.evidence-excerpt')).toBeVisible({ timeout: 30000 });
+    await page.locator('#featureFlow .feature-sources summary').click();
+    const full = page.locator('#featureFlow .feature-sources .evidence-button').first();
+    await expect(full).toBeVisible();
     await page.screenshot({ path: path.join(output, 'citation.png') });
-    const full = citation.getByRole('button', { name: '開啟完整來源', exact: true });
     await full.click();
     await expect(page.locator('#sourceCommit')).toHaveAttribute('title', initial.commit);
     await page.screenshot({ path: path.join(output, 'source.png') });

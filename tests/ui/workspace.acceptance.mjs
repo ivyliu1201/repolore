@@ -44,7 +44,8 @@ try {
     await page.screenshot({ path: path.join(output, `overview-${size.width}.png`) });
     await row.locator('.fname').click();
     await expect(page.locator('#detailTitle')).toHaveText(feature.name);
-    await expect(row.locator('.dots i')).toHaveCount(rendered.length);
+    const sides = new Set(feature.evidence.map(ref => project.layers[ref.path]?.side).filter(Boolean));
+    await expect(row.locator('.side-markers .filled')).toHaveCount(sides.size);
     const graph = page.locator('#featureFlow .graph');
     const files = new Set([...ids].map(id => nodes.get(id).path));
     await expect(graph.locator('.nd')).toHaveCount(ids.size > 14 ? files.size : ids.size);

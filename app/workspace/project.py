@@ -3,9 +3,8 @@ from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 
-from app.agent.session import AgentSession, ModelStopped, SendingNotConfirmed, answer_result
+from app.agent.session import AgentSession, ModelStopped, SendingNotConfirmed, answer_result, continuation_prompt
 from app.agent.disclosure import merge_sent
-from app.agent.schema import ANSWER_SCHEMA
 from app.agent.progress import QuestionProgress
 from app.agent.prompt_loader import load_prompt
 from app.agent.explanations import file_explanation, node_prompt, structural_explanation
@@ -96,7 +95,7 @@ class WebProject:
                 self.catalog.refresh(current, self.session.timings)
             answer = self.session.ask('chat', prefix + question, model=request.get('model'), reasoning_effort=request.get('reasoning_effort'),
                                       progress=QuestionProgress(self.database, message_id, message['updated_at']),
-                                      knowledge=knowledge, reference=message_id)
+                                      knowledge=knowledge, reference=message_id, original_question=question)
             with Storage(self.database) as store:
                 store.finish_message(self.saved_conversation['id'], message_id, answer=answer, model=self.session.model)
             return {'answer': answer, 'model': self.session.model, 'reasoning_effort': self.session.reasoning_effort, 'message_id': message_id,
@@ -128,12 +127,7 @@ class WebProject:
                 raise ValueError('專案版本已變更，請重新提問')
             carried = store.carried_reads(str(self.repository.root), revision, message_id)
             self.catalog.check_read_paths(previous, current, carried)
-            paths = {item['path'] for item in current['files']} - {item['path'] for item in carried}
-            data = dict(question=message['question'], carried=carried,
-                        answer={key: previous[key] for key in ANSWER_SCHEMA['properties']
-                                if key in previous and key != 'unread'},
-                        unread=[item for item in previous.get('unread', []) if item['path'] in paths])
-            prompt = load_prompt('chat-continue', data=json.dumps(data, ensure_ascii=False))
+            prompt = continuation_prompt(message['question'], previous, carried, (item['path'] for item in current['files']))
             attempt = store.begin_continuation(message)
         self.active_message = message_id
         try:

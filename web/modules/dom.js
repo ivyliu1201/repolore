@@ -22,3 +22,9 @@ export function nodeTypeLabel(node) {
 }
 export function textElement(tag, text, className) { const element = document.createElement(tag); element.textContent = text; if (className) element.className = className; return element; }
 export function actionButton(text, action, className) { const button = textElement('button', text, className); button.type = 'button'; button.addEventListener('click', action); return button; }
+
+export function symbolText(element, name) {
+  const parts = name.split(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?<=[_/])/);
+  element.replaceChildren(parts[0]);
+  for (const part of parts.slice(1)) element.append(document.createElement('wbr'), part);
+}

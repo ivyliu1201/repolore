@@ -37,6 +37,7 @@ class UIBackend(Backend):
         if mode == 'explain':
             answer['summary'] = '**這個方法是什麼**\n取得批次狀態。\n\n**資料輸入**\n無輸入參數。\n\n**資料輸出**\n回傳 ready 字串。\n\n**處理流程**\n1. 進入方法。\n2. 回傳固定狀態。'
         if mode == 'chat':
+            answer['followups'] = ['批次回傳 ready 的前提是什麼？', '哪個呼叫端會使用 ready？', '如何驗證批次失敗狀態？']
             if '長回答定位' in question:
                 answer['summary'] = '這是新答案的開頭結論。\n\n' + '\n\n'.join('第 ' + str(i) + ' 段：' + '完整的流程說明。' * 12 for i in range(30))
             if '候選修正' in question and '唯一一次自動修正' not in question:

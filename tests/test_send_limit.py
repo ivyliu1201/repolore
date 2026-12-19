@@ -81,7 +81,8 @@ def test_unread_uses_only_this_turn_and_keeps_first_ten_valid_paths(repository, 
     with closing(AgentSession(repo, database, backend)) as session:
         session.ask('overview', 'First')
         assert session.ask('chat', 'Second')['unread'] == valid[:10]
-    assert len(backend.calls) == 2
+    assert len(backend.calls) == 3
+    assert json.loads(backend.calls[-1][1].splitlines()[-1])['unread'] == valid[:10]
 
 
 def test_repair_shares_limit_and_the_next_question_starts_fresh(source, monkeypatch):
@@ -207,8 +208,11 @@ def test_web_and_cli_return_usage_after_rejection(source, monkeypatch, capsys):
     cli = json.loads(capsys.readouterr().out)
     for answer in (indexed['overview'], persisted, explanation, chat, saved, cli):
         assert answer['unread'] == [dict(path='other.py', reason='確認其他入口')]
-        assert answer['sent'] == dict(items=[dict(kind='read', path='service.py', start=1, end=2)],
-                                      chars=1007, limit_reached=True)
+        read = dict(kind='read', path='service.py', start=1, end=2)
+        if answer is explanation:
+            assert answer['sent'] == dict(items=[read], chars=1007, limit_reached=True)
+        else:
+            assert answer['sent'] == dict(items=[read, read], chars=2014, rounds=2, limit_reached=True)
 
 
 def test_no_turn_or_log_means_unlimited(source):

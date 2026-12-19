@@ -182,6 +182,22 @@ function commitLabel(value) {
   return label;
 }
 
+export function canReadMore(sent, rounds = 2) {
+  return Boolean(sent?.incomplete_round || sent?.limit_reached && (sent.rounds || 1) >= rounds);
+}
+
+export function progressLabel(progress) {
+  if (progress.round > 1 && progress.stage === 'model') return '第 ' + progress.round + ' 輪 · 補讀未讀部分';
+  return { model: '讀取來源', validation: '驗證引用', repair: '修正一次' }[progress.stage];
+}
+
+export function mapProgressMessage(progress) {
+  const sides = Object.entries(progress.sides).map(([side, counts]) => side + ' 已讀 ' + counts.read + '／' + counts.total + ' 檔');
+  const last = progress.latest;
+  const location = last && last.path + (last.start ? ':' + last.start : '');
+  return [progressLabel(progress), ...sides, location].filter(Boolean).join(' · ');
+}
+
 export function disclosure(answer, limit, open, map = false, onContinue) {
   const row = textElement('div', '', 'disclosure');
   const list = sentList(answer.sent || {}, answer.commit, limit, open, map ? '功能地圖 · ' : '依據與送出：');
@@ -209,12 +225,14 @@ export function disclosure(answer, limit, open, map = false, onContinue) {
       note.append(line);
     }
     row.append(button);
-    if (onContinue) {
-      const next = actionButton(map ? '補讀未讀部分' : '繼續查證', onContinue, 'btn send continue-reading');
-      if (limit) next.title = '最多再送 ' + limit.toLocaleString('zh-TW') + ' 字元';
-      row.append(next);
-    }
     row.append(note);
+  }
+  const incomplete = answer.sent?.incomplete_round;
+  if (incomplete) row.append(textElement('span', '第 ' + incomplete + ' 輪未完成，可重試', 'flag'));
+  if (onContinue) {
+    const next = actionButton(incomplete ? '重試' : '再讀一輪', onContinue, 'btn send continue-reading');
+    if (limit) next.title = '最多再送 ' + limit.toLocaleString('zh-TW') + ' 字元';
+    row.append(next);
   }
   return { row, list };
 }
@@ -225,7 +243,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     button.dataset.evidence = [commit, evidence.path, evidence.start, evidence.end].join(':');
     return button;
   }
-  function renderClaim(claim, commit, includeText = true, citations = new Map(), numbered = false) {
+  function renderClaim(claim, commit, includeText = true, citations = new Map(), numbered = false, sharedStatus = false) {
     const sources = uniqueEvidence(claim.evidence || []);
     const block = textElement('section', '', 'answer-point');
     if (includeText) {
@@ -245,7 +263,8 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
         markdown(body, claim.flow ? flowText(claim.text) : section ? section[2] : claim.text); block.append(body);
       }
     }
-    const badge = (claim.status === 'Inferred' ? '推論' : '已確認') + ' · 依據 ' + sources.length;
+    const status = claim.status === 'Inferred' ? '推論' : '已確認';
+    const badge = (sharedStatus ? '' : status + ' · ') + '依據 ' + sources.length;
     if (!numbered || !sources.length) {
       const label = textElement('span', numbered ? badge : claimLabel(claim), 'claim-status');
       label.title = claim.label || '來源類型待重新驗證';
@@ -357,14 +376,14 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     if (steps.childElementCount) container.append(steps);
   }
 
-  function renderPoints(container, points, commit, citations) {
+  function renderPoints(container, points, commit, citations, sharedStatus) {
     if (!points.length) return;
     if (getImpact) {
       const section = textElement('section', '', 'answer-flow');
       const list = document.createElement('ol');
       for (const claim of points) {
         const step = document.createElement('li');
-        step.append(renderClaim(claim, commit, true, citations, true));
+        step.append(renderClaim(claim, commit, true, citations, true, sharedStatus));
         list.append(step);
       }
       section.append(list);
@@ -416,7 +435,8 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     for (const claim of matched.filter(claim => claim.status === 'Inferred'))
       container.append(renderClaim(claim, answer.commit, false, citations));
     const points = claims.filter(claim => claim.status !== 'Unresolved');
-    if (!concise && !plan) renderPoints(container, points, answer.commit, citations);
+    const sharedStatus = getImpact && !concise && !plan && points.length && points.every(c => c.status === points[0].status);
+    if (!concise && !plan) renderPoints(container, points, answer.commit, citations, sharedStatus);
     if (!plan) {
       const more = textElement('details', '', 'guidance');
       more.append(textElement('summary', '建議順序、驗證方式與限制'));
@@ -429,6 +449,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     }
     const open = selectReference || ((ref, commit) => loadSource(ref.path, ref.start, ref.end, commit));
     const { row, list: details } = disclosure(answer, getLimit?.(), open, false, onContinue);
+    if (sharedStatus) details.firstChild.after(textElement('div', points[0].status === 'Inferred' ? '所有重點皆為推論' : '所有重點均已確認', 'points-status'));
     for (const claim of matched.filter(claim => claim.status !== 'Inferred')) details.append(renderClaim(claim, answer.commit, false, citations));
     for (const claim of claims.filter(c => c.status === 'Unresolved' && c.evidence?.length))
       details.append(renderClaim(claim, answer.commit, true, citations));

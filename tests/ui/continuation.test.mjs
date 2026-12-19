@@ -8,6 +8,11 @@ test('only the latest completed answer at the current commit offers continuation
   const old = { status: 'complete', answer };
   const latest = { ...old };
   const state = { chats: [old, latest], project: { commit: 'same', head: 'same' } };
+  assert.equal(canContinueAnswer(latest, state), false);
+  answer.sent.incomplete_round = 2;
+  assert.equal(canContinueAnswer(latest, state), true);
+  delete answer.sent.incomplete_round;
+  answer.sent.rounds = 2;
   assert.equal(canContinueAnswer(old, state), false);
   assert.equal(canContinueAnswer(latest, state), true);
   latest.status = 'pending';

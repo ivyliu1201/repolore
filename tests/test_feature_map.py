@@ -60,7 +60,7 @@ def test_full_map_hints_and_incremental_unread(repository, monkeypatch):
     class LimitedMap(Backend):
         def run(self, mode, question, tools):
             result = super().run(mode, question, tools)
-            if len(self.calls) == 1:
+            if len(self.calls) <= 2:
                 with pytest.raises(ValueError, match='送出上限'):
                     tools.read_source('web/App.vue')
                 result['unread'] = unread
@@ -74,13 +74,18 @@ def test_full_map_hints_and_incremental_unread(repository, monkeypatch):
         first = project.dispatch(dict(action='map'))['project']
         assert json.loads(backend.calls[0][1].splitlines()[-1]) == hints
         assert first['overview']['unread'] == unread
+        assert first['overview']['sent']['rounds'] == 2
+        assert json.loads(backend.calls[1][1].splitlines()[-1])['targets'] == ['web/App.vue', 'worker/src/index.ts']
         write('service.py', 'def batch_status():\n    return 2\n')
         commit()
         updated = project.dispatch(dict(action='map'))['project']
-        assert 'reading_hints' not in backend.calls[1][1]
+        assert len(backend.calls) == 3
+        assert 'reading_hints' not in backend.calls[2][1]
         assert updated['overview']['unread'] == unread
         rebuilt = project.dispatch(dict(action='map', rebuild=True))['project']
-        assert json.loads(backend.calls[2][1].splitlines()[-1]) == hints
+        assert json.loads(backend.calls[3][1].splitlines()[-1]) == hints
+        assert len(backend.calls) == 5
+        assert rebuilt['overview']['sent']['rounds'] == 2
         assert rebuilt['overview']['unread'] == []
 
 

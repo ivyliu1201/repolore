@@ -1,11 +1,11 @@
-import { formatElapsed } from './formatting.js';
+import { canReadMore, formatElapsed, mapProgressMessage, progressLabel } from './formatting.js';
 import { $, icon, textElement, actionButton } from './dom.js';
 import { effortLabel, modelSelection } from './models.js';
 
 export const STOPPED_MESSAGE = '已停止，可重試';
 
 export function canContinueAnswer(entry, { chats, project }) {
-  return entry === chats.at(-1) && entry.status === 'complete' && entry.answer?.sent?.limit_reached === true
+  return entry === chats.at(-1) && entry.status === 'complete' && canReadMore(entry.answer?.sent, project.auto_rounds)
     && entry.answer.commit === project.commit && entry.answer.commit === project.head;
 }
 
@@ -56,8 +56,8 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
       content.textContent = state.remoteWork?.queued ? (state.remoteWork.action === 'map' ? '問題已送出，等待功能地圖完成' : '問題已送出，等待目前分析完成') : '問題已送出，等待查證進度回報';
       return;
     }
-    const labels = { model: '讀取來源', validation: '驗證引用', repair: '修正一次' };
-    const { latest, stage, files_read, ranges_read, chars } = progress;
+    const stage = progressLabel(progress);
+    const { latest, files_read, ranges_read, chars } = progress;
     const limit = progress.limit ?? state.project.request_source_chars;
     content.replaceChildren();
     if (latest) {
@@ -68,9 +68,9 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
     }
     const usage = chars == null ? '' : ' · ' + chars.toLocaleString('zh-TW') + (limit ? ' / ' + limit.toLocaleString('zh-TW') : '') + ' 字元';
     content.append(textElement('div', (entry.answer ? '本輪' : '本題') + '已讀取 ' + files_read + ' 份來源、' + ranges_read + ' 段內容' + usage, 'read-count'));
-    if (labels[stage] && entry.stages.at(-1) !== stage) entry.stages.push(stage);
+    if (stage && entry.stages.at(-1) !== stage) entry.stages.push(stage);
     const phases = textElement('div', '', 'phases');
-    entry.stages.forEach((key, i) => phases.append(textElement('span', labels[key], i === entry.stages.length - 1 ? 'now' : 'done')));
+    entry.stages.forEach((key, i) => phases.append(textElement('span', key, i === entry.stages.length - 1 ? 'now' : 'done')));
     content.append(phases);
   }
   function restoreConversation(conversation) {
@@ -126,7 +126,10 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
     const epoch = state.navigationEpoch;
     let conversation = await loadConversation();
     while (epoch === state.navigationEpoch && state.remoteWork?.alive && (state.remoteWork.action || state.remoteWork.queued)) {
-      notify(state.remoteWork.queued ? (state.remoteWork.action === 'map' ? '問題等待功能地圖完成' : '問題等待目前分析完成') : ['ask', 'ask_continue'].includes(state.remoteWork.action) ? '已接回進行中的回答' : '已接回進行中的專案分析');
+      const { action, queued } = state.remoteWork;
+      if (action === 'map' && conversation.map_progress) notify(mapProgressMessage(conversation.map_progress));
+      else if (queued) notify(action === 'map' ? '問題等待功能地圖完成' : '問題等待目前分析完成');
+      else notify(['ask', 'ask_continue'].includes(action) ? '已接回進行中的回答' : '已接回進行中的專案分析');
       await new Promise(resolve => setTimeout(resolve, 1500));
       if (epoch !== state.navigationEpoch) return conversation;
       conversation = await loadConversation();
@@ -167,29 +170,9 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
     const section = $('.answer-next-questions');
     section.replaceChildren();
     if (last?.status !== 'complete') return;
-    const answer = last.answer || {};
-    const change = answer.candidates?.length || answer.additions?.length || answer.impact?.length;
-    const claims = answer.reading?.claims || answer.claims || [];
-    const flow = claims.some(claim => claim.flow || /^流程[／/]/.test(claim.text))
-      || /流程|從開始到完成|經過哪些步驟/.test(last.question);
-    const example = /舉例|舉.{0,4}例子|具體例子/.test(last.question) || claims.some(claim => /^舉例／/.test(claim.text));
-    const questions = change ? [
-      ['如何驗證？', '如何驗證剛才建議的修改？請列出正常、失敗與邊界情境。'],
-      ['影響哪些行為？', '剛才的修改需要保留哪些既有行為，哪些呼叫端可能受影響？'],
-      ['先做哪三步？', '請把剛才的修改建議整理成三個最重要的步驟。'],
-    ] : flow ? [
-      ['哪三步最重要？', '請把剛才的流程整理成三個最重要的步驟。'],
-      ['失敗時呢？', '如果其中一步失敗，使用者會看到什麼，資料會如何處理？請區分已確認與待查證的部分。'],
-      ['哪些方法負責？', '剛才的流程分別由哪些方法負責？請附來源。'],
-    ] : [
-      example ? ['有哪些前提？', '剛才的例子需要哪些前提？實際使用前該確認什麼？']
-        : ['舉個例子？', '請用一個具體例子說明剛才的行為，區分來源已確認的結果與假設。'],
-      ['對應哪些實作？', '剛才提到的行為對應哪些實作？請附來源。'],
-      ['哪裡待確認？', '剛才的回答中，哪些部分尚未確認，會影響什麼判斷？'],
-    ];
-    for (const [label, question] of questions) {
+    for (const question of last.answer?.followups || []) {
       if (question === last.question) continue;
-      const button = actionButton(label, () => fillQuestion(question), 'followup-question');
+      const button = actionButton(question, () => fillQuestion(question), 'followup-question');
       button.title = question;
       section.append(button);
     }

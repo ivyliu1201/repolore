@@ -10,10 +10,11 @@ from app.repository import Repository
 from app.source_policy import ExclusionPolicy
 from app.storage import Storage
 from app.source_tools import SourceTools
-from app.settings import resolve_model, resolve_send_limit
+from app.settings import resolve_auto_rounds, resolve_model, resolve_send_limit
 from .codex_backend import CodexBackend, ModelStopped
-from .disclosure import disclosure_rows, read_receipts, sent_items, sent_usage
+from .disclosure import disclosure_rows, merge_sent, read_receipts, sent_items, sent_usage
 from .validation import CandidateValidationError, validate_answer, reading_context
+from .schema import ANSWER_SCHEMA
 from .models import validate_effort
 from .prompt_loader import load_prompt
 from .telemetry import Timings
@@ -31,6 +32,16 @@ def answer_result(answer, question, snapshot):
                     for candidate in answer['candidates'] for item in candidate['evidence'])
     return {'root': snapshot['root'], 'request': question, **answer,
             'evidence': evidence, 'coverage': status_summary(snapshot), 'reading': reading_context(answer, snapshot)}
+
+
+def continuation_prompt(question, previous, carried, paths=None):
+    unread = (item['path'] for item in previous.get('unread', [])) if paths is None else paths
+    unread = set(unread) - {item['path'] for item in carried}
+    data = dict(question=question, carried=carried,
+                answer={key: previous[key] for key in ANSWER_SCHEMA['properties']
+                        if key in previous and key != 'unread'},
+                unread=[item for item in previous.get('unread', []) if item['path'] in unread])
+    return load_prompt('chat-continue', data=json.dumps(data, ensure_ascii=False))
 
 
 class AgentSession:
@@ -109,7 +120,31 @@ class AgentSession:
         return getattr(self.backend, 'reasoning_effort', None)
 
     def ask(self, mode, question, revision=None, model=None, reasoning_effort=None,
-            progress=None, knowledge=None, check_overview=None, *, reference=None, carried=None):
+            progress=None, knowledge=None, check_overview=None, *, reference=None, carried=None,
+            defer_map=False, original_question=None):
+        options = dict(model=model, reasoning_effort=reasoning_effort, progress=progress, reference=reference)
+        rounds = resolve_auto_rounds() if mode == 'chat' and carried is None else 1
+        result = self._ask_round(mode, question, revision, knowledge=knowledge, check_overview=check_overview,
+                                 carried=carried, defer_map=defer_map, **options)
+        for number in range(2, rounds + 1):
+            if not result['sent']['limit_reached'] or not result['unread']:
+                break
+            revision = result['commit']
+            carried = [dict(commit=revision, path=item['path'], start=item['start'], end=item['end'])
+                       for item in result['sent']['items'] if item['kind'] == 'read']
+            prompt = continuation_prompt(original_question or question, result, carried)
+            try:
+                updated = self._ask_round(mode, prompt, revision, carried=carried, **options)
+            except Exception:
+                result['sent']['incomplete_round'] = number
+                break
+            updated['sent'] = merge_sent(result['sent'], updated['sent'])
+            updated['request'] = question
+            result = updated
+        return result
+
+    def _ask_round(self, mode, question, revision, *, model, reasoning_effort, progress, reference,
+                   knowledge=None, check_overview=None, carried=None, defer_map=False):
         if mode not in {"overview", "explain", "chat"}:
             raise ValueError("Unknown question mode")
         root = str(self.repository.root)
@@ -195,12 +230,13 @@ class AgentSession:
                         check_overview(answer, snapshot)
                     add_features(snapshot, answer["features"])
                     snapshot["semantic_state"] = "complete"
-                    store.save(snapshot, select=False)
+                    if not defer_map:
+                        store.save(snapshot, select=False)
             result = answer_result(answer, request, snapshot)
         except ModelStopped:
             raise
         except Exception:
-            if offset is None or mode != 'overview' or check_overview is not None:
+            if defer_map or offset is None or mode != 'overview' or check_overview is not None:
                 raise
             with Storage(self.database) as store:
                 snapshot = store.snapshot(str(self.repository.root), revision)

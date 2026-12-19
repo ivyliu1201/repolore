@@ -3,15 +3,16 @@ from functools import partial
 import json
 
 from app.agent.disclosure import sent_items
+from app.agent.progress import QuestionProgress
 from app.agent.prompt_loader import load_prompt
 from app.agent.session import ModelStopped, SendingNotConfirmed, answer_result
 from app.feature_map import (OVERVIEW_READING_VERSION, changed_features, map_status, merge_continuation, merge_update,
                              new_entries, with_map_metadata)
 from app.graph import add_features
 from app.indexer import index_repository, snapshot_current, status_summary
-from app.layers import reading_hints, resolve_layers, symbol_layers
+from app.layers import entry_paths, local_layers, reading_hints, resolve_layers, symbol_layers
 from app.source_policy import ExclusionPolicy
-from app.settings import resolve_send_limit
+from app.settings import resolve_auto_rounds, resolve_send_limit
 from app.storage import Storage
 
 
@@ -111,7 +112,7 @@ class ProjectCatalog:
                        'changed_features': sorted(changed_features(overview, snapshot))}
         state = {'commit': revision, 'head': head, 'sending_confirmed': confirmed_at is not None,
                  'sending_confirmed_at': confirmed_at, 'request_source_chars': resolve_send_limit(),
-                 'map_source_chars': resolve_send_limit(mode='overview'),
+                 'map_source_chars': resolve_send_limit(mode='overview'), 'auto_rounds': resolve_auto_rounds(),
                  'exclusions': patterns,
                  'overview': overview, 'map': feature_map,
                  'needs_index': revision != head or not snapshot_current(snapshot, policy)}
@@ -128,6 +129,7 @@ class ProjectCatalog:
         changed.update(path for path, item in saved.items()
                        if path in snapshot['files'] and item.get('blob') != snapshot['files'][path]['blob'])
         return {**state, 'coverage': status_summary(snapshot),
+                'entry_paths': entry_paths(local_layers(snapshot)),
                 'layers': layers, 'symbol_layers': symbol_layers(snapshot, layers),
                 'nodes': snapshot['nodes'], 'edges': snapshot['edges'],
                 'files': [{'path': path, 'language': data['language'], 'line_count': data['line_count'],
@@ -168,11 +170,20 @@ class ProjectCatalog:
 
     def _continuation_prompt(self, current, snapshot):
         overview = self.overview
-        if not overview or overview.get('sent', {}).get('limit_reached') is not True:
+        sent = (overview or {}).get('sent', {})
+        if not (sent.get('incomplete_round') or sent.get('limit_reached') is True):
             raise ValueError('功能地圖未達送出上限')
         if not snapshot or overview['commit'] != current['commit'] or current['commit'] != current['head']:
             raise ValueError('專案版本已變更，請更新功能地圖')
         self.check_read_paths(overview, current)
+        prompt = self._supplement(overview, snapshot)
+        if not prompt:
+            raise ValueError('沒有可補讀的來源')
+        return prompt
+
+    @staticmethod
+    def _supplement(overview, snapshot, *, local=None):
+        hints = reading_hints(snapshot)
         covered = set(overview.get('layers', {}))
         features = []
         for feature in overview['features']:
@@ -180,11 +191,51 @@ class ProjectCatalog:
             covered.update(paths)
             features.append(dict(name=feature['name'], description=feature['description'], evidence_paths=paths))
         targets = [item['path'] for item in overview['unread'] if item['path'] in snapshot['files']]
-        targets.extend(path for paths in reading_hints(snapshot).values() for path in paths if path not in covered)
+        targets.extend(path for paths in hints.values() for path in paths if path not in covered)
+        if local is not None:
+            seen = {local[item['path']]['side'] for item in overview['sent']['items'] if item['kind'] == 'read'}
+            missing = [paths for side, paths in hints.items() if side not in seen and paths]
+            if not missing and not overview['sent']['limit_reached']:
+                return None
+            # Reserve space for a missed side even if the other side fills the target list.
+            for paths in missing:
+                if not set(paths).intersection(targets[:20]):
+                    targets.insert(0, paths[0])
         if not targets:
-            raise ValueError('沒有可補讀的來源')
+            return None
         data = dict(features=features, risks=overview['risks'], targets=list(dict.fromkeys(targets))[:20])
         return load_prompt('map-continue', data=json.dumps(data, ensure_ascii=False))
+
+    def _read_map(self, session, prompt, current, snapshot, *, existing, incremental, check, model, effort):
+        local = local_layers(snapshot)
+        sides = {side: [path for path, item in local.items() if item['side'] == side]
+                 for side in ('後端', '前端')}
+        progress = QuestionProgress(self.database, None, None, sides=sides)
+
+        def read_round(instruction):
+            result = session.ask('overview', instruction, revision=snapshot['commit'], check_overview=check,
+                                 model=model, reasoning_effort=effort, progress=progress, defer_map=True)
+            return {**result, 'model': session.model, 'reasoning_effort': session.reasoning_effort}
+
+        answer = read_round(prompt)
+        if incremental:
+            return answer
+        if check is not None:
+            answer['layers'] = existing.get('layers', {})
+        answer = with_map_metadata(answer, snapshot)
+        answer['product_reading_version'] = OVERVIEW_READING_VERSION
+        if existing:
+            return answer
+        for number in range(2, current['auto_rounds'] + 1):
+            supplement = self._supplement(answer, snapshot, local=local)
+            if not supplement:
+                break
+            try:
+                answer = merge_continuation(answer, read_round(supplement), snapshot)
+            except Exception:
+                answer['sent']['incomplete_round'] = number
+                break
+        return answer
 
     def build_map(self, current, general_session, *, rebuild=False, continue_=False, model=None, reasoning_effort=None):
         if continue_ and rebuild:
@@ -222,28 +273,23 @@ class ProjectCatalog:
                               request='', sent=sent_items([]))
             else:
                 with general_session() as session:
-                    answer = session.ask('overview', prompt, revision=revision, check_overview=check,
-                                         model=model, reasoning_effort=reasoning_effort)
-                    answer.update(model=session.model, reasoning_effort=session.reasoning_effort)
-            if incremental:
-                if continue_:
-                    merged = merge_continuation(self.overview, answer, snapshot)
-                else:
-                    merged = merge_update(self.overview, answer, affected, snapshot)
-                # Derive coverage and citations from the merged map without changing the rollback snapshot.
-                projection = dict(snapshot)
-                self._project(merged, projection, policy)
-                answer = answer_result(merged, merged['request'], projection)
-            else:
-                if check is not None:
-                    answer['layers'] = existing.get('layers', {})
-                answer = with_map_metadata(answer, snapshot)
-                answer['product_reading_version'] = OVERVIEW_READING_VERSION
+                    answer = self._read_map(session, prompt, current, snapshot, existing=existing, incremental=incremental,
+                                            check=check, model=model, effort=reasoning_effort)
+            if continue_:
+                answer = merge_continuation(self.overview, answer, snapshot)
+            elif incremental:
+                answer = merge_update(self.overview, answer, affected, snapshot)
+            projection = dict(snapshot)
+            self._project(answer, projection, policy)
+            answer = answer_result(answer, answer['request'], projection)
+            if not incremental:
+                with Storage(self.database) as store:
+                    store.save(projection, select=False)
             self._publish(answer, incremental)
         except ModelStopped:
             raise
         except Exception:
-            # AgentSession writes the graph before the overview file is published.
+            # Restore the snapshot if publishing the new map failed.
             if not self.overview:
                 snapshot['semantic_state'] = 'failed'
             with Storage(self.database) as store:
