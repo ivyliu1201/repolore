@@ -135,7 +135,8 @@ test('T11 changed implementation uses map commit and no current symbol links', a
 });
 
 function layered(project, side = '後端') {
-  for (const path in project.layers) project.layers[path] = { side, layer: '流程', source: 'local' };
+  // Documents such as README.md stay unclassified, as the indexer reports them.
+  for (const path in project.layers) if (!path.endsWith('.md')) project.layers[path] = { side, layer: '流程', source: 'local' };
   project.layers['service.py'] = { side, layer: '規則', source: 'model' };
   return project;
 }
