@@ -6,6 +6,8 @@ PROMPTS = {
     'system': 'system.md',
     'overview-web': 'tasks/overview-web.md',
     'map-update': 'tasks/map-update.md',
+    'map-continue': 'tasks/map-continue.md',
+    'chat-continue': 'tasks/chat-continue.md',
     'explain-node': 'tasks/explain-node.md',
     'chat-context': 'tasks/chat-context.md',
     'chat-knowledge': 'tasks/chat-knowledge.md',

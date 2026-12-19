@@ -4,6 +4,11 @@ import { effortLabel, modelSelection } from './models.js';
 
 export const STOPPED_MESSAGE = '已停止，可重試';
 
+export function canContinueAnswer(entry, { chats, project }) {
+  return entry === chats.at(-1) && entry.status === 'complete' && entry.answer?.sent?.limit_reached === true
+    && entry.answer.commit === project.commit && entry.answer.commit === project.head;
+}
+
 export function suggestedQuestions(node, name) {
   const questions = {
     Feature: ['什麼時候會用到這個功能？請舉一個例子。', '開始前要準備什麼？完成後怎麼知道成功了？', '什麼情況會讓結果不同？有哪些限制要留意？'],
@@ -32,12 +37,22 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
     if (state.screen === 'question' && follow) focusAnswer(entry);
     else { jump.dataset.message = entry.id; jump.hidden = false; }
   }
+  function focusReplacement(entry) {
+    if (state.screen !== 'question' || entry.continueError) return;
+    const summary = entry.element.querySelector('.answer-summary');
+    summary.tabIndex = -1;
+    summary.focus({ preventScroll: true });
+  }
   function updatePending(entry) {
     const pending = entry.element?.querySelector('.pending-answer');
     if (!pending) return;
     const progress = entry.progress;
     const content = pending.querySelector('.progress-content');
     if (!progress) {
+      if (entry.answer) {
+        content.textContent = '繼續查證中，等待讀取進度';
+        return;
+      }
       content.textContent = state.remoteWork?.queued ? (state.remoteWork.action === 'map' ? '問題已送出，等待功能地圖完成' : '問題已送出，等待目前分析完成') : '問題已送出，等待查證進度回報';
       return;
     }
@@ -52,7 +67,7 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
       content.append(location);
     }
     const usage = chars == null ? '' : ' · ' + chars.toLocaleString('zh-TW') + (limit ? ' / ' + limit.toLocaleString('zh-TW') : '') + ' 字元';
-    content.append(textElement('div', '本題已讀取 ' + files_read + ' 份來源、' + ranges_read + ' 段內容' + usage, 'read-count'));
+    content.append(textElement('div', (entry.answer ? '本輪' : '本題') + '已讀取 ' + files_read + ' 份來源、' + ranges_read + ' 段內容' + usage, 'read-count'));
     if (labels[stage] && entry.stages.at(-1) !== stage) entry.stages.push(stage);
     const phases = textElement('div', '', 'phases');
     entry.stages.forEach((key, i) => phases.append(textElement('span', labels[key], i === entry.stages.length - 1 ? 'now' : 'done')));
@@ -66,11 +81,12 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
     state.conversationId = conversation.id;
     state.chats = conversation.messages.map(message => ({
       id: message.id, question: message.question, node: message.context?.id || null,
+      continueError: message.continue_error, updated: message.updated_at,
       context: message.context, status: message.status, answer: message.answer, progress: message.progress,
       model: message.model, reasoningEffort: message.reasoning_effort, error: message.error, commit: message.commit,
       ...(same ? { element: previous.get(message.id)?.element, rendered: previous.get(message.id)?.rendered } : {}),
       stages: same && previous.get(message.id)?.stages || [],
-      started: performance.now() - Math.max(0, Date.now() - Date.parse(message.created_at)),
+      started: performance.now() - Math.max(0, Date.now() - Date.parse(message.status === 'pending' && message.answer ? message.updated_at : message.created_at)),
       finished: message.status === 'pending' ? null : performance.now() - Math.max(0, Date.now() - Date.parse(message.updated_at)),
     }));
     if (!same) { container.replaceChildren(); jump.hidden = true; }
@@ -80,7 +96,8 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
     container.scrollTop = state.restoreChatScroll ?? scroll;
     delete state.restoreChatScroll;
     const completed = same && state.chats.find(entry => entry.status === 'complete' && previous.get(entry.id)?.status === 'pending');
-    if (completed) answerReady(completed, follow);
+    if (completed && previous.get(completed.id).answer) focusReplacement(completed);
+    else if (completed) answerReady(completed, follow);
     renderQuestionStatus();
   }
 
@@ -109,7 +126,7 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
     const epoch = state.navigationEpoch;
     let conversation = await loadConversation();
     while (epoch === state.navigationEpoch && state.remoteWork?.alive && (state.remoteWork.action || state.remoteWork.queued)) {
-      notify(state.remoteWork.queued ? (state.remoteWork.action === 'map' ? '問題等待功能地圖完成' : '問題等待目前分析完成') : state.remoteWork.action === 'ask' ? '已接回進行中的回答' : '已接回進行中的專案分析');
+      notify(state.remoteWork.queued ? (state.remoteWork.action === 'map' ? '問題等待功能地圖完成' : '問題等待目前分析完成') : ['ask', 'ask_continue'].includes(state.remoteWork.action) ? '已接回進行中的回答' : '已接回進行中的專案分析');
       await new Promise(resolve => setTimeout(resolve, 1500));
       if (epoch !== state.navigationEpoch) return conversation;
       conversation = await loadConversation();
@@ -201,23 +218,48 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
         question.append(textElement('strong', '你', 'message-role'), message);
         entry.element = textElement('div', '', 'agent-answer'); container.append(question, entry.element);
       }
-      if (entry.rendered === entry.status) { if (entry.status === 'pending') updatePending(entry); continue; }
-      entry.rendered = entry.status; entry.element.replaceChildren();
+      const canContinue = canContinueAnswer(entry, state);
+      const renderKey = [entry.status, entry.updated, entry.continueError, canContinue].join('|');
+      if (entry.rendered === renderKey) { if (entry.status === 'pending') updatePending(entry); continue; }
+      entry.rendered = renderKey;
+      const keepAnswer = entry.status === 'pending' && entry.answer && entry.element.querySelector('.answer-summary');
+      if (keepAnswer) {
+        entry.element.querySelector('.pending-answer')?.remove();
+        entry.element.querySelector('.continue-error')?.remove();
+        entry.element.querySelector('.continue-reading')?.remove();
+      } else entry.element.replaceChildren();
       const elapsed = textElement('span', formatElapsed((entry.finished ?? performance.now()) - entry.started), 'answer-elapsed');
       if (entry.status === 'pending') {
         const pending = textElement('div', '', 'pending-answer');
         pending.setAttribute('role', 'status');
         pending.append(elapsed, textElement('div', '', 'progress-content'));
-        entry.element.append(pending);
+        entry.element.prepend(pending);
         updatePending(entry);
+        if (keepAnswer) continue;
       } else if (entry.status === 'failed' || entry.status === 'interrupted') {
         const message = entry.error === STOPPED_MESSAGE ? '已停止' : entry.error;
         entry.element.append(elapsed, textElement('p', message), actionButton('重試回答', () => requestAnswer(entry), 'retry-answer folder-button'));
-      } else {
+      }
+      if (entry.answer) {
+        const resume = event => {
+          const current = state.chats.at(-1);
+          if (current?.id === entry.id && canContinueAnswer(current, state)) {
+            requestAnswer(current, true, event.currentTarget);
+          }
+        };
+        if (canContinue && entry.continueError) {
+          const label = entry.continueError === STOPPED_MESSAGE ? '已停止' : '失敗';
+          const warning = textElement('div', '繼續查證' + label + '，可重試', 'continue-error');
+          warning.setAttribute('role', 'status');
+          const retry = actionButton('重試', resume, 'btn send continue-reading');
+          if (state.project.request_source_chars) retry.title = '最多再送 ' + state.project.request_source_chars.toLocaleString('zh-TW') + ' 字元';
+          warning.append(retry);
+          entry.element.append(warning);
+        }
         const meta = textElement('div', '', 'label');
-        meta.append(elapsed);
+        if (entry.status !== 'pending') meta.append(elapsed);
         if (entry.model) meta.append(textElement('span', '模型：' + entry.model + ' · 推理：' + effortLabel(entry.reasoningEffort), 'answer-model'));
-        renderAnswer(entry.answer, entry.element, entry.question, meta);
+        renderAnswer(entry.answer, entry.element, entry.question, meta, canContinue && !entry.continueError ? resume : null);
       }
     }
     renderFollowups();
@@ -230,8 +272,8 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
     input.style.height = Math.min(maximum, Math.max(44, input.scrollHeight + 2)) + 'px';
     input.style.overflowY = input.scrollHeight + 2 > maximum ? 'auto' : 'hidden';
   }
-  function requestAnswer(entry) {
-    return runModelWork('ask', '分析中', async () => {
+  function requestAnswer(entry, continuing = false, trigger) {
+    return runModelWork(continuing ? 'ask_continue' : 'ask', continuing ? '繼續查證中' : '分析中', async () => {
       const epoch = state.navigationEpoch;
       const isNew = !entry.status;
       if (isNew) {
@@ -239,6 +281,7 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
         if ($('#questionInput').value.trim() === entry.question) $('#questionInput').value = '';
         resizeInput();
       }
+      entry.continueError = null;
       entry.status = 'pending'; entry.started = performance.now(); entry.finished = null;
       entry.progress = null; entry.stages = []; state.remoteWork = null; jump.hidden = true;
       renderConversation();
@@ -258,11 +301,16 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
       };
       pollTimer = setTimeout(poll, 1000);
       try {
-        const result = await api('/api/ask', { question: entry.question, node: entry.node, ...modelSelection(state), message_id: entry.id });
+        const request = { ...modelSelection(state), message_id: entry.id };
+        const result = continuing ? await api('/api/ask/continue', request)
+          : await api('/api/ask', { ...request, question: entry.question, node: entry.node });
         if (result.status === 'pending') { await resumeConversation(); return; }
         const conversation = $('#conversation'); atBottom = conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 64;
         entry.id = result.message_id; entry.answer = result.answer; entry.model = result.model; entry.reasoningEffort = result.reasoning_effort; entry.status = 'complete';
-        applyProject(result.project); notify('回答已完成');
+        const scroll = conversation.scrollTop;
+        applyProject(result.project);
+        if (continuing) conversation.scrollTop = scroll;
+        notify('回答已完成');
         if (state.screen !== 'question') {
           state.unread = true; $('#answerNotification').hidden = false; renderQuestionStatus();
           clearTimeout(state.notificationTimer); state.notificationTimer = setTimeout(() => $('#answerNotification').hidden = true, 5000);
@@ -277,11 +325,16 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
             if (saved.conversation.messages.some(item => item.id === entry.id)) {
               restoreConversation(saved.conversation); state.remoteWork = saved.work;
               if (saved.work?.alive && (saved.work.action || saved.work.queued)) await resumeConversation();
-              if (state.chats.find(item => item.id === entry.id)?.status === 'complete') return;
+              const savedEntry = state.chats.find(item => item.id === entry.id);
+              if (savedEntry?.status === 'complete' && (!continuing ||
+                  (savedEntry.answer.sent?.rounds || 1) > (entry.answer.sent?.rounds || 1))) return;
             }
           } catch { /* Keep the original error and the reconnect control. */ }
           const current = state.chats.find(item => item.id === entry.id) || entry;
-          if (current.status !== 'interrupted') { current.status = 'failed'; current.error = error.message; }
+          if (continuing) {
+            current.status = 'complete';
+            current.continueError ||= error.message;
+          } else if (current.status !== 'interrupted') { current.status = 'failed'; current.error = error.message; }
         }
         throw error;
       }
@@ -289,13 +342,15 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
         stopped = true; clearTimeout(pollTimer);
         if (epoch === state.navigationEpoch) {
           entry.finished = performance.now();
-          renderConversation(); if (entry.status === 'complete') answerReady(entry, atBottom);
+          renderConversation();
+          if (entry.status === 'complete' && continuing) focusReplacement(entry);
+          else if (entry.status === 'complete') answerReady(entry, atBottom);
           const elapsed = entry.element?.querySelector('.answer-elapsed');
           if (elapsed) elapsed.textContent = formatElapsed(entry.finished - entry.started);
           renderQuestionStatus();
         }
       }
-    });
+    }, trigger);
   }
 
   function renderQuestionStatus() {

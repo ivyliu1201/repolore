@@ -109,7 +109,7 @@ class AgentSession:
         return getattr(self.backend, 'reasoning_effort', None)
 
     def ask(self, mode, question, revision=None, model=None, reasoning_effort=None,
-            progress=None, knowledge=None, check_overview=None, *, reference=None):
+            progress=None, knowledge=None, check_overview=None, *, reference=None, carried=None):
         if mode not in {"overview", "explain", "chat"}:
             raise ValueError("Unknown question mode")
         root = str(self.repository.root)
@@ -165,7 +165,7 @@ class AgentSession:
                     progress.begin(revision, log)
                 if reasoning_effort is not None and model:
                     validate_effort(reasoning_effort, model, self.list_models())
-                offset = tools.begin_turn()
+                offset = tools.begin_turn(carried=carried)
                 response = run_model(question, options)
             if progress:
                 progress.update('validation')

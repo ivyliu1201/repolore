@@ -44,6 +44,10 @@ def serve(args):
                 expected = isinstance(error, (ValueError, OSError, RuntimeError, KeyError))
                 message = str(error) if expected else '後端處理失敗，請檢查執行環境'
                 result = {'ok': False, 'error': message}
+                continuation = (request.get('action') == 'ask_continue'
+                                or request.get('action') == 'map' and 'continue' in request)
+                if continuation and isinstance(error, ValueError):
+                    result['invalid_request'] = True
                 try:
                     result['project'] = project.project()
                 except (ValueError, OSError, RuntimeError, KeyError):

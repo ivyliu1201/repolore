@@ -166,7 +166,11 @@ class CodexBackend:
             validate_effort(reasoning_effort, self.model, self.list_models())
         self.reasoning_effort = reasoning_effort
         instruction = "Use only this commit. Verify every citation using read_source."
-        if mode == 'chat':
+        if mode == 'chat' and getattr(tools, 'carried', None):
+            instruction = ("Use only this commit. The host-provided carried ranges were verified using "
+                           "read_source for this question. Cite them without reading them again. "
+                           "Verify all other citations using read_source during this turn.")
+        elif mode == 'chat':
             instruction += (" Read every cited range with read_source during this turn, even if the same commit "
                             "or source appeared in earlier conversation turns. Prior conversation "
                             "is context, not a current source-read record; reopening may discard those records.")

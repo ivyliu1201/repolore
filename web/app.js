@@ -129,8 +129,11 @@ function notify(text, error = false) {
   if (text && !error && !state.busy) dismissStatus = setTimeout(() => line.hidden = true, 4000);
 }
 function showStop(action) {
-  const parent = action === 'ask' ? $('#questionForm') : ['map', 'explain'].includes(action) ? $('#statusLine') : null;
-  $('.send-button').hidden = action === 'ask';
+  let parent = null;
+  if (action === 'ask_continue') parent = $('.pending-answer');
+  else if (action === 'ask') parent = $('#questionForm');
+  else if (action === 'map' || action === 'explain') parent = $('#statusLine');
+  $('.send-button').hidden = ['ask', 'ask_continue'].includes(action);
   const previous = $('.stop-model');
   if (previous && previous.parentElement === parent) return;
   previous?.remove();
@@ -161,7 +164,7 @@ function setBusy(busy) {
   state.busy = busy; $('#statusLine').classList.toggle('busy', busy);
   if (!busy || state.switching) showStop(null);
   for (const button of $$('#folderButton,#leaveButton,#projectSwitchButton')) button.disabled = state.switching;
-  for (const button of $$('#indexButton,#mapButton,#newConversation')) button.disabled = busy;
+  for (const button of $$('#indexButton,#mapButton,#newConversation,.continue-reading')) button.disabled = busy;
   for (const button of $$('.flow-refresh,.exclusions button,#privacyPage .link')) button.disabled = busy;
   const unavailable = busy || !state.project?.commit;
   for (const button of $$('.send-button,.retry-answer')) button.disabled = unavailable;
@@ -280,15 +283,15 @@ $('#indexButton').addEventListener('click', () => runBusy('檢查本機索引中
   await loadExplanations();
 }));
 
-function buildMap() {
-  const rebuild = state.project.map?.status === 'current';
-  return runModelWork('map', '正在建立功能地圖', async () => {
-    const result = await api('/api/map', { ...modelSelection(state), rebuild });
+function buildMap(continuing = false, trigger = $('#mapButton')) {
+  const options = continuing ? { continue: true } : { rebuild: state.project.map?.status === 'current' };
+  return runModelWork('map', continuing ? '正在補讀未讀部分' : '正在建立功能地圖', async () => {
+    const result = await api('/api/map', { ...modelSelection(state), ...options });
     showStop(null);
     applyProject(result.project);
     await loadExplanations();
     notify('功能地圖已更新');
-  }, $('#mapButton'));
+  }, trigger);
 }
 for (const button of $$('[data-screen]')) button.addEventListener('click', () => {
   showScreen(button.dataset.screen);

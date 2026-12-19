@@ -70,6 +70,7 @@ def create_server(port=8766, workspace=None):
                     or self.headers.get('Content-Type', '').split(';')[0] != 'application/json'):
                 return self.send_json(403, {'error': '不允許的來源'})
             action = {'/api/select-folder': 'select', '/api/index': 'index', '/api/ask': 'ask',
+                      '/api/ask/continue': 'ask_continue',
                       '/api/consent': 'consent', '/api/disclosures/clear': 'disclosures_clear',
                       '/api/exclusions': 'exclusions', '/api/map': 'map', '/api/stop': 'stop',
                       '/api/explain': 'explain', '/api/explanations': 'explanations',

@@ -5,7 +5,7 @@ import json
 from app.agent.disclosure import sent_items
 from app.agent.prompt_loader import load_prompt
 from app.agent.session import ModelStopped, SendingNotConfirmed, answer_result
-from app.feature_map import (OVERVIEW_READING_VERSION, changed_features, map_status, merge_update,
+from app.feature_map import (OVERVIEW_READING_VERSION, changed_features, map_status, merge_continuation, merge_update,
                              new_entries, with_map_metadata)
 from app.graph import add_features
 from app.indexer import index_repository, snapshot_current, status_summary
@@ -155,10 +155,43 @@ class ProjectCatalog:
             raise
         return self.state()
 
-    def build_map(self, current, general_session, *, rebuild=False, model=None, reasoning_effort=None):
+    @staticmethod
+    def check_read_paths(previous, current, carried=()):
+        policy = ExclusionPolicy(current['exclusions'])
+        files = {item['path'] for item in current['files']}
+        paths = {item['path'] for item in previous['sent']['items'] if item['kind'] == 'read'}
+        paths.update(item['path'] for item in carried)
+        if isinstance(previous.get('layers'), dict):
+            paths.update(previous['layers'])
+        if policy.evidence_excluded(previous) or any(path not in files or policy.path_category(path) for path in paths):
+            raise ValueError('先前讀取的來源已排除或不在目前版本')
+
+    def _continuation_prompt(self, current, snapshot):
+        overview = self.overview
+        if not overview or overview.get('sent', {}).get('limit_reached') is not True:
+            raise ValueError('功能地圖未達送出上限')
+        if not snapshot or overview['commit'] != current['commit'] or current['commit'] != current['head']:
+            raise ValueError('專案版本已變更，請更新功能地圖')
+        self.check_read_paths(overview, current)
+        covered = set(overview.get('layers', {}))
+        features = []
+        for feature in overview['features']:
+            paths = list(dict.fromkeys(span['path'] for span in feature['evidence']))
+            covered.update(paths)
+            features.append(dict(name=feature['name'], description=feature['description'], evidence_paths=paths))
+        targets = [item['path'] for item in overview['unread'] if item['path'] in snapshot['files']]
+        targets.extend(path for paths in reading_hints(snapshot).values() for path in paths if path not in covered)
+        if not targets:
+            raise ValueError('沒有可補讀的來源')
+        data = dict(features=features, risks=overview['risks'], targets=list(dict.fromkeys(targets))[:20])
+        return load_prompt('map-continue', data=json.dumps(data, ensure_ascii=False))
+
+    def build_map(self, current, general_session, *, rebuild=False, continue_=False, model=None, reasoning_effort=None):
+        if continue_ and rebuild:
+            raise ValueError('補讀與重新建立不能同時執行')
         if not current['sending_confirmed']:
             raise SendingNotConfirmed()
-        if not rebuild and current['map']['status'] == 'current':
+        if not continue_ and not rebuild and current['map']['status'] == 'current':
             return current
         revision = current['commit']
         with Storage(self.database) as store:
@@ -166,10 +199,13 @@ class ProjectCatalog:
         policy = ExclusionPolicy(current['exclusions'])
         affected = set(current['map']['changed_features'])
         existing = None if rebuild else self.overview
-        entries = new_entries(existing, snapshot) if existing else []
+        entries = new_entries(existing, snapshot) if existing and not continue_ else []
         check = None
         incremental = False
-        if not existing:
+        if continue_:
+            incremental = True
+            prompt = self._continuation_prompt(current, snapshot)
+        elif not existing:
             prompt = load_prompt('overview-web')
             prompt += '\n' + json.dumps({'reading_hints': reading_hints(snapshot)}, ensure_ascii=False)
         elif affected or entries:
@@ -190,7 +226,10 @@ class ProjectCatalog:
                                          model=model, reasoning_effort=reasoning_effort)
                     answer.update(model=session.model, reasoning_effort=session.reasoning_effort)
             if incremental:
-                merged = merge_update(self.overview, answer, affected, snapshot)
+                if continue_:
+                    merged = merge_continuation(self.overview, answer, snapshot)
+                else:
+                    merged = merge_update(self.overview, answer, affected, snapshot)
                 # Derive coverage and citations from the merged map without changing the rollback snapshot.
                 projection = dict(snapshot)
                 self._project(merged, projection, policy)

@@ -337,3 +337,17 @@ def test_invalid_setting_stops_before_model_start(source, tmp_path, monkeypatch)
         with pytest.raises(ValueError, match='request_source_chars'):
             session.ask('chat', 'Question')
     assert backend.calls == []
+
+
+def test_carried_ranges_do_not_spend_the_next_turn_budget(source):
+    carried = [dict(commit=source.revision, path='service.py', start=1, end=1)]
+    for limit in (603, 602):
+        source.send_limit = limit
+        source.begin_turn(carried=carried)
+        assert read_receipts(source.evidence_log)[-1]['carried'] == carried
+        if limit == 603:
+            assert source.read_source('service.py', 2, 2)['remaining_chars'] == 0
+        else:
+            with pytest.raises(SendLimitReached):
+                source.read_source('service.py', 2, 2)
+            assert sent_items(read_receipts(source.evidence_log)) == dict(items=[], chars=0, limit_reached=True)

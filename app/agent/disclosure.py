@@ -20,12 +20,17 @@ def read_receipts(log, offset=0):
     return receipts
 
 
-def current_turn(receipts):
+def split_turn(receipts):
     """Only a host-written turn starts a budget, even for a long-lived MCP server."""
     for index in range(len(receipts) - 1, -1, -1):
         if receipts[index].get('kind') == 'turn':
-            return receipts[index]['limit'], receipts[index + 1:]
-    return None, receipts
+            return receipts[index], receipts[index + 1:]
+    return {}, receipts
+
+
+def current_turn(receipts):
+    turn, items = split_turn(receipts)
+    return turn.get('limit'), items
 
 
 def sent_chars(receipts):
@@ -59,6 +64,11 @@ def sent_items(receipts):
             item.update(start=receipt['start'], end=receipt['end'])
         items.append(item)
     return {'items': items, **sent_usage(receipts)}
+
+
+def merge_sent(previous, current):
+    return {**current, 'items': previous['items'] + current['items'],
+            'chars': previous['chars'] + current['chars'], 'rounds': previous.get('rounds', 1) + 1}
 
 
 def disclosure_rows(receipts, root, mode, reference):

@@ -1,4 +1,5 @@
 """Compare a published feature map with an indexed commit."""
+from app.agent.disclosure import merge_sent
 from app.graph import overlaps_evidence
 from app.layers import matching_layers
 
@@ -121,6 +122,23 @@ def merge_update(overview, answer, affected, snapshot):
             'layers': layers, 'unread': overview.get('unread', []),
             'summary': overview['summary'], 'summary_commit': overview.get('summary_commit', overview['commit']),
             'risks': overview['risks'], 'claims': claims, 'claim_sources': _sources(claims, snapshot)}
+
+
+def merge_continuation(overview, answer, snapshot):
+    features = {item['name']: item for item in overview['features']}
+    for item in answer['features']:
+        name = item['name']
+        previous = features.get(name, {})
+        spans = previous.get('evidence', []) + item['evidence']
+        evidence = {(span['path'], span['start'], span['end']): span for span in spans}
+        merged = {**previous, **item, 'evidence': list(evidence.values()), 'verified_commit': snapshot['commit']}
+        merged['sources'] = _sources([merged], snapshot)
+        features[name] = merged
+    layers = {**overview.get('layers', {}), **_saved_layers(answer.get('layers', []), snapshot)}
+    return {**overview, 'features': list(features.values()), 'layers': layers,
+            'risks': answer['risks'], 'unread': answer['unread'],
+            'sent': merge_sent(overview['sent'], answer['sent']),
+            'model': answer.get('model'), 'reasoning_effort': answer.get('reasoning_effort')}
 
 
 def map_status(overview, snapshot):

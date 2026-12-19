@@ -5,7 +5,7 @@ from pathlib import PureWindowsPath
 import re
 from app.layers import LAYERS, SIDES, is_implementation
 from app.source_policy import sensitive
-from .disclosure import current_turn, read_receipts
+from .disclosure import read_receipts, split_turn
 from .schema import ADDITION, ANSWER_SCHEMA, LAYER
 from .telemetry import Timings
 
@@ -66,8 +66,8 @@ def _turn_reads(tools, reads):
     # The session log spans questions. The initial attempt and repair share one turn.
     if not tools.evidence_log:
         return reads
-    _, receipts = current_turn(read_receipts(tools.evidence_log))
-    return [r for r in receipts if r.get("kind", "read") == "read"]
+    turn, receipts = split_turn(read_receipts(tools.evidence_log))
+    return turn.get("carried", []) + [r for r in receipts if r.get("kind", "read") == "read"]
 
 
 def _unread_sources(items, tools, read_paths):
@@ -115,6 +115,8 @@ def validate_answer(answer, tools, *, mode="chat"):
         raise ValueError("模型引用了不同的 commit")
     reads, commits = tools.session_evidence()
     turn_reads = _turn_reads(tools, reads)
+    if tools.carried is not None:
+        reads = turn_reads
     read_paths = {r["path"] for r in turn_reads if r["commit"] == tools.revision}
     answer = {**answer, "unread": _unread_sources(answer["unread"], tools, read_paths)}
     if not isinstance(answer["summary"], str) or sensitive(json.dumps(answer, ensure_ascii=False)):
