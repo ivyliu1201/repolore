@@ -144,10 +144,17 @@ function linkReferences(container, references, methods, open) {
   }
 }
 
-export function sentList({ items = [], chars }, commit, limit, selectReference, prefix = '') {
+export function sentSummary({ items = [], chars, rounds = 1 }) {
+  const count = '讀取 ' + items.length + ' 項 · ' + (chars?.toLocaleString('zh-TW') ?? '—') + ' 字元';
+  return rounds >= 2 ? count + ' · 共 ' + rounds + ' 輪' : count;
+}
+
+export function sentList(receipt, commit, limit, selectReference, prefix = '') {
+  const { items = [], chars, rounds = 1 } = receipt;
   const sent = textElement('details', '', 'sent-list');
-  const header = textElement('summary', prefix + '讀取 ' + items.length + ' 項 · ' + (chars?.toLocaleString('zh-TW') ?? '—') + ' 字元');
+  const header = textElement('summary', prefix + sentSummary(receipt));
   if (limit && chars != null) {
+    limit *= rounds;
     const usage = textElement('span', '', 'usage'), fill = textElement('i', '');
     usage.title = chars.toLocaleString('zh-TW') + ' / ' + limit.toLocaleString('zh-TW');
     fill.style.width = Math.min(100, 100 * chars / limit) + '%';
@@ -175,7 +182,7 @@ function commitLabel(value) {
   return label;
 }
 
-export function disclosure(answer, limit, open, map = false) {
+export function disclosure(answer, limit, open, map = false, onContinue) {
   const row = textElement('div', '', 'disclosure');
   const list = sentList(answer.sent || {}, answer.commit, limit, open, map ? '功能地圖 · ' : '依據與送出：');
   if (!answer.sent && map) {
@@ -201,7 +208,13 @@ export function disclosure(answer, limit, open, map = false) {
       line.append(actionButton(path, () => open({ path, start: 1, end: 1 }, answer.commit), 'link'), ' · ' + reason);
       note.append(line);
     }
-    row.append(button, note);
+    row.append(button);
+    if (onContinue) {
+      const next = actionButton(map ? '補讀未讀部分' : '繼續查證', onContinue, 'btn send continue-reading');
+      if (limit) next.title = '最多再送 ' + limit.toLocaleString('zh-TW') + ' 字元';
+      row.append(next);
+    }
+    row.append(note);
   }
   return { row, list };
 }
@@ -388,7 +401,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     }
   }
 
-  function renderAnswer(answer, container, question = '', metadata) {
+  function renderAnswer(answer, container, question = '', metadata, onContinue) {
     renderWarnings(container, answer);
     const plan = getImpact && ['candidates', 'additions'].some(key => answer[key]?.length);
     const concise = !plan && /(?:三|3)[^。？！\n]{0,16}(?:步|點)/.test(question) && answer.recommendations?.length === 3;
@@ -415,7 +428,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
       if (more.childElementCount > 1) container.append(more);
     }
     const open = selectReference || ((ref, commit) => loadSource(ref.path, ref.start, ref.end, commit));
-    const { row, list: details } = disclosure(answer, getLimit?.(), open);
+    const { row, list: details } = disclosure(answer, getLimit?.(), open, false, onContinue);
     for (const claim of matched.filter(claim => claim.status !== 'Inferred')) details.append(renderClaim(claim, answer.commit, false, citations));
     for (const claim of claims.filter(c => c.status === 'Unresolved' && c.evidence?.length))
       details.append(renderClaim(claim, answer.commit, true, citations));

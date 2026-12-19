@@ -41,6 +41,7 @@ class SourceTools:
         self.evidence_log = Path(evidence_log) if evidence_log else None
         self.send_limit = DEFAULT_SEND_LIMIT if send_limit is None else send_limit
         self._evidence_lock = Lock()
+        self.carried = None
         self.read_ranges = []
         self.history_commits = set()
         with Storage(database) as store:
@@ -112,9 +113,16 @@ class SourceTools:
         self.read_ranges.append(receipt)
         return result
 
-    def begin_turn(self):
+    def begin_turn(self, carried=None):
+        turn = {"kind": "turn", "limit": self.send_limit}
+        if carried is not None:
+            if any(item["commit"] != self.revision or item["path"] not in self.snapshot["files"]
+                   or self.policy.path_category(item["path"]) for item in carried):
+                raise ValueError("先前讀取的來源已排除或不在目前版本")
+            turn["carried"] = carried
         with self.evidence_log.open("a", encoding="utf-8") as log:
-            log.write(json.dumps({"kind": "turn", "limit": self.send_limit}) + "\n")
+            log.write(json.dumps(turn) + "\n")
+        self.carried = carried
         return self.evidence_log.stat().st_size
 
     def _log_evidence(self, kind, tool, receipts, result=None):

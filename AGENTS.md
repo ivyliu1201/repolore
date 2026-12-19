@@ -36,5 +36,5 @@
 模組分工、資料流與對應測試見[架構文件](docs/architecture.md)。
 
 - 開啟專案與本機探索 → `app/workspace/`、`app/`、`web/modules/` → 索引與來源閱讀。
-- 建立地圖、產生說明或提問 → `web/`、`app/workspace/`、`app/agent/` → 模型結果與送出紀錄。
+- 建立或補讀地圖、產生說明、提問或繼續查證 → `web/`、`app/workspace/`、`app/agent/`、`app/` → 發布地圖或保存回答與各輪送出紀錄。
 - 查看隱私與調整排除 → `web/modules/`、`app/workspace/` → 專案紀錄與排除設定。

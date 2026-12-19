@@ -128,3 +128,12 @@ def test_stopped_native_worker_reads_saved_messages_without_changing_pending(rep
     assert worker.database.read_bytes() == before
     with pytest.raises(RuntimeError, match='專案已停止'):
         worker.read_source({})
+
+
+def test_continuation_request_error_survives_worker_transport(transport):
+    worker, pipe, pool = transport
+    result = pool.submit(worker.dispatch, {'action': 'ask_continue', 'message_id': 'one'})
+    request = pipe.receive()
+    pipe.reply(request, ok=False, invalid_request=True, error='此回答未達送出上限')
+    with pytest.raises(ValueError, match='此回答未達送出上限'):
+        result.result(timeout=1)

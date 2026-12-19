@@ -122,6 +122,8 @@ class WorkerProcess:
             except (OSError, queue.Empty):
                 self.close()
                 raise RuntimeError('分析程序未回應，請檢查登入狀態後重新選取專案') from None
+            if result.get('invalid_request'):
+                raise ValueError(result['error'])
             if request['action'] == 'models' and result.get('ok') is not False:
                 type(self)._model_catalog = (resolve_model(), monotonic(), deepcopy(result))
             return result

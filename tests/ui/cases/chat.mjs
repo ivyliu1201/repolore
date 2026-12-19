@@ -752,3 +752,50 @@ test('T23 ordinary and planning answers retain every passage, with inline links 
     await expect(answer.locator('.plan-steps .more > summary')).toHaveText(['還有 1 項','還有 1 項']);
   }
 });
+
+test('T24 only the latest answer can be continued, stopped and retried in place', async ({ page }) => {
+  const project = await indexedProject(page);
+  project.request_source_chars = 120000;
+  const limited = { summary: '第一輪回答', sent: { items: [], chars: 50, limit_reached: true } };
+  await openChat(page, project, limited);
+  const input = page.locator('#questionInput');
+  await input.fill('補充另一題');
+  const asked = page.waitForRequest('**/api/ask');
+  await input.press('Enter');
+  const id = (await asked).postDataJSON().message_id;
+  const answers = page.locator('.agent-answer');
+  await expect(answers.locator('.limit-info')).toHaveCount(2);
+  await expect(answers.first().locator('.continue-reading')).toHaveCount(0);
+  const latest = answers.last();
+  const next = latest.getByRole('button', { name: '繼續查證' });
+  await expect(next).toHaveAttribute('title', '最多再送 120,000 字元');
+
+  let stop, attempts = 0;
+  const stopped = new Promise(resolve => stop = resolve);
+  await page.route('**/api/stop', async route => {
+    await route.fulfill({ json: { stopped: true } });
+    stop();
+  });
+  await page.route('**/api/ask/continue', async route => {
+    expect(route.request().postDataJSON().message_id).toBe(id);
+    if (++attempts === 1) {
+      await stopped;
+      return route.fulfill({ status: 503, json: { error: '已停止，可重試' } });
+    }
+    const answer = { commit: project.commit, summary: '完整回答', sent: { items: [], chars: 85, rounds: 2, limit_reached: false } };
+    return route.fulfill({ json: { project, answer, message_id: id, status: 'complete' } });
+  });
+  await next.click();
+  const pending = latest.locator('.pending-answer');
+  await expect(pending.locator('.answer-elapsed')).toBeVisible();
+  await expect(latest.locator('.answer-summary')).toHaveText(limited.summary);
+  await pending.getByRole('button', { name: '停止' }).click();
+  await expect(latest.locator('.continue-error')).toContainText('繼續查證已停止，可重試');
+  await expect(latest.locator('.answer-summary')).toHaveText(limited.summary);
+  await latest.getByRole('button', { name: '重試', exact: true }).click();
+  await expect(latest.locator('.answer-summary')).toHaveText('完整回答');
+  await expect(latest.locator('.answer-summary')).toBeFocused();
+  await expect(latest.locator('.sent-list summary')).toContainText('85 字元 · 共 2 輪');
+  await expect(answers).toHaveCount(2);
+  await expect(answers.locator('.continue-reading')).toHaveCount(0);
+});

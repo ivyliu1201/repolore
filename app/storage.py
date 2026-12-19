@@ -58,6 +58,7 @@ class Storage:
             for table, column, column_type in (
                 ('conversations', 'reasoning_effort', 'TEXT'),
                 ('messages', 'reasoning_effort', 'TEXT'),
+                ('messages', 'continue_error', 'TEXT'),
                 ('project_settings', 'exclusions', 'TEXT'),
                 ('disclosures', 'chars', 'INTEGER'),
             ):
@@ -158,7 +159,7 @@ class Storage:
             self.connection.execute('UPDATE conversations SET model=?, reasoning_effort=?, updated_at=? WHERE id=?',
                                     (model, reasoning_effort, datetime.now(timezone.utc).isoformat(), conversation_id))
             if message_id:
-                self.connection.execute('UPDATE messages SET model=?, reasoning_effort=? WHERE conversation_id=? AND id=? AND status=?',
+                self.connection.execute('UPDATE messages SET model=?, reasoning_effort=? WHERE conversation_id=? AND id=? AND status=? AND answer IS NULL',
                                         (model, reasoning_effort, conversation_id, message_id, 'pending'))
 
     def messages(self, conversation_id):
@@ -191,8 +192,53 @@ class Storage:
                                     (status, json.dumps(answer, ensure_ascii=False) if answer is not None else None, model, error,
                                      datetime.now(timezone.utc).isoformat(), conversation_id, message_id))
 
+    def latest_message(self, conversation_id):
+        row = self.connection.execute('SELECT * FROM messages WHERE conversation_id=? '
+                                      'ORDER BY created_at DESC, rowid DESC LIMIT 1', (conversation_id,)).fetchone()
+        return message_from_row(row) if row else None
+
+    def carried_reads(self, root, revision, message_id):
+        rows = self.connection.execute("""
+            SELECT DISTINCT revision AS "commit", path, start, end FROM disclosures
+            WHERE root=? AND revision=? AND action='ask' AND reference=? AND kind='read'
+            ORDER BY id
+        """, (root, revision, message_id))
+        return [dict(row) for row in rows]
+
+    def begin_continuation(self, message):
+        now = datetime.now(timezone.utc).isoformat()
+        with self.connection:
+            result = self.connection.execute("""
+                UPDATE messages SET status='pending', continue_error=NULL, updated_at=?
+                WHERE conversation_id=? AND id=? AND status='complete' AND updated_at=?
+                  AND rowid=(SELECT rowid FROM messages WHERE conversation_id=?
+                             ORDER BY created_at DESC, rowid DESC LIMIT 1)
+            """, (now, message['conversation_id'], message['id'], message['updated_at'], message['conversation_id']))
+            if not result.rowcount:
+                raise ValueError('只能繼續查證最新且已完成的回答')
+        return now
+
+    def finish_continuation(self, conversation_id, message_id, answer, model, effort):
+        with self.connection:
+            self.connection.execute("""
+                UPDATE messages SET status='complete', answer=?, model=?, reasoning_effort=?, updated_at=?
+                WHERE conversation_id=? AND id=? AND status='pending' AND answer IS NOT NULL
+            """, (json.dumps(answer, ensure_ascii=False), model, effort,
+                  datetime.now(timezone.utc).isoformat(), conversation_id, message_id))
+
+    def fail_continuation(self, conversation_id, message_id, error):
+        with self.connection:
+            self.connection.execute("""
+                UPDATE messages SET status='complete', continue_error=?, updated_at=?
+                WHERE conversation_id=? AND id=? AND status='pending' AND answer IS NOT NULL
+            """, (error, datetime.now(timezone.utc).isoformat(), conversation_id, message_id))
+
     def interrupt_messages(self, conversation_id):
         with self.connection:
+            self.connection.execute("""
+                UPDATE messages SET status='complete', continue_error='上次續查已中斷', updated_at=?
+                WHERE conversation_id=? AND status='pending' AND answer IS NOT NULL
+            """, (datetime.now(timezone.utc).isoformat(), conversation_id))
             self.connection.execute("UPDATE messages SET status='interrupted', error=?, updated_at=? WHERE conversation_id=? AND status='pending'",
                                     ('上次處理已中斷；可手動重試', datetime.now(timezone.utc).isoformat(), conversation_id))
 

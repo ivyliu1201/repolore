@@ -372,7 +372,10 @@ summary{cursor:pointer}
   font:13px Consolas,monospace;
   color:var(--muted)
 }
-.agent-answer:has(.pending-answer) {border:1px dashed #c7ced5;padding:12px 14px}
+.agent-answer:has(.pending-answer):not(:has(.answer-summary)) {border:1px dashed #c7ced5;padding:12px 14px}
+.continue-error {display:flex;gap:12px;align-items:center;color:var(--send-ink)}
+.continue-reading {font-size:13px;padding:5px 10px}
+.agent-answer:has(.answer-summary) .pending-answer,.continue-error {margin-bottom:12px}
 .pending-answer {display:flex;gap:14px;align-items:center;font-size:13px}
 .pending-answer .answer-elapsed {font:600 16px var(--mono);flex:none}
 .pending-answer .progress-content {min-width:0;overflow-wrap:anywhere}

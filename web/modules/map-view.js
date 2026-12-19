@@ -41,7 +41,9 @@ export function renderMap(state, select, build, selectReference) {
     const risks = el('ul', '', 'limits');
     for (const risk of new Set(overview.risks)) risks.append(el('li', risk));
     purpose.append(summary, risks);
-    info = disclosure(overview, project.map_source_chars, selectReference, true).row;
+    const current = overview.commit === commit && project.head === commit;
+    info = disclosure(overview, project.map_source_chars, selectReference, true,
+      current ? event => build(true, event.currentTarget) : null).row;
     purpose.append(info);
   } else {
     purpose.append(el('div', '本機索引完成', 'label'),
@@ -52,7 +54,7 @@ export function renderMap(state, select, build, selectReference) {
   if (project.coverage?.state === 'partial' || project.needs_index) purpose.append(el('p', '索引待更新或解析不完整，請查看分析狀態。', 'coverage-warning'));
   const count = layers.changed.size;
   const button = actionButton(!overview ? '建立功能地圖' : count ? count + ' 個功能有變動 · 更新' : '重新建立',
-    build, !overview || count ? 'btn send' : 'link');
+    () => build(), !overview || count ? 'btn send' : 'link');
   button.id = 'mapButton';
   button.disabled = state.busy;
   info.append(button);

@@ -476,3 +476,31 @@ test('T23 stable feature selection, depth, layers and explicit context', async (
   await page.locator('#questionContext').click();
   await expect(page.locator('#questionContext')).toBeHidden();
 });
+
+test('T24 continuing a map adds the frontend implementation to the original feature', async ({ page }) => {
+  const project = await indexedProject(page);
+  const feature = project.nodes.find(node => node.type === 'Feature');
+  project.map_source_chars = 200000;
+  project.overview.sent = { items: [], chars: 100, limit_reached: true };
+  project.layers['service.py'] = { layer: '流程', side: '後端' };
+  await page.route('**/api/map', route => {
+    const request = route.request().postDataJSON();
+    expect(request.continue).toBe(true);
+    expect(request.rebuild).toBeFalsy();
+    const node = { id: 'vue-submit', type: 'Symbol', name: 'submitBatch', path: 'App.vue', line: 2, end_line: 4 };
+    project.nodes.push(node);
+    project.edges.push({ type: 'IMPLEMENTS', source: node.id, target: feature.id });
+    project.layers[node.path] = { layer: '入口', side: '前端', source: 'model' };
+    project.overview.sent = { items: [], chars: 180, rounds: 2, limit_reached: false };
+    return route.fulfill({ json: { project } });
+  });
+  await start(page, project);
+  const cell = page.locator('#featureCatalog tbody tr').filter({ hasText: feature.name }).locator('[data-column="前端"]');
+  await expect(cell.getByText('submitBatch')).toHaveCount(0);
+  const next = page.getByRole('button', { name: '補讀未讀部分' });
+  await expect(next).toHaveAttribute('title', '最多再送 200,000 字元');
+  await next.click();
+  await expect(cell.getByText('submitBatch')).toBeVisible();
+  await expect(page.locator('.head .sent-list summary')).toContainText('共 2 輪');
+  await expect(next).toHaveCount(0);
+});

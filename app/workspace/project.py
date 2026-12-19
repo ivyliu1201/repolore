@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 
 from app.agent.session import AgentSession, ModelStopped, SendingNotConfirmed, answer_result
+from app.agent.disclosure import merge_sent
+from app.agent.schema import ANSWER_SCHEMA
 from app.agent.progress import QuestionProgress
 from app.agent.prompt_loader import load_prompt
 from app.agent.explanations import file_explanation, node_prompt, structural_explanation
@@ -107,6 +109,50 @@ class WebProject:
             raise
         finally:
             self.active_message = None
+
+    def continue_answer(self, request):
+        current = self.project()
+        if not current['sending_confirmed']:
+            raise SendingNotConfirmed()
+        conversation_id = self.saved_conversation['id']
+        message_id = request.get('message_id')
+        with Storage(self.database) as store:
+            message = store.latest_message(conversation_id)
+            if not message or message['id'] != message_id or message['status'] != 'complete':
+                raise ValueError('只能繼續查證最新且已完成的回答')
+            previous = message['answer']
+            revision = message['commit']
+            if not previous or previous.get('sent', {}).get('limit_reached') is not True:
+                raise ValueError('此回答未達送出上限')
+            if revision != current['head'] or revision != current['commit']:
+                raise ValueError('專案版本已變更，請重新提問')
+            carried = store.carried_reads(str(self.repository.root), revision, message_id)
+            self.catalog.check_read_paths(previous, current, carried)
+            paths = {item['path'] for item in current['files']} - {item['path'] for item in carried}
+            data = dict(question=message['question'], carried=carried,
+                        answer={key: previous[key] for key in ANSWER_SCHEMA['properties']
+                                if key in previous and key != 'unread'},
+                        unread=[item for item in previous.get('unread', []) if item['path'] in paths])
+            prompt = load_prompt('chat-continue', data=json.dumps(data, ensure_ascii=False))
+            attempt = store.begin_continuation(message)
+        self.active_message = message_id
+        try:
+            answer = self.session.ask('chat', prompt, revision=revision, carried=carried, reference=message_id,
+                                      progress=QuestionProgress(self.database, message_id, attempt),
+                                      model=request.get('model'), reasoning_effort=request.get('reasoning_effort'))
+            answer['sent'] = merge_sent(previous['sent'], answer['sent'])
+            answer['request'] = previous.get('request', message['question'])
+            with Storage(self.database) as store:
+                store.finish_continuation(conversation_id, message_id, answer, self.session.model,
+                                          self.session.reasoning_effort)
+        except Exception as error:
+            with Storage(self.database) as store:
+                store.fail_continuation(conversation_id, message_id, str(error) or '繼續查證失敗')
+            raise
+        finally:
+            self.active_message = None
+        return {'answer': answer, 'model': self.session.model, 'reasoning_effort': self.session.reasoning_effort,
+                'message_id': message_id, 'status': 'complete', 'project': current}
 
     def project(self):
         return self.catalog.state()
@@ -224,8 +270,13 @@ class WebProject:
             rebuild = request.get('rebuild', False)
             if not isinstance(rebuild, bool):
                 raise ValueError('rebuild 必須是布林值')
-            current = self.catalog.refresh(self.project(), self.session.timings)
-            return {'project': self.catalog.build_map(current, self._general_session, rebuild=rebuild,
+            continue_ = request.get('continue', False)
+            if not isinstance(continue_, bool):
+                raise ValueError('continue 必須是布林值')
+            current = self.project()
+            if not continue_:
+                current = self.catalog.refresh(current, self.session.timings)
+            return {'project': self.catalog.build_map(current, self._general_session, rebuild=rebuild, continue_=continue_,
                                                       model=request.get('model'), reasoning_effort=effort)}
         if action == 'explain':
             revision = request['commit']
@@ -256,6 +307,8 @@ class WebProject:
             return result
         if action == 'source':
             return self.read_source(request)
+        if action == 'ask_continue':
+            return self.continue_answer(request)
         if action == 'ask':
             return self.ask(request)
         raise ValueError('不支援的操作')

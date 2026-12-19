@@ -26,6 +26,7 @@ class Workspace:
         self.active_action = None
         self.waiting_question = False
         self.question = None
+        self.continuing_id = None
 
     def update(self, response):
         if response.get('project') is not None:
@@ -82,6 +83,7 @@ class Workspace:
                 self.worker = self.current = None
                 self.lock = threading.Lock()
                 self.active_action = None
+                self.continuing_id = None
                 self.waiting_question = False
                 self.question = None
             if request['action'] == 'leave':
@@ -107,7 +109,7 @@ class Workspace:
         with self.state_lock:
             self.check_session(request)
             if request['action'] == 'stop' and (
-                    self.switching or not self.worker or self.active_action not in {'ask', 'map', 'explain'}):
+                    self.switching or not self.worker or self.active_action not in {'ask', 'ask_continue', 'map', 'explain'}):
                 return {'stopped': False}
             if self.switching:
                 raise RuntimeError('專案切換尚未完成')
@@ -136,8 +138,12 @@ class Workspace:
                             raise RuntimeError('等待目前模型回合逾時，可重試')
                     self.waiting_question = False
                 if self.waiting_question or not operation_lock.acquire(blocking=False):
+                    if request['action'] == 'ask_continue' or (request['action'] == 'map' and request.get('continue')):
+                        raise ValueError('目前操作尚未完成')
                     raise RuntimeError('目前操作尚未完成')
                 self.active_action = request['action']
+                if request['action'] == 'ask_continue':
+                    self.continuing_id = request.get('message_id')
                 if request['action'] == 'ask':
                     self.remember_question(request)
             waiting_seconds = monotonic() - queued_at
@@ -154,7 +160,7 @@ class Workspace:
                     response = worker.read_disclosures(request)
                 else:
                     response = worker.dispatch(request)
-                if request['action'] == 'ask':
+                if request['action'] in ('ask', 'ask_continue'):
                     response['waiting_seconds'] = waiting_seconds
                     response['service_seconds'] = monotonic() - service_started
             except Exception:
@@ -168,7 +174,7 @@ class Workspace:
                 if request['action'] == 'conversation':
                     alive = worker.is_alive()
                     response['work'] = {'action': self.active_action if alive else None,
-                                        'message_id': self.question['id'] if self.question else None,
+                                        'message_id': self.question['id'] if self.question else self.continuing_id,
                                         'queued': self.waiting_question, 'alive': alive}
                     conversation = response.get('conversation')
                     if conversation:
@@ -182,7 +188,10 @@ class Workspace:
                         if not alive:
                             for message in messages:
                                 if message['status'] == 'pending':
-                                    message.update(status='interrupted', error='後端已停止；請重新選取專案後手動重試')
+                                    if message.get('answer'):
+                                        message.update(status='complete', continue_error='上次續查已中斷')
+                                    else:
+                                        message.update(status='interrupted', error='後端已停止；請重新選取專案後手動重試')
                                     message.pop('progress', None)
                 return self.update(response)
         finally:
@@ -191,6 +200,7 @@ class Workspace:
                     operation_lock.release()
                     if session == self.session_id:
                         self.active_action = None
+                        self.continuing_id = None
                         if request['action'] == 'ask':
                             self.question = None
                     self.condition.notify_all()
