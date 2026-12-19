@@ -36,6 +36,6 @@
 
 模組分工、資料流與對應測試見[架構文件](docs/architecture.md)。
 
-- 開啟專案與本機探索 → `app/workspace/`、`app/`、`web/modules/` → 依 commit 建立索引與框架訊號快照，合併同 blob 的分層標記並提供來源閱讀。
+- 開啟專案與本機探索 → `app/workspace/`、`app/`、`web/modules/` → 依 commit 索引框架訊號與套件清單的執行端，合併同 blob 的分層標記並提供來源閱讀。
 - 建立或補讀地圖、產生節點說明、提問或繼續查證 → `web/`、`app/workspace/`、`app/agent/`、`app/` → 依收據自動續讀、顯示進度，發布一次地圖或保存同一則回答與各輪送出紀錄。
 - 查看隱私與調整排除 → `web/modules/`、`app/workspace/` → 專案紀錄與排除設定。

@@ -1,5 +1,6 @@
 """Infer file and symbol responsibilities and reuse blob-verified map labels."""
 from collections import defaultdict
+import json
 from pathlib import PurePosixPath
 from posixpath import splitext
 import re
@@ -49,6 +50,11 @@ RULES = {
 }
 
 SIGNAL_BYTES = 200 * 1024
+FRONT_PACKAGES = {"vue", "react", "react-dom", "svelte", "@angular/core", "solid-js", "preact", "@sveltejs/kit"}
+BACK_PACKAGES = {"express", "fastify", "koa", "hono", "@nestjs/core", "@hapi/hapi", "restify", "polka",
+                 "wrangler", "@cloudflare/workers-types", "prisma", "mongoose", "pg", "mysql2", "better-sqlite3"}
+BACK_MANIFEST = re.compile(r"pyproject\.toml|requirements.*\.txt|go\.mod|pom\.xml|build\.gradle.*|"
+                           r"Gemfile|composer\.json|.*\.csproj")
 JS = SCRIPT_EXTENSIONS | {".tsx", ".jsx", ".vue", ".svelte"}
 # Ordered by responsibility. A neutral side leaves the execution environment to the project context.
 SIGNALS = (
@@ -57,7 +63,8 @@ SIGNALS = (
     ("入口", "後端", JS,
      r"@(?:Controller|Cron|OnEvent|MessagePattern|EventPattern)\b|"
      r"\b(?:app|router|fastify|server)\.(?:get|post|put|delete|patch|all|route|use)\s*\(|"
-     r"\bexport\s+default\s*\{\s*(?:async\s+)?fetch\b|\baddEventListener\s*\(\s*['\"]fetch['\"]|"
+     r"\bexport\s+default\s*\{[\s\S]{0,800}?\bfetch\s*(?::|\([^)]*\)\s*[:{])|"
+     r"\baddEventListener\s*\(\s*['\"]fetch['\"]|"
      r"\b(?:export\s+(?:const|(?:async\s+)?function)\s+handler|exports\.handler)\b|"
      r"\b(?:from\s*|require\(\s*)['\"]commander['\"]|"
      r"\bexport\s+(?:const|(?:async\s+)?function)\s+(?:GET|POST|PUT|PATCH|DELETE)\b"),
@@ -93,12 +100,45 @@ SIGNALS = (
 )
 
 
+def _package_side(text):
+    try:
+        package = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(package, dict):
+        return None
+    dependencies = set()
+    for field in ("dependencies", "devDependencies"):
+        group = package.get(field)
+        if isinstance(group, dict):
+            dependencies.update(group)
+    if dependencies & {"next", "nuxt"}:
+        return None
+    # Vite alone is a build tool. A UI framework supplies the frontend signal.
+    front = not FRONT_PACKAGES.isdisjoint(dependencies)
+    back = not BACK_PACKAGES.isdisjoint(dependencies) or any(d.startswith("@aws-sdk/") for d in dependencies)
+    if front == back:
+        return None
+    return "前端" if front else "後端"
+
+
+def manifest_signal(path, text):
+    name = path.rsplit("/", 1)[-1]
+    if name == "package.json":
+        # An undecided package still forms a boundary for parent manifests.
+        return {"manifest_side": _package_side(text)}
+    if BACK_MANIFEST.fullmatch(name):
+        return {"manifest_side": "後端"}
+    return {}
+
+
 def framework_signal(path, text):
     suffix = PurePosixPath(path).suffix.lower()
     if not is_implementation(path):
         return None
     prefix = text[:SIGNAL_BYTES].encode("utf-8")[:SIGNAL_BYTES].decode("utf-8", "ignore")
-    prefix = re.sub(r"(?m)^[ \t]*(?://|#).*", "", prefix)
+    # Preserve offsets for bounded searches such as the Worker handler.
+    prefix = re.sub(r"(?m)^[ \t]*(?://|#).*", lambda m: " " * len(m[0]), prefix)
     for layer, side, extensions, pattern in SIGNALS:
         if suffix in extensions and re.search(pattern, prefix, re.MULTILINE):
             return {"layer": layer, "side": side}
@@ -121,7 +161,7 @@ def _other(path, data):
             or not {"config", "settings", "constants", "types", "scripts"}.isdisjoint(path.parts[:-1]))
 
 
-def _side(path, directories):
+def _side(path, directories, signal):
     if path.suffix in BACK_EXTENSIONS:
         return "後端"
     if path.stem == "route" and {"app", "api"} <= directories:
@@ -133,6 +173,9 @@ def _side(path, directories):
             return "後端"
         if path.stem.endswith((".component", ".guard")):
             return "前端"
+        # Outbound clients also live under api/. Let their package or importers decide.
+        if "api" in directories and signal.get("layer") != "資料":
+            return "後端"
     return None
 
 
@@ -169,6 +212,16 @@ def _layer(path, directories, side, kinds, hex_apps):
     return None
 
 
+def _manifest_sides(files):
+    sides = {}
+    for name, data in files.items():
+        if "manifest_side" in data:
+            manifest = PurePosixPath(name)
+            if manifest.name == "package.json" or manifest.parent not in sides:
+                sides[manifest.parent] = data["manifest_side"]
+    return sides
+
+
 def local_layers(snapshot):
     handlers = {edge["source"] for edge in snapshot.get("edges", []) if edge["type"] == "HANDLES"}
     kinds = defaultdict(set)
@@ -184,37 +237,30 @@ def local_layers(snapshot):
     hex_apps = {p.parent / "app" for path in paths.values() for p in path.parents
                 if p.name.lower() in {"infra", "infrastructure", "entry", "adapters"}}
     result = {name: {"layer": None, "side": None} for name in files}
-    pending = {}
-    script_sides = set()
+    manifests = _manifest_sides(files) if isinstance(files, dict) else {}
+    pending, sides = {}, {}
     for name, path in paths.items():
         data = files[name] if isinstance(files, dict) else {}
         lower = PurePosixPath(name.lower())
+        if lower.suffix == ".sql":
+            result[name] = {"layer": "資料", "side": "後端"}
+            continue
+        is_test = "Test" in kinds[name] or _test_path(lower)
+        if not is_test and _other(lower, data):
+            continue
         directories = set(lower.parts[:-1])
         signal = data.get("signal") or {}
-        side = signal.get("side") or _side(lower, directories)
-        if "Test" in kinds[name] or _test_path(lower):
-            result[name] = {"layer": "測試", "side": side}
-        elif not _other(lower, data):
-            pending[name] = (directories, signal.get("layer"), side)
-            if lower.suffix in JS and side and not (lower.stem == "route" and "app" in directories):
-                script_sides.add(side)
-    sides = {name: label["side"] for name, label in result.items() if label["layer"] == "測試"}
-    for name, (directories, signal, side) in pending.items():
-        path = paths[name]
-        if not side and path.suffix.lower() in SCRIPT_EXTENSIONS and len(script_sides) == 1:
-            side = next(iter(script_sides))
-        if not side and "api" in directories and path.suffix.lower() in SCRIPT_EXTENSIONS:
-            side = "後端"
+        side = signal.get("side") or _side(lower, directories, signal)
+        if not side and manifests:
+            side = next((manifests[p] for p in path.parents if p in manifests), None)
         sides[name] = side
+        pending[name] = (directories, "測試" if is_test else signal.get("layer"))
     # Side decides how ambiguous words such as services or handlers are read, so settle it first.
     _inherit_import_side(snapshot, sides)
     for name, side in sides.items():
-        if name in pending:
-            directories, signal, _ = pending[name]
-            layer = signal or _layer(paths[name], directories, side, kinds[name], hex_apps)
-            result[name] = {"layer": layer, "side": side}
-        else:
-            result[name]["side"] = side
+        directories, signal = pending[name]
+        layer = signal or _layer(paths[name], directories, side, kinds[name], hex_apps)
+        result[name] = {"layer": layer, "side": side}
     return result
 
 
@@ -322,7 +368,8 @@ def resolve_layers(snapshot, saved):
     result = {path: {**item, "source": "local"} for path, item in local_layers(snapshot).items()}
     for path, item in matching_layers(snapshot, saved).items():
         data = snapshot["files"][path]
-        if data.get("signal") or result[path]["layer"] == "測試" or not is_implementation(path, data):
+        if (data.get("signal") or result[path]["layer"] == "測試" or path.lower().endswith(".sql")
+                or not is_implementation(path, data)):
             continue
         result[path] = {"layer": item["layer"], "side": item["side"], "source": "model", "reason": item["reason"]}
     return result

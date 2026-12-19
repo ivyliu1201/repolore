@@ -1,13 +1,13 @@
 """Coordinate initial and incremental commit-scoped indexing."""
 from datetime import datetime, timezone
 from app.graph import build_graph
-from app.layers import framework_signal
+from app.layers import framework_signal, manifest_signal
 from app.storage import Storage
 from app.repository import Repository, validate_database
 from app.source_policy import ExclusionPolicy, content_category
 from app.parsers import parse_file
 
-PARSER_VERSION = 'layer-signals-1'
+PARSER_VERSION = 'layer-signals-2'
 
 
 def snapshot_current(snapshot, policy):
@@ -57,6 +57,7 @@ def index_repository(repo, database, revision=None, retry=False, *, select=True)
                     "errors": [{"path": path, "line": error.lineno, "reason": "Syntax error"}]}
         if signal := framework_signal(path, text):
             data["signal"] = signal
+        data.update(manifest_signal(path, text))
         data["blob"] = entry["blob"]
         data["size"] = entry["size"]
         data["line_count"] = len(text.splitlines())

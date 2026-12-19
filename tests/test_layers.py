@@ -5,7 +5,8 @@ import pytest
 
 from app.indexer import index_repository
 from app.storage import Storage
-from app.layers import SIGNAL_BYTES, framework_signal, local_layers, reading_hints, resolve_layers, symbol_layers
+from app.layers import (SIGNAL_BYTES, framework_signal, local_layers, manifest_signal, reading_hints,
+                        resolve_layers, symbol_layers)
 
 
 def test_hints_sort_before_limiting_each_side_and_skip_missing_side():
@@ -163,6 +164,90 @@ def test_files_without_side_inherit_the_side_they_import():
     assert layers['checks/api.test.ts'] == {'layer': '測試', 'side': '後端'}
     assert layers['checks/app.test.ts'] == {'layer': '測試', 'side': '前端'}
     assert layers['checks/lone.test.ts'] == {'layer': '測試', 'side': None}
+
+
+@pytest.mark.parametrize('deps,dev,side', [
+    (['react'], ['express'], None),
+    (['react', 'next'], [], None),
+    (['vue'], ['nuxt'], None),
+    ([], ['vite'], None),
+    (['svelte'], ['vite'], '前端'),
+    ([], ['@angular/core'], '前端'),
+    (['@aws-sdk/client-s3'], [], '後端'),
+    ([], ['@cloudflare/workers-types'], '後端'),
+])
+def test_package_side_combines_runtime_and_dev_dependencies(deps, dev, side):
+    text = json.dumps({'dependencies': dict.fromkeys(deps, '*'), 'devDependencies': dict.fromkeys(dev, '*')})
+    assert manifest_signal('pkg/package.json', text) == {'manifest_side': side}
+
+
+@pytest.mark.parametrize('name', [
+    'pyproject.toml', 'requirements.txt', 'requirements-dev.txt', 'go.mod', 'pom.xml',
+    'build.gradle', 'build.gradle.kts', 'Gemfile', 'composer.json', 'Orders.csproj',
+])
+def test_backend_manifests_apply_only_to_descendants(name):
+    files = {'pkg/' + name: manifest_signal(name, ''), 'pkg/bin/run.sh': {}, 'other/bin/run.sh': {}}
+    layers = local_layers({'files': files})
+    assert layers['pkg/bin/run.sh']['side'] == '後端'
+    assert layers['other/bin/run.sh']['side'] is None
+
+
+def test_nearest_package_tracks_commits_even_for_reused_sources(repository):
+    repo, db, write, commit, _ = repository
+    write('package.json', '{"dependencies":{"vue":"*"}}')
+    write('pkg/package.json', '{"devDependencies":{"wrangler":"*"}}')
+    write('pkg/services/orders.ts', "import { item } from '../web/item';")
+    write('pkg/web/item.ts', 'export const item = 1;')
+    write('pkg/web/http.ts', 'export default { fetch: handle };')
+    write('pkg/shared/package.json', '{"dependencies":{"react":"*", "express":"*"}}')
+    write('pkg/shared/data.ts', 'export const data = [];')
+    write('pkg/empty/package.json', '{invalid')
+    write('pkg/empty/data.ts', 'export const data = [];')
+    write('services/orders.ts', 'export const orders = [];')
+    commit()
+    write('pkg/package.json', '{"dependencies":{"preact":"*"}}')
+    index_repository(repo, db)
+    with Storage(db) as store:
+        layers = local_layers(store.snapshot(str(repo.resolve())))
+    assert layers['pkg/services/orders.ts'] == dict(side='後端', layer='流程')
+    assert layers['pkg/web/item.ts']['side'] == '前端'
+    assert layers['pkg/web/http.ts'] == dict(side='後端', layer='入口')
+    assert layers['pkg/shared/data.ts']['side'] is None
+    assert layers['pkg/empty/data.ts']['side'] is None
+    assert layers['services/orders.ts'] == dict(side='前端', layer='資料')
+    commit()
+    assert index_repository(repo, db)['parsed_files'] == 1
+    with Storage(db) as store:
+        layers = local_layers(store.snapshot(str(repo.resolve())))
+    assert layers['pkg/services/orders.ts'] == dict(side='前端', layer='資料')
+
+
+def test_without_manifest_only_connected_scripts_inherit_a_side():
+    files = ['Cart.vue', 'services/orders.ts', 'unrelated.js']
+    nodes = [dict(type='File', id=p, path=p) for p in files]
+    edges = [dict(type='IMPORTS', source='Cart.vue', target='services/orders.ts')]
+    layers = local_layers(dict(files=files, nodes=nodes, edges=edges))
+    assert layers['services/orders.ts'] == dict(side='前端', layer='資料')
+    assert layers['unrelated.js'] == dict(side=None, layer=None)
+
+
+def test_worker_fetch_property_search_is_bounded():
+    assert framework_signal('x.ts', 'export default {' + ' ' * 800 + 'fetch: serve }') == dict(
+        side='後端', layer='入口')
+    assert framework_signal('x.ts', 'export default {\n//' + 'x' * 797 + '\nfetch: serve }') is None
+
+
+def test_outbound_fetch_is_not_a_worker_method():
+    code = "export default { async load() { return fetch('/orders') } }"
+    assert framework_signal('x.vue', code) == dict(side=None, layer='資料')
+
+
+def test_sql_is_always_backend_data():
+    path = 'web/scripts/init.SQL'
+    saved = {path: dict(blob='1', side='前端', layer='入口', reason='舊標記')}
+    assert resolve_layers({'files': {path: {'blob': '1'}}}, saved)[path] == dict(
+        layer='資料', side='後端', source='local')
+
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'layers'
 

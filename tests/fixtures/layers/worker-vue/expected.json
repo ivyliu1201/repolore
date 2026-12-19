@@ -1,0 +1,9 @@
+{
+  "frontend/package.json": [null, null],
+  "frontend/src/views/X.vue": ["入口", "前端"],
+  "frontend/src/api/client.ts": ["資料", "前端"],
+  "worker/package.json": [null, null],
+  "worker/src/index.ts": ["入口", "後端"],
+  "worker/src/transactions.ts": ["資料", "後端"],
+  "worker/migrations/0001.sql": ["資料", "後端"]
+}
