@@ -1,5 +1,6 @@
 import { $, actionButton, symbolText, textElement as el } from './dom.js';
 import { canReadMore, markdown, renderWarnings, disclosure } from './formatting.js';
+import { titleOf } from './project.js';
 
 export function directoryBars(files, sent) {
   const groups = new Map();
@@ -136,10 +137,11 @@ export function renderTable(state, select) {
       if (!items.length) { cell.append(el('span', '—', 'empty-cell')); continue; }
       const group = el('div', '', 'symbols');
       for (const node of items) {
-        const symbol = actionButton('', () => select(node.id, feature.id), 'sym');
-        symbolText(symbol, node.entry || node.name);
+        const file = node.type === 'File';
+        const symbol = actionButton('', () => select(node.id, file ? null : feature.id), 'sym');
+        symbolText(symbol, node.entry || titleOf(node));
         symbol.dataset.node = node.id;
-        symbol.title = node.name + ' · ' + node.path;
+        symbol.title = file ? node.path : node.name + ' · ' + node.path;
         symbol.classList.toggle('changed', paths.has(node.path));
         group.append(symbol);
       }

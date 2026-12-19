@@ -202,8 +202,9 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
         card.append(line);
       }
       const more = el('details', '', 'node-more');
+      const tests = state.layers.testsByPath.get(node.path);
       more.append(el('summary', '最近修改 · 測試 · 白話說明'), history, el('h4', '相關測試'),
-        ...(flow.tests.length ? flow.tests.map(peerButton) : [el('p', '未找到已連結的測試')]), explanation(node));
+        ...(tests?.size ? [...tests].map(peerButton) : [el('p', '未找到已連結的測試')]), explanation(node));
       source.querySelector('summary').textContent = '原始碼片段';
       card.append(source, open, more, question);
       readSnippet(node, code, history);

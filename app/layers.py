@@ -107,7 +107,24 @@ def local_layers(snapshot):
         directories = set(path.parts[:-1])
         side = _side(path, directories)
         result[name] = {"layer": _layer(path, directories, side, kinds[name]), "side": side}
+    _inherit_import_side(snapshot, result)
     return result
+
+
+def _inherit_import_side(snapshot, result):
+    """A file without a side signal (often a test) runs where most of the code it imports runs."""
+    paths = {node["id"]: node["path"] for node in snapshot.get("nodes", []) if node["type"] == "File"}
+    imported = defaultdict(list)
+    for edge in snapshot.get("edges", []):
+        if edge["type"] == "IMPORTS" and edge["source"] in paths and edge["target"] in paths:
+            imported[paths[edge["source"]]].append(paths[edge["target"]])
+    for name, targets in imported.items():
+        label = result.get(name)
+        if not label or label["side"] is not None or label["layer"] is None:
+            continue
+        sides = [result[target]["side"] for target in targets if target in result and result[target]["side"]]
+        if sides:
+            label["side"] = max(sorted(set(sides)), key=sides.count)
 
 
 def entry_paths(layers):
@@ -122,25 +139,47 @@ def reading_hints(snapshot):
     return {side: names[:15] for side, names in entry_paths(local_layers(snapshot)).items()}
 
 
+def _name_layer(name, file_layer):
+    prefix = re.split(r"_|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", name, maxsplit=1)[0].lower()
+    for layer, words in SYMBOL_PREFIXES.items():
+        # Handlers such as updateFilter in pages or route files are entries, not storage access.
+        if prefix in words and not (layer == "資料" and file_layer == "入口"):
+            return layer
+    return None
+
+
 def symbol_layers(snapshot, layers):
     # A saved file label may override the local test classification.
     tests = {node["path"] for node in snapshot["nodes"] if node["type"] == "Test"}
     tests.update(path for path, label in layers.items()
                  if label.get("source") == "model" and _test_path(PurePosixPath(path.lower())))
-    result = {}
+    result, target_layers = {}, {}
+    candidates = set()
     for node in snapshot["nodes"]:
-        if node["type"] != "Symbol" or node.get("declaration") not in FUNCTION_DECLARATIONS:
+        if node["type"] not in {"Symbol", "DataModel"}:
             continue
         file_layer = layers[node["path"]]["layer"]
         if file_layer == "測試" or node["path"] in tests:
             continue
-        prefix = re.split(r"_|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", node["name"], maxsplit=1)[0].lower()
-        for layer, words in SYMBOL_PREFIXES.items():
-            # Handlers such as updateFilter in pages or route files are entries, not storage access.
-            if layer == "資料" and file_layer == "入口":
-                continue
-            if prefix in words and layer != file_layer:
-                result[node["id"]] = layer
+        node_id = node["id"]
+        target_layers[node_id] = file_layer
+        if node["type"] != "Symbol" or node.get("declaration") not in FUNCTION_DECLARATIONS:
+            continue
+        named = _name_layer(node["name"], file_layer)
+        if named and named != file_layer:
+            result[node_id] = named
+            target_layers[node_id] = named
+        elif not named and file_layer not in {"入口", "流程"}:
+            candidates.add(node_id)
+
+    # Only name and file labels contribute to a caller, regardless of traversal order.
+    called = defaultdict(set)
+    for edge in snapshot.get("edges", []):
+        if edge["type"] == "CALLS" and edge["source"] in candidates:
+            called[edge["source"]].add(target_layers.get(edge["target"]))
+    for caller, targets in called.items():
+        if {"規則", "資料"} <= targets:
+            result[caller] = "流程"
     return result
 
 
