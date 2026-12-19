@@ -1,2 +1,2 @@
-"""Commit-scoped project understanding."""
+"""RepoLore commit analysis."""
 

@@ -13,9 +13,9 @@ def check(artifact):
         checksum = hashlib.file_digest(stream, "sha256").hexdigest()
     if checksum != artifact.with_suffix(".zip.sha256").read_text().split()[0]:
         raise ValueError("ZIP checksum mismatch")
-    with tempfile.TemporaryDirectory(prefix="Project Agent ") as directory:
+    with tempfile.TemporaryDirectory(prefix="RepoLore ") as directory:
         temporary = Path(directory)
-        root = temporary / "ProjectAgent"
+        root = temporary / "RepoLore"
         repo = temporary / "範例 repo"
         repo.mkdir()
         with zipfile.ZipFile(artifact) as archive:

@@ -151,12 +151,12 @@ def test_navigation_reaps_native_worker_and_model(repository, tmp_path, monkeypa
     commit()
     other = tmp_path / 'other'
     shutil.copytree(repo, other)
-    monkeypatch.setenv('PUA_DATA_DIR', str(tmp_path / 'data'))
+    monkeypatch.setenv('REPOLORE_DATA_DIR', str(tmp_path / 'data'))
     # The SDK starts the fake CLI as usual. It stays blocked even if stdin closes.
     cli = tmp_path / 'model.cmd'
     cli.write_text('@"%TEST_PYTHON%" "%~dp0model.py"\n', encoding='utf-8')
     monkeypatch.setenv('TEST_PYTHON', sys.executable)
-    monkeypatch.setenv('PUA_DESKTOP_CODEX_BIN', str(cli))
+    monkeypatch.setenv('REPOLORE_DESKTOP_CODEX_BIN', str(cli))
     (tmp_path / 'model.py').write_text(
         'import os, time\n'
         'from pathlib import Path\n'

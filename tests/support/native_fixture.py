@@ -1,14 +1,14 @@
 """Keep an owned synthetic Git repository alive for native browser acceptance."""
 from contextlib import contextmanager
 import json
-import os
 from pathlib import Path
 
+from app.settings import env
 from tests.conftest import repository
 
 
 def main():
-    output = Path('artifacts/frontend') / os.environ.get('PUA_UI_RUN', 'clean-native')
+    output = Path('artifacts/frontend') / env('UI_RUN', 'clean-native')
     output.mkdir(parents=True, exist_ok=True)
     with contextmanager(repository.__wrapped__)() as (repo, database, write, commit, git):
         write('README.md', '# 批次查詢驗收專案\nPython 合成測試服務，api.get_batch 呼叫 service.batch_status，回傳 id 與 ready 狀態。\n')

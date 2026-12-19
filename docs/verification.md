@@ -22,11 +22,11 @@
 從儲存庫根目錄執行。指定待驗 ZIP 和本機原生 `codex.exe` 的實際路徑。依序可檢查離線解析、本機模型替身與已登入帳號的託管模型。最後一項使用帳號額度。
 
 ```powershell
-$puaZip = 'artifacts/release/ProjectAgent-0.1.0-windows-x64.zip'
-$puaCodex = 'C:\path\to\codex.exe'
-py -3.13 packaging/windows/check.py $puaZip
-py -3.13 -m tests.support.windows_responses_fixture $puaZip --codex $puaCodex
-py -3.13 tests/live/windows_release.py $puaZip --codex $puaCodex
+$repoloreZip = 'artifacts/release/RepoLore-0.2.0-windows-x64.zip'
+$repoloreCodex = 'C:\path\to\codex.exe'
+py -3.13 packaging/windows/check.py $repoloreZip
+py -3.13 -m tests.support.windows_responses_fixture $repoloreZip --codex $repoloreCodex
+py -3.13 tests/live/windows_release.py $repoloreZip --codex $repoloreCodex
 ```
 
 ## 閱讀、來源與問答

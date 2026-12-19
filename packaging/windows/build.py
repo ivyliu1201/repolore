@@ -18,6 +18,7 @@ ROOT = HERE.parents[1]
 CACHE = ROOT / "artifacts/portable-inputs"
 OUTPUT = ROOT / "artifacts/release"
 PROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+ARTIFACT = OUTPUT / f"RepoLore-{PROJECT['version']}-windows-x64.zip"
 ARCHIVES = {
     "runtime": (
         "https://www.python.org/ftp/python/3.13.13/python-3.13.13-embed-amd64.zip",
@@ -106,9 +107,9 @@ def main():
         raise SystemExit("The release tag must match the version in pyproject.toml.")
     CACHE.mkdir(parents=True, exist_ok=True)
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    artifact = OUTPUT / f"ProjectAgent-{version}-windows-x64.zip"
+    artifact = ARTIFACT
     with tempfile.TemporaryDirectory(prefix="build-", dir=OUTPUT) as temporary:
-        root = Path(temporary) / "ProjectAgent"
+        root = Path(temporary) / "RepoLore"
         add_tools(root)
         add_wheels(root)
         add_application(root)

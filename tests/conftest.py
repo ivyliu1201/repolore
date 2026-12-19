@@ -9,7 +9,7 @@ import pytest
 @pytest.fixture
 def repository():
     # All mutating Git operations are restricted to this owned temporary fixture.
-    with tempfile.TemporaryDirectory(prefix="pua-test-") as directory:
+    with tempfile.TemporaryDirectory(prefix="repolore-test-") as directory:
         root = Path(directory)
         repo = root / "repo"
         repo.mkdir()

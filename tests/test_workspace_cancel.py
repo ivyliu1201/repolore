@@ -159,7 +159,7 @@ def test_http_leave_cancels_parallel_index_and_never_returns_old_project(reposit
     serving.start()
     base = f'http://127.0.0.1:{server.server_port}'
     def post(path):
-        request = Request(base + path, data=b'{}', headers={'Content-Type': 'application/json', 'X-PUA-Request': '1'})
+        request = Request(base + path, data=b'{}', headers={'Content-Type': 'application/json', 'X-RepoLore-Request': '1'})
         try:
             with urlopen(request, timeout=5) as response:
                 return response.status, json.load(response)

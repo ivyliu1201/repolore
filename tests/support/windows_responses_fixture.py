@@ -54,7 +54,7 @@ class ResponsesFixture(BaseHTTPRequestHandler):
             item = {'type': 'message', 'id': 'msg_' + uuid.uuid4().hex, 'role': 'assistant',
                     'status': 'completed', 'content': [{'type': 'output_text', 'text': json.dumps(answer)}]}
         else:
-            item = {'type': 'function_call', 'namespace': 'mcp__pua', 'name': 'read_source',
+            item = {'type': 'function_call', 'namespace': 'mcp__repolore', 'name': 'read_source',
                     'call_id': 'call_' + uuid.uuid4().hex,
                     'arguments': json.dumps({'path': 'service.py', 'start': 1, 'end': 2})}
         events = [{'type': 'response.created', 'response': {'id': response_id}},
@@ -74,7 +74,7 @@ def main():
     parser.add_argument('--codex', type=Path, required=True)
     args = parser.parse_args()
     with ExitStack() as resources:
-        cli_home = Path(resources.enter_context(tempfile.TemporaryDirectory(prefix='pua-offline-codex-')))
+        cli_home = Path(resources.enter_context(tempfile.TemporaryDirectory(prefix='repolore-offline-codex-')))
         server = resources.enter_context(ThreadingHTTPServer(('127.0.0.1', 0), ResponsesFixture))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         resources.callback(server.shutdown)

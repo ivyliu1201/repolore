@@ -12,9 +12,9 @@ from .windows_job import WorkerJob
 
 
 class NativeProject(WorkerProcess):
-    def __init__(self, repository):
+    def __init__(self, repository, *, data_dir=None):
         self.root = Path(repository).resolve()
-        self.database = database_path(self.root)
+        self.database = database_path(self.root, data_dir)
         self.database.parent.mkdir(parents=True, exist_ok=True)
         self.lease = self.database.with_suffix('.lock').open('a+b')
         try:
@@ -22,7 +22,7 @@ class NativeProject(WorkerProcess):
             msvcrt.locking(self.lease.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError:
             self.lease.close()
-            raise RuntimeError('此專案已在另一個 Project Agent 視窗開啟，請先關閉該視窗。') from None
+            raise RuntimeError('此專案已在另一個 RepoLore 視窗開啟，請先關閉該視窗。') from None
         try:
             command = [sys.executable, '-X', 'utf8', '-m', 'app.web_worker',
                        str(self.root), '--database', str(self.database)]

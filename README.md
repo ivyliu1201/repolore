@@ -24,7 +24,7 @@
 
 ## 安裝 Windows x64 版
 
-**安裝前請留意**　目前發行版 v0.1.0 開啟專案時會自動在背景送出程式碼片段，供 Codex 建立概述、準備節點說明。從下一版開始，只有明確操作才會送出。
+以下說明適用於 RepoLore 0.2.0。安裝前請確認發行頁的版本。
 
 準備 Windows x64、瀏覽器，以及可使用模型的 Windows 版 Codex CLI。可在 PowerShell 執行 `codex --version` 確認；若 npm 的 PowerShell 指令碼受限，可用 `codex.cmd --version`。發行包已內含 Python、Git、ripgrep 與語言解析器。[Codex CLI 安裝說明](https://developers.openai.com/codex/cli/)
 
@@ -32,14 +32,14 @@
 2. 從開始功能表開啟 **Windows PowerShell**，貼上並按 Enter。安裝程式會下載 ZIP、核對 SHA-256、解壓縮並建立桌面捷徑。
 3. 若出現 Codex 官方登入頁，依提示完成授權。瀏覽器顯示 **選擇本機資料夾** 就可以開始。若瀏覽器未自動開啟，請將啟動視窗中的本機網址貼到瀏覽器。
 
-**下次使用**可雙擊桌面的「Project Understanding Agent」。若 Windows App Control 封鎖捷徑，重貼同一版安裝指令即可沿用既有安裝。使用期間保留啟動視窗，結束時按 Ctrl+C。
+**下次使用**可雙擊桌面的「RepoLore」。若 Windows App Control 封鎖捷徑，重貼同一版安裝指令即可沿用既有安裝。使用期間保留啟動視窗，結束時按 Ctrl+C。
 
-**更新版本**時，先結束舊版，再貼上新版發行頁的指令。各版本安裝在 `%LOCALAPPDATA%\ProjectUnderstandingAgent` 下的獨立目錄，新版啟動時會更新捷徑。
+**更新版本**時，先結束舊版，再貼上新版發行頁的指令。各版本安裝在 `%LOCALAPPDATA%\RepoLore` 下的獨立目錄，新版啟動時會更新捷徑。
 
 <details>
 <summary>手動下載 ZIP 與啟動方式</summary>
 
-從發行頁的 **Assets** 下載 `ProjectAgent-<版本>-windows-x64.zip`，選「解壓縮全部」，將整個 `ProjectAgent` 資料夾放到要保留的位置。
+從發行頁的 **Assets** 下載 `RepoLore-<版本>-windows-x64.zip`，選「解壓縮全部」，將整個 `RepoLore` 資料夾放到要保留的位置。
 
 開啟該資料夾，確認看得到 `runtime` 與 `Quickstart.txt`。在檔案總管網址列輸入 `powershell` 並按 Enter，執行下列命令。
 
@@ -51,9 +51,13 @@
 
 </details>
 
-## 第一次閱讀專案
+### 從舊版（Project Understanding Agent）升級
 
-以下操作適用於下一版。
+1. 關閉舊版後啟動 RepoLore。未指定資料目錄且新目錄不存在時，程式會將 `%USERPROFILE%\.project-understanding-agent` 自動改名為 `.repolore`。兩個目錄都存在時只使用新目錄。若舊目錄被鎖定，這次仍使用舊資料，關閉舊版後重新啟動即可重試。
+2. 舊捷徑仍會開啟舊版，請改用桌面的「RepoLore」。確認索引與對話已沿用後，可在桌面刪除「Project Understanding Agent」捷徑，再用檔案總管刪除舊安裝資料夾 `%LOCALAPPDATA%\ProjectUnderstandingAgent`。安裝器會提示路徑，保留舊檔。
+3. 舊的 `PUA_*` 環境變數仍有效，建議改用 `REPOLORE_*`。兩者都有設定時以新名稱為準，例如 `REPOLORE_DATA_DIR` 和 `REPOLORE_MODEL`。
+
+## 第一次閱讀專案
 
 1. 按 **選擇本機資料夾**，選取至少有一個 commit 的 Git 專案。首次開啟會在本機建立索引，不送出程式碼；此時已可瀏覽檔案、搜尋方法或提問。
 2. 按 **建立功能地圖**。閱讀專案用途與限制後，點分層表中的功能名稱，在右側查看流程。點圖中方塊可核對原始碼、最近修改與相關測試。
@@ -62,15 +66,14 @@
 ## 資料與隱私
 
 - **分析範圍**　RepoLore 只讀取已提交的內容。分析期間不會修改或執行目標專案。
-- **v0.1.0**　開啟專案時會自動在背景送出程式碼片段，建立概述、準備節點說明。
-- **從下一版開始**　只有提問、產生或更新說明、建立或更新功能地圖會把模型選取的程式碼片段、搜尋命中與 Git 歷史送到 Codex；建立索引、瀏覽與閱讀來源都在本機。每個專案第一次送出前需要你確認，未確認時本機功能照常可用。單次請求有原始碼送出量上限。
+- **送出時機**　提問、產生或更新說明、建立或更新功能地圖時，RepoLore 會把模型選取的程式碼片段、搜尋命中與 Git 歷史送到 Codex。建立索引、瀏覽與閱讀來源都在本機。每個專案第一次送出前需要你確認，單次請求有原始碼送出量上限。
 - **排除與紀錄**　`.env`、金鑰、憑證、超過 1 MB 與含機密樣式的檔案預設排除，不進索引。每次送出的紀錄保存在本機，不含原始碼。從左下角 **隱私** 查看送出紀錄、清除紀錄或管理自訂排除。修改排除清單會重建索引，清除送出紀錄會保留對話。
 - **模型與帳號**　送出內容由你的 Codex 帳號處理並使用其額度。通常沿用 Codex CLI 登入；個人 Codex 設有全域指令時，首次啟動會提示登入 RepoLore 的專用環境。
-- **索引與對話**　預設保存在 `%USERPROFILE%\.project-understanding-agent`。下次選取同一路徑的專案，即可接續閱讀。
+- **索引與對話**　預設保存在 `%USERPROFILE%\.repolore`。下次選取同一路徑的專案，即可接續閱讀。
 
 ## 驗證與開發
 
-Windows v0.1.0 已從公開發行頁完成下載、PowerShell 安裝及手動 ZIP 啟動。使用已登入的 Codex 帳號，也驗證了回答能引用同版程式碼，重開後可讀回索引與對話。目前 main 尚未以真實模型驗收。[完整驗證紀錄](docs/verification.md)
+[驗證紀錄](docs/verification.md)列出各版本的 Windows 安裝、模型問答與資料保存驗收結果。
 
 要從原始碼執行、打包或重跑測試，請從開發指南開始。[開發指南](docs/development.md) · [架構與模組責任](docs/architecture.md) · [產品規格](spec.md)
 

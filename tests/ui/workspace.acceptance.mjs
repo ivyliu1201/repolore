@@ -1,12 +1,12 @@
 // Real project acceptance. Reuse the selected project and its existing analysis.
-import { chromium, expect } from './runtime.mjs';
+import { chromium, expect, env } from './runtime.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const output = path.resolve('artifacts/frontend', process.env.PUA_UI_RUN || 'workspace-native');
+const output = path.resolve('artifacts/frontend', env('UI_RUN') || 'workspace-native');
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ headless: false, slowMo: 650 });
-const page = await browser.newPage({ baseURL: process.env.PUA_WEB_URL || 'http://127.0.0.1:8766', viewport: { width: 1366, height: 768 } });
+const page = await browser.newPage({ baseURL: env('WEB_URL') || 'http://127.0.0.1:8766', viewport: { width: 1366, height: 768 } });
 const errors = []; page.on('pageerror', error => errors.push(error.message));
 try {
   await page.goto('/');

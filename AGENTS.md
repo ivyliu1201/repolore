@@ -11,7 +11,8 @@
 
 ## 目錄地圖
 
-- `app/` 負責專案索引、圖譜、模型工作與持久化，畫面投影不回寫圖譜。
+- `app/` 負責啟動設定、資料目錄搬移、專案索引、圖譜、模型工作與持久化，畫面投影不回寫圖譜。
+- `packaging/windows/` 負責 RepoLore 可攜版建置、驗證與安裝，舊安裝及捷徑由使用者清除。
 - `app/workspace/` 負責 HTTP、工作階段、快照及本機讀取，來源與歷史共用固定版本和排除規則。
 - `web/` 負責網頁框架、面板、畫面切換與全域鍵盤操作。
 - `web/modules/` 負責分層與圖形、功能地圖、詳情、結構、隱私、送出同意、問答及來源閱讀。
@@ -30,12 +31,13 @@
 | [docs/architecture.md](docs/architecture.md) | 模組責任、資料流、需求對應的程式與測試 |
 | [docs/development.md](docs/development.md) | 從原始碼建置、執行入口、測試命令、本機維護注意事項（worktree、PATH、暫存目錄） |
 | [docs/verification.md](docs/verification.md) | 已執行驗收的環境、日期與結果；重跑成品驗收的命令 |
-| `HANDOFF.md`（不進版控） | 目前階段、未完成的下一步與接手要知道的決策 |
+| `.codex/HANDOFF.md`（不進版控） | 目前階段、未完成的下一步與接手要知道的決策 |
 
 ## 核心資料流
 
 模組分工、資料流與對應測試見[架構文件](docs/architecture.md)。
 
+- 啟動 RepoLore 桌面版或 CLI → `app/`、`app/workspace/` → 依環境設定選擇資料目錄，使用預設路徑時在啟動階段搬移舊資料。
 - 開啟專案與本機探索 → `app/workspace/`、`app/`、`web/modules/` → 依 commit 索引框架訊號與套件清單的執行端，合併同 blob 的分層標記並提供來源閱讀。
 - 建立或補讀地圖、產生節點說明、提問或繼續查證 → `web/`、`app/workspace/`、`app/agent/`、`app/` → 依收據自動續讀、顯示進度，發布一次地圖或保存同一則回答與各輪送出紀錄。
 - 查看隱私與調整排除 → `web/modules/`、`app/workspace/` → 專案紀錄與排除設定。

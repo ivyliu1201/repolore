@@ -1,5 +1,5 @@
 """Read the visible model catalog from the same SDK environment as analysis."""
-import os
+from app.settings import env
 
 
 def read_models(client):
@@ -31,8 +31,8 @@ def validate_effort(effort, model, catalog):
 
 def list_models(cwd):
     from openai_codex.client import CodexClient, CodexConfig
-    client = CodexClient(CodexConfig(cwd=str(cwd), client_name='project_understanding_agent',
-                                     codex_bin=os.environ.get('PUA_DESKTOP_CODEX_BIN')))
+    client = CodexClient(CodexConfig(cwd=str(cwd), client_name='repolore',
+                                     codex_bin=env('DESKTOP_CODEX_BIN')))
     try:
         client.start()
         client.initialize()

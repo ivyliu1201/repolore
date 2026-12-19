@@ -61,7 +61,7 @@ def launch(executable, repository, environment):
 
 def api(base, path, body=None):
     request = Request(base + path, data=None if body is None else json.dumps(body).encode(),
-                      headers={'Content-Type': 'application/json', 'X-PUA-Request': '1'})
+                      headers={'Content-Type': 'application/json', 'X-RepoLore-Request': '1'})
     try:
         with urlopen(request, timeout=330) as response:
             return json.load(response)
@@ -74,7 +74,7 @@ def verify(archive, codex):
     if os.name != 'nt' or not codex.is_file() or codex.name.lower() != 'codex.exe':
         raise ValueError('Run on Windows with the installed native codex.exe')
     system = Path(os.environ['SystemRoot'])
-    with tempfile.TemporaryDirectory(prefix='pua-release-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='repolore-release-') as temporary:
         root = Path(temporary)
         if archive.is_dir():
             # Exercise the exact files extracted by Explorer, including origin metadata.
@@ -83,7 +83,7 @@ def verify(archive, codex):
             install = root / '解壓縮 package'
             with zipfile.ZipFile(archive) as package:
                 package.extractall(install)
-            executable = install / 'ProjectAgent/runtime/python.exe'
+            executable = install / 'RepoLore/runtime/python.exe'
         git_exe = shutil.which('git')
         repo = root / '測試 repository'
         repo.mkdir()
@@ -105,7 +105,7 @@ def verify(archive, codex):
         dirty = 'def order_status():\n    return "UNCOMMITTED_SENTINEL"\n'
         source.write_text(dirty, encoding='utf-8')
         environment = {**os.environ, 'PATH': os.pathsep.join(map(str, (codex.parent, system / 'System32', system))),
-                       'PUA_DATA_DIR': str(root / 'user data')}
+                       'REPOLORE_DATA_DIR': str(root / 'user data')}
         for name in ('PYTHONPATH', 'PYTHONHOME', 'VIRTUAL_ENV'):
             environment.pop(name, None)
         with launch(executable, repo, environment) as base:

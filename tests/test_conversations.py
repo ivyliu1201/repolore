@@ -492,7 +492,7 @@ def test_http_service_restart_restores_conversation_and_rejects_busy_new(reposit
         base = f'http://127.0.0.1:{server.server_port}'
         def request(path, payload=None):
             data = json.dumps(payload).encode('utf-8') if payload is not None else None
-            with urlopen(Request(base + path, data=data, headers={'Content-Type': 'application/json', 'X-PUA-Request': '1'})) as response:
+            with urlopen(Request(base + path, data=data, headers={'Content-Type': 'application/json', 'X-RepoLore-Request': '1'})) as response:
                 return json.load(response)
         try:
             request('/api/select-folder', {})

@@ -40,7 +40,7 @@ def main():
         base = f'http://127.0.0.1:{server.server_port}'
         def post(path, body):
             request = Request(base + path, data=json.dumps(body).encode(), headers={
-                'Content-Type': 'application/json', 'X-PUA-Request': '1'})
+                'Content-Type': 'application/json', 'X-RepoLore-Request': '1'})
             with urlopen(request, timeout=240) as response:
                 return json.load(response)
         try:

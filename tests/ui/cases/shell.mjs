@@ -54,7 +54,7 @@ test('T11 local graph precedes consent and explicit map creation', async ({ page
     await expect(button).toBeEnabled({ timeout: 15000 });
     expect(calls).toEqual(['/api/consent', '/api/map', '/api/map']);
   } finally {
-    await request.post('/api/select-folder', { data: {}, headers: { 'X-PUA-Request': '1' } });
+    await request.post('/api/select-folder', { data: {}, headers: { 'X-RepoLore-Request': '1' } });
   }
 });
 

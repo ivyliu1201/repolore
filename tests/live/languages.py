@@ -28,7 +28,7 @@ async function load() { status.value = (await fetchStatus()).status; }
 
 
 def run():
-    with tempfile.TemporaryDirectory(prefix="pua-live-languages-") as directory:
+    with tempfile.TemporaryDirectory(prefix="repolore-live-languages-") as directory:
         root = Path(directory)
         repo = root / "repo"
         repo.mkdir()

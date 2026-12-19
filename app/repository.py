@@ -5,6 +5,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+from app.settings import data_dir
 from app.source_policy import MAX_FILE_BYTES, excluded_path, sensitive
 
 SHOW_OPTIONS = ("--no-ext-diff", "--no-textconv", "--no-color", "--no-notes", "--no-decorate",
@@ -133,8 +134,9 @@ class Repository:
 
 
 
-def database_path(repo):
-    base = Path(os.environ.get("PUA_DATA_DIR") or Path.home() / ".project-understanding-agent")
+def database_path(repo, base=None):
+    if base is None:
+        base = data_dir()
     key = hashlib.sha256(str(Path(repo).resolve()).encode("utf-8")).hexdigest()[:24]
     path = (base / (key + ".sqlite3")).resolve()
     validate_database(repo, path)

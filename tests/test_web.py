@@ -24,7 +24,7 @@ def test_only_product_modules_are_served():
     base = f'http://127.0.0.1:{server.server_port}'
     try:
         request = Request(base + '/api/prepare', data=b'{}', headers={
-            'Content-Type': 'application/json', 'X-PUA-Request': '1'})
+            'Content-Type': 'application/json', 'X-RepoLore-Request': '1'})
         with pytest.raises(HTTPError) as error:
             urlopen(request)
         assert error.value.code == 404
@@ -408,7 +408,7 @@ def test_disclosure_http_routes_check_origin_and_headers(repository):
             def request(path, data=None, **headers):
                 pool.submit(server.handle_request)
                 req = Request(base + '/api/' + path, data=data, headers={
-                    'Content-Type': 'application/json', 'X-PUA-Request': '1', 'Origin': base, **headers})
+                    'Content-Type': 'application/json', 'X-RepoLore-Request': '1', 'Origin': base, **headers})
                 with urlopen(req, timeout=5) as response:
                     return json.load(response)
 
@@ -418,7 +418,7 @@ def test_disclosure_http_routes_check_origin_and_headers(repository):
                     request(path, data, Origin='http://other.example')
                 assert rejected.value.code == 403
             with pytest.raises(HTTPError) as rejected:
-                request('consent', accept, **{'X-PUA-Request': '0'})
+                request('consent', accept, **{'X-RepoLore-Request': '0'})
             assert rejected.value.code == 403
             assert request('consent', accept)['project']['sending_confirmed']
             assert request('stop', b'{}') == {'stopped': False}
@@ -872,7 +872,7 @@ def test_http_picker_cancel_invalid_folder_index_and_committed_source(repository
     base = f'http://127.0.0.1:{server.server_port}'
     def request(path, body=None, **headers):
         data = json.dumps(body).encode() if body is not None else None
-        request = Request(base + path, data=data, headers={'Content-Type': 'application/json', 'X-PUA-Request': '1', **headers})
+        request = Request(base + path, data=data, headers={'Content-Type': 'application/json', 'X-RepoLore-Request': '1', **headers})
         with urlopen(request) as response:
             return json.load(response)
     try:
@@ -891,9 +891,9 @@ def test_http_picker_cancel_invalid_folder_index_and_committed_source(repository
         indexed = request('/api/index', {})['project']
         assert indexed['commit'] == sha and indexed['nodes']
         with pytest.raises(HTTPError) as stale:
-            request('/api/explanations', {'commit': sha}, **{'X-PUA-Session': selected['session_id']})
+            request('/api/explanations', {'commit': sha}, **{'X-RepoLore-Session': selected['session_id']})
         assert stale.value.code == 409
-        cached = request('/api/explanations', {'commit': sha}, **{'X-PUA-Session': indexed['session_id']})
+        cached = request('/api/explanations', {'commit': sha}, **{'X-RepoLore-Session': indexed['session_id']})
         assert cached['total'] == len(indexed['nodes']) and cached['pending']
         write('service.py', "def batch_status():\n    return 'uncommitted'\n")
         source = request(f'/api/source?commit={sha}&path=service.py&start=1&end=2')

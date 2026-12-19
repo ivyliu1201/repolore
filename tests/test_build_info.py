@@ -94,7 +94,7 @@ def test_docker_closes_incompatible_worker(tmp_path, monkeypatch, responses):
     monkeypatch.setattr(subprocess, 'Popen', lambda *args, **kwargs: process)
     with pytest.raises(RuntimeError) as exc:
         DockerProject(tmp_path)
-    assert str(exc.value) == 'Docker 映像與目前程式不一致，請在專案根目錄執行 docker build -t pua-mvp:local . 後重新選擇專案'
+    assert str(exc.value) == 'Docker 映像與目前程式不一致，請在專案根目錄執行 docker build -t repolore:local . 後重新選擇專案'
     assert process.stdin.closed and process.poll() == 0
 
 

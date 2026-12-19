@@ -74,7 +74,7 @@ class UIBackend(Backend):
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix='pua-ui-') as directory:
+    with tempfile.TemporaryDirectory(prefix='repolore-ui-') as directory:
         root = Path(directory)
         repo = root / '批次查詢專案'
         repo.mkdir()

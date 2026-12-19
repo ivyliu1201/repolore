@@ -49,7 +49,7 @@ def runtime_config(tools, cwd):
         "web_search": "disabled",
         "sandbox_mode": "read-only",
         "approval_policy": "never",
-        "mcp_servers": {"pua": {
+        "mcp_servers": {"repolore": {
             "command": sys.executable,
             "args": ["-m", "app.tools", str(tools.repository.root), str(Path(tools.database).resolve()),
                      tools.revision, "--evidence-log", str(tools.evidence_log),
