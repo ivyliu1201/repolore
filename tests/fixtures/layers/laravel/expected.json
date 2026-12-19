@@ -1,0 +1,7 @@
+{
+  "routes/web.php": ["入口", "後端"],
+  "app/Http/Controllers/OrderController.php": ["入口", "後端"],
+  "app/Http/Requests/NewOrder.php": ["規則", "後端"],
+  "app/Policies/OrderPolicy.php": ["規則", "後端"],
+  "app/Models/Order.php": ["資料", "後端"]
+}

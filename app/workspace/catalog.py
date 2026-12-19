@@ -119,6 +119,7 @@ class ProjectCatalog:
         if not policy.matches_snapshot(snapshot):
             return {**state, 'coverage': None, 'nodes': [], 'edges': [], 'files': [], 'layers': {}, 'symbol_layers': {}}
         saved = (overview or {}).get('layers', {})
+        symbols = (overview or {}).get('symbol_labels', {})
         layers = resolve_layers(snapshot, saved)
         # Feature evidence decides "implementation changed"; claims and layer labels add the rest.
         sources = dict((overview or {}).get('claim_sources', {}))
@@ -126,11 +127,15 @@ class ProjectCatalog:
             sources.update(feature.get('sources', {}))
         changed = {path for path, blob in sources.items()
                    if path in snapshot['files'] and snapshot['files'][path]['blob'] != blob}
+        for key, item in symbols.items():
+            path = key.rsplit('#', 1)[0]
+            if path in snapshot['files'] and item.get('blob') != snapshot['files'][path]['blob']:
+                changed.add(path)
         changed.update(path for path, item in saved.items()
                        if path in snapshot['files'] and item.get('blob') != snapshot['files'][path]['blob'])
         return {**state, 'coverage': status_summary(snapshot),
                 'entry_paths': entry_paths(local_layers(snapshot)),
-                'layers': layers, 'symbol_layers': symbol_layers(snapshot, layers),
+                'layers': layers, 'symbol_layers': symbol_layers(snapshot, layers, symbols),
                 'nodes': snapshot['nodes'], 'edges': snapshot['edges'],
                 'files': [{'path': path, 'language': data['language'], 'line_count': data['line_count'],
                            'implementation_changed': path in changed}
@@ -165,6 +170,7 @@ class ProjectCatalog:
         paths.update(item['path'] for item in carried)
         if isinstance(previous.get('layers'), dict):
             paths.update(previous['layers'])
+        paths.update(key.rsplit('#', 1)[0] for key in previous.get('symbol_labels', {}))
         if policy.evidence_excluded(previous) or any(path not in files or policy.path_category(path) for path in paths):
             raise ValueError('先前讀取的來源已排除或不在目前版本')
 
@@ -185,6 +191,7 @@ class ProjectCatalog:
     def _supplement(overview, snapshot, *, local=None):
         hints = reading_hints(snapshot)
         covered = set(overview.get('layers', {}))
+        covered.update(key.rsplit('#', 1)[0] for key in overview.get('symbol_labels', {}))
         features = []
         for feature in overview['features']:
             paths = list(dict.fromkeys(span['path'] for span in feature['evidence']))
@@ -193,7 +200,8 @@ class ProjectCatalog:
         targets = [item['path'] for item in overview['unread'] if item['path'] in snapshot['files']]
         targets.extend(path for paths in hints.values() for path in paths if path not in covered)
         if local is not None:
-            seen = {local[item['path']]['side'] for item in overview['sent']['items'] if item['kind'] == 'read'}
+            seen = {local[item['path']]['side'] for item in overview['sent']['items']
+                    if item['kind'] == 'read' and local[item['path']]['layer']}
             missing = [paths for side, paths in hints.items() if side not in seen and paths]
             if not missing and not overview['sent']['limit_reached']:
                 return None
@@ -208,7 +216,7 @@ class ProjectCatalog:
 
     def _read_map(self, session, prompt, current, snapshot, *, existing, incremental, check, model, effort):
         local = local_layers(snapshot)
-        sides = {side: [path for path, item in local.items() if item['side'] == side]
+        sides = {side: [path for path, item in local.items() if item['side'] == side and item['layer']]
                  for side in ('後端', '前端')}
         progress = QuestionProgress(self.database, None, None, sides=sides)
 
@@ -222,6 +230,7 @@ class ProjectCatalog:
             return answer
         if check is not None:
             answer['layers'] = existing.get('layers', {})
+            answer['symbol_labels'] = existing.get('symbol_labels', {})
         answer = with_map_metadata(answer, snapshot)
         answer['product_reading_version'] = OVERVIEW_READING_VERSION
         if existing:

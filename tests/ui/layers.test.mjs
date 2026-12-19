@@ -41,8 +41,10 @@ test('single-side labels follow files and symbols, unclassified requires a row i
   assert.deepEqual(matrix(data).visible, ['入口', '規則']);
   data.layers = { 'main.ts': frontend('入口'), 'other.ts': frontend(null) };
   assert.deepEqual(matrix(data).visible, ['頁面', '邏輯']);
+  data.layers['other.ts'] = backend(null);
+  assert.deepEqual(matrix(data).sides, ['前端']);
   data.edges.push(edge('IMPLEMENTS', 'other.ts', 'A'));
-  assert.deepEqual(matrix(data).visible, ['頁面', '邏輯', '未分類']);
+  assert.deepEqual(matrix(data).visible, ['頁面', '邏輯', '其他']);
 });
 
 test('file imports join evidence and implementations once per row without changing the graph', () => {
@@ -70,4 +72,10 @@ test('file imports join evidence and implementations once per row without changi
   const flow = featureFlow(table.rows.get('A'), data, new Map());
   assert.deepEqual(flow.sections.flatMap(section => [...section.rows.values()].flat().map(n => n.id)), ['persist']);
   assert.deepEqual(data, original);
+});
+
+test('files without a side count toward the main columns they are placed in', () => {
+  const data = project({ 'web/App.vue': frontend('入口'), 'server.ts': backend('入口'),
+    'shared/db.ts': { source: 'local', side: null, layer: '資料' } }, [feature('A')], [], {});
+  assert.ok(matrix(data).visible.includes('資料'));
 });

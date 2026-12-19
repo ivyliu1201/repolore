@@ -1,0 +1,6 @@
+{
+  "config/routes.rb": ["入口", "後端"],
+  "app/controllers/orders_controller.rb": ["入口", "後端"],
+  "app/models/order.rb": ["資料", "後端"],
+  "spec/order_spec.rb": ["測試", "後端"]
+}

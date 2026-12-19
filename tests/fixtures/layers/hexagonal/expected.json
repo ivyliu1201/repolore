@@ -1,0 +1,6 @@
+{
+  "entry/orders.py": ["入口", "後端"],
+  "app/checkout.py": ["流程", "後端"],
+  "domain/entities/order.py": ["規則", "後端"],
+  "infra/ledger.py": ["資料", "後端"]
+}

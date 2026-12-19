@@ -65,6 +65,7 @@ def test_project_symbol_layers_only_override_functions_outside_tests(repository)
     ''')
     write('tests/helpers.ts', 'function validateX() {}')
     write('service/flow.py', 'def save_record(): pass\ndef listener(): pass\n')
+    write('misc.py', 'def validate_order(): pass\ndef save_order(): pass\n')
     project, _ = prepare(repository)
     with closing(project):
         assert project.project()['symbol_layers'] == {}
@@ -73,7 +74,7 @@ def test_project_symbol_layers_only_override_functions_outside_tests(repository)
         ids = {node['name']: node['id'] for node in state['nodes'] if node['type'] == 'Symbol'}
         assert {'validateX', 'listRecentTransactions', 'fetch', 'CheckInput', 'issue', 'listener'} <= ids.keys()
         assert state['symbol_layers'] == {
-            ids['validateType']: '規則', ids['verify_cost']: '規則', ids['CAN_save']: '規則', ids['save_record']: '資料'}
+            ids['validate_order']: '規則', ids['save_order']: '資料'}
 
 
 def test_unconfirmed_project_keeps_local_work_and_restores_consent(repository):

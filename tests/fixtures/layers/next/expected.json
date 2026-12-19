@@ -1,0 +1,5 @@
+{
+  "app/cart/page.tsx": ["入口", "前端"],
+  "app/api/orders/route.ts": ["入口", "後端"],
+  "lib/amount.ts": ["規則", "前端"]
+}

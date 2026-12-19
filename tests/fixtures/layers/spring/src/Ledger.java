@@ -1,0 +1,2 @@
+@Repository
+interface Ledger {}

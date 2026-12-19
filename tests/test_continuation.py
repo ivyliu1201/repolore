@@ -72,7 +72,8 @@ class Limited(Backend):
             answer.update(summary='', claims=[], risks=['需要確認權限'],
                           features=[dict(name=name, description='前後端說明', evidence=[VIEW, VIEW])
                                     for name in ('批次新增', '匯出')],
-                          layers=[dict(path=FRONT, layer='入口', side='前端', reason='操作入口')])
+                          layers=[dict(path=FRONT, symbol='', layer='入口', side='前端', reason='操作入口'),
+                                  dict(path=FRONT, symbol='submitBatch', layer='流程', side='前端', reason='送出批次')])
         return answer
 
 
@@ -231,7 +232,9 @@ def test_continue_map_only_merges_new_evidence(workspace):
     assert set(feature['sources']) == {'service.py', FRONT}
     assert feature['verified_commit'] == result['commit']
     assert second['layers'][FRONT]['side'] == '前端'
+    assert second['symbol_labels'][FRONT + '#submitBatch']['layer'] == '流程'
     symbol = next(node for node in result['nodes'] if node['name'] == 'submitBatch')
+    assert result['symbol_layers'][symbol['id']] == '流程'
     batch = next(node for node in result['nodes'] if node['name'] == '批次新增')
     assert any(edge['type'] == 'IMPLEMENTS' and edge['source'] == symbol['id'] and edge['target'] == batch['id']
                for edge in result['edges'])

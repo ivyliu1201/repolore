@@ -16,6 +16,13 @@ def parse_chunks(path, chunks, result):
         tree = tree_for(data, kind)
         result["errors"].extend(error_records(path, tree.root_node, offset))
 
+        if kind in {"ts", "tsx"} and path.endswith((".ts", ".tsx")):
+            declarations = [field(child, "declaration") or child for child in tree.root_node.named_children
+                            if child.type not in {"comment", "import_statement", "empty_statement"}]
+            if declarations and all(child.type in {"interface_declaration", "type_alias_declaration"}
+                                    for child in declarations):
+                result["types_only"] = True
+
         def walk_js(item, scope=(), owner=None, shadowed=frozenset()):
             current, new_scope = owner, scope
             new_shadowed = shadowed

@@ -130,7 +130,7 @@ export function answerImpact(answer, project, nodes) {
   }
   for (const addition of answer.additions || []) {
     const anchors = (addition.anchors || []).map(anchorNode);
-    const index = Math.max(0, anchors.findIndex(node => node.column !== '未分類'));
+    const index = Math.max(0, anchors.findIndex(node => node.column !== '其他'));
     const target = anchors[index];
     const item = add({ id: 'addition:' + positions.length, name: addition.symbol || addition.path.split('/').at(-1),
       path: addition.path, anchor: target }, 'new', addition.anchors?.[index], target || {});

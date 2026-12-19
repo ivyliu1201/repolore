@@ -468,7 +468,7 @@ def test_overview_discards_invalid_layers_and_previous_turn_reads(repository, tm
     tools.begin_turn()
     for path in ('duplicate.py', 'side.py', 'long.py', 'empty.py', 'README.md', 'ok.py'):
         tools.read_source(path)
-    valid = dict(path='ok.py', layer='規則', side='後端', reason='判斷金額')
+    valid = dict(path='ok.py', symbol='', layer='規則', side='後端', reason='判斷金額')
     answer = Backend(read=False).run('overview', '', tools)
     answer.update(claims=[], features=[], layers=[
         None, {}, dict(valid, path=[]), dict(valid, path='old.py'), dict(valid, path='missing.py'),

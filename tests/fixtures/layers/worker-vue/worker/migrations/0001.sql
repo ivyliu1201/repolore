@@ -1,0 +1,1 @@
+CREATE TABLE transactions (id INTEGER PRIMARY KEY);
