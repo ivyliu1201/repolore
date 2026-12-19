@@ -253,7 +253,7 @@ def test_model_symbols_override_framework_name_and_coordination():
 
 
 @pytest.mark.parametrize('path,side,layer', [
-    ('services/api.ts', '前端', '資料'), ('services/order_service.py', '後端', '流程'),
+    ('services/order_service.py', '後端', '流程'),
     ('internal/handlers/user.go', '後端', '入口'), ('redux/handlers/cart.ts', '前端', '流程'),
     ('backend/use_cases/place.py', '後端', '流程'), ('interactors/locate.py', '後端', '流程'),
     ('gateways/orders.rb', '後端', '資料'), ('adapters/logs.py', '後端', '資料'),
@@ -264,3 +264,14 @@ def test_model_symbols_override_framework_name_and_coordination():
 ])
 def test_path_conventions(path, side, layer):
     assert local_layers({'files': [path]})[path] == dict(side=side, layer=layer)
+
+
+def test_ambiguous_script_side_comes_from_its_importers():
+    files = ['services/api.ts', 'components/Cart.vue', 'server/main.ts', 'lib/db.ts']
+    nodes = [dict(id=f'{p}:File', type='File', path=p) for p in files]
+    edges = [dict(type='IMPORTS', source='components/Cart.vue:File', target='services/api.ts:File'),
+             dict(type='IMPORTS', source='server/main.ts:File', target='lib/db.ts:File')]
+    layers = local_layers({'files': dict.fromkeys(files, {'blob': '1'}), 'nodes': nodes, 'edges': edges})
+    assert layers['services/api.ts'] == {'side': '前端', 'layer': '資料'}
+    assert layers['lib/db.ts']['side'] == '後端'
+    assert local_layers({'files': ['services/api.ts']})['services/api.ts']['side'] is None

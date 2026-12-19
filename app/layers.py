@@ -131,7 +131,7 @@ def _side(path, directories):
     if path.suffix in SCRIPT_EXTENSIONS:
         if directories & {"backend", "server"} or path.stem == "server":
             return "後端"
-        if path.stem.endswith((".component", ".guard")) or (path.stem == "api" and "services" in directories):
+        if path.stem.endswith((".component", ".guard")):
             return "前端"
     return None
 
@@ -198,32 +198,50 @@ def local_layers(snapshot):
             pending[name] = (directories, signal.get("layer"), side)
             if lower.suffix in JS and side and not (lower.stem == "route" and "app" in directories):
                 script_sides.add(side)
+    sides = {name: label["side"] for name, label in result.items() if label["layer"] == "測試"}
     for name, (directories, signal, side) in pending.items():
         path = paths[name]
         if not side and path.suffix.lower() in SCRIPT_EXTENSIONS and len(script_sides) == 1:
             side = next(iter(script_sides))
         if not side and "api" in directories and path.suffix.lower() in SCRIPT_EXTENSIONS:
             side = "後端"
-        layer = signal or _layer(path, directories, side, kinds[name], hex_apps)
-        result[name] = {"layer": layer, "side": side}
-    _inherit_import_side(snapshot, result)
+        sides[name] = side
+    # Side decides how ambiguous words such as services or handlers are read, so settle it first.
+    _inherit_import_side(snapshot, sides)
+    for name, side in sides.items():
+        if name in pending:
+            directories, signal, _ = pending[name]
+            layer = signal or _layer(paths[name], directories, side, kinds[name], hex_apps)
+            result[name] = {"layer": layer, "side": side}
+        else:
+            result[name]["side"] = side
     return result
 
 
-def _inherit_import_side(snapshot, result):
-    """A file without a side signal (often a test) runs where most of the code it imports runs."""
+def _inherit_import_side(snapshot, sides):
+    """A file without a side signal runs where the code it imports runs, else where its importers run."""
     paths = {node["id"]: node["path"] for node in snapshot.get("nodes", []) if node["type"] == "File"}
-    imported = defaultdict(list)
+    imports, importers = defaultdict(list), defaultdict(list)
     for edge in snapshot.get("edges", []):
         if edge["type"] == "IMPORTS" and edge["source"] in paths and edge["target"] in paths:
-            imported[paths[edge["source"]]].append(paths[edge["target"]])
-    for name, targets in imported.items():
-        label = result.get(name)
-        if not label or label["side"] is not None or label["layer"] is None:
-            continue
-        sides = [result[target]["side"] for target in targets if target in result and result[target]["side"]]
-        if sides:
-            label["side"] = max(sorted(set(sides)), key=sides.count)
+            source, target = paths[edge["source"]], paths[edge["target"]]
+            imports[source].append(target)
+            importers[target].append(source)
+
+    def majority(names):
+        found = [sides[name] for name in names if sides.get(name)]
+        return max(sorted(set(found)), key=found.count) if found else None
+
+    for _ in range(3):  # Settle chains such as test -> page -> api client.
+        changed = False
+        for name in sides:
+            if sides[name] is not None:
+                continue
+            side = majority(imports[name]) or majority(importers[name])
+            if side:
+                sides[name], changed = side, True
+        if not changed:
+            break
 
 
 def entry_paths(layers):

@@ -52,7 +52,8 @@ function visibleColumns(project, nodes, columns, sides) {
   function include(path, layer) {
     const label = project.layers?.[path];
     if (!label || !layer) return;
-    if (!side || label.side === side) present.add(names[layers.indexOf(layer)]);
+    // Files without a side are placed in the main layer columns, so they count toward them too.
+    if (!side || label.side === side || label.side == null) present.add(names[layers.indexOf(layer)]);
   }
   for (const [path, label] of Object.entries(project.layers || {})) include(path, label.layer);
   for (const [id, layer] of Object.entries(project.symbol_layers || {})) include(nodes.get(id)?.path, layer);

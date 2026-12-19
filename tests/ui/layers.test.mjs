@@ -73,3 +73,9 @@ test('file imports join evidence and implementations once per row without changi
   assert.deepEqual(flow.sections.flatMap(section => [...section.rows.values()].flat().map(n => n.id)), ['persist']);
   assert.deepEqual(data, original);
 });
+
+test('files without a side count toward the main columns they are placed in', () => {
+  const data = project({ 'web/App.vue': frontend('入口'), 'server.ts': backend('入口'),
+    'shared/db.ts': { source: 'local', side: null, layer: '資料' } }, [feature('A')], [], {});
+  assert.ok(matrix(data).visible.includes('資料'));
+});
