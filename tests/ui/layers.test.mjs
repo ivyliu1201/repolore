@@ -31,8 +31,6 @@ test('unlinked backend layers stay visible while frontend layers do not create b
   const table = matrix(data);
   assert.deepEqual(table.visible, ['前端', '入口', '流程', '測試']);
   assert.deepEqual(cell(table, 'A', '測試'), []);
-  data.layers['worker/test/a.test.ts'] = { source: 'local', side: null, layer: '測試' };
-  assert.deepEqual(matrix(data).visible, table.visible);
   data.layers['worker/test/a.test.ts'] = frontend('測試');
   assert.deepEqual(matrix(data).visible, ['前端', '入口', '流程']);
 });

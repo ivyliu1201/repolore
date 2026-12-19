@@ -107,7 +107,24 @@ def local_layers(snapshot):
         directories = set(path.parts[:-1])
         side = _side(path, directories)
         result[name] = {"layer": _layer(path, directories, side, kinds[name]), "side": side}
+    _inherit_import_side(snapshot, result)
     return result
+
+
+def _inherit_import_side(snapshot, result):
+    """A file without a side signal (often a test) runs where most of the code it imports runs."""
+    paths = {node["id"]: node["path"] for node in snapshot.get("nodes", []) if node["type"] == "File"}
+    imported = defaultdict(list)
+    for edge in snapshot.get("edges", []):
+        if edge["type"] == "IMPORTS" and edge["source"] in paths and edge["target"] in paths:
+            imported[paths[edge["source"]]].append(paths[edge["target"]])
+    for name, targets in imported.items():
+        label = result.get(name)
+        if not label or label["side"] is not None or label["layer"] is None:
+            continue
+        sides = [result[target]["side"] for target in targets if target in result and result[target]["side"]]
+        if sides:
+            label["side"] = max(sorted(set(sides)), key=sides.count)
 
 
 def entry_paths(layers):

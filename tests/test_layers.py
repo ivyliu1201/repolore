@@ -138,3 +138,15 @@ def test_resolution_requires_same_path_and_blob_and_replaces_both_fields():
         'copy.py': dict(layer=None, side='後端', source='local'),
     }
     assert resolve_layers(snapshot, None)['store.py'] == dict(layer='資料', side='後端', source='local')
+
+
+def test_files_without_side_inherit_the_side_they_import():
+    files = ['server/api.ts', 'checks/api.test.ts', 'web/App.vue', 'checks/app.test.ts', 'checks/lone.test.ts']
+    nodes = [dict(id=f'{p}:File', type='File', path=p) for p in files]
+    edges = [dict(type='IMPORTS', source='checks/api.test.ts:File', target='server/api.ts:File'),
+             dict(type='IMPORTS', source='checks/app.test.ts:File', target='web/App.vue:File')]
+    layers = local_layers({'files': dict.fromkeys(files, {'blob': '1'}), 'nodes': nodes, 'edges': edges})
+    assert layers['server/api.ts']['side'] == '後端' and layers['web/App.vue']['side'] == '前端'
+    assert layers['checks/api.test.ts'] == {'layer': '測試', 'side': '後端'}
+    assert layers['checks/app.test.ts'] == {'layer': '測試', 'side': '前端'}
+    assert layers['checks/lone.test.ts'] == {'layer': '測試', 'side': None}

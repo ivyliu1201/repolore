@@ -46,10 +46,7 @@ function visibleColumns(project, nodes, columns, sides) {
   function include(path, layer) {
     const label = project.layers?.[path];
     if (!label || !layer) return;
-    // Local inference identifies the Worker entry but can leave its tests without a side.
-    const workerTest = label.source === 'local' && layer === '測試' && path.startsWith('worker/');
-    const fileSide = label.side ?? (workerTest ? '後端' : undefined);
-    if (!side || fileSide === side) present.add(names[layers.indexOf(layer)]);
+    if (!side || label.side === side) present.add(names[layers.indexOf(layer)]);
   }
   for (const [path, label] of Object.entries(project.layers || {})) include(path, label.layer);
   for (const [id, layer] of Object.entries(project.symbol_layers || {})) include(nodes.get(id)?.path, layer);
