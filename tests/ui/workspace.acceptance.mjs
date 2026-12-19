@@ -26,6 +26,13 @@ try {
   }).filter(row => row.method).sort((a, b) => b.ids.size - a.ids.size);
   expect(candidates.length, 'A mapped method is required').toBeGreaterThan(0);
   const { feature, ids, method } = candidates[0];
+  const sources = new Set([...feature.evidence.map(ref => ref.path), ...[...ids].map(id => nodes.get(id).path)]);
+  const tests = new Set(project.edges.filter(edge => {
+    if (edge.type !== 'IMPORTS') return false;
+    const source = nodes.get(edge.source), target = nodes.get(edge.target);
+    return source?.type === 'File' && target?.type === 'File' && sources.has(target.path)
+      && project.layers[source.path]?.layer === '測試' && project.layers[target.path]?.layer !== '測試';
+  }).map(edge => edge.source));
   const evidence = { project: project.name, commit: project.commit, feature: feature.name, implementations: ids.size, sizes: [] };
   for (const size of [{ width: 1366, height: 768 }, { width: 1780, height: 900 }]) {
     await page.setViewportSize(size);
@@ -35,7 +42,8 @@ try {
     await expect(table.locator('.fname')).toHaveCount(features.length);
     const row = table.locator('tr').filter({ has: page.getByRole('button', { name: feature.name, exact: true }).and(page.locator('.fname')) });
     const rendered = await row.locator('.sym').evaluateAll(nodes => nodes.map(node => node.dataset.node));
-    for (const id of rendered) expect(ids.has(id)).toBe(true);
+    for (const id of rendered) expect(ids.has(id) || tests.has(id)).toBe(true);
+    for (const id of tests) expect(rendered.filter(item => item === id)).toHaveLength(1);
     for (const id of ids) if (!rendered.includes(id)) {
       const node = nodes.get(id);
       expect(project.symbol_layers?.[id] || project.layers[node.path]?.layer).toBe('入口');

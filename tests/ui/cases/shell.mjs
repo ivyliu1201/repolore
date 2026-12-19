@@ -167,6 +167,9 @@ test('T18 mixed flow, typed edges, compact selection and node context', async ({
   nodes[2].type = 'API';
   nodes[3].type = 'DataModel';
   nodes[4].type = 'Test';
+  project.layers[nodes[2].path].layer = '入口';
+  project.layers[nodes[3].path].layer = '資料';
+  project.layers[nodes[4].path].layer = '測試';
   await start(page, project);
   await expect(page.locator('.matrix th').nth(1)).toHaveText('前端');
   for (const [index, column] of [[2, 2], [3, 5], [4, 6]]) {
@@ -494,7 +497,7 @@ test('T24 continuing a map adds the frontend implementation to the original feat
   await start(page, project);
   const cell = page.locator('#featureCatalog tbody tr').filter({ hasText: feature.name }).locator('[data-column="前端"]');
   await expect(cell.getByText('submitBatch')).toHaveCount(0);
-  await expect(cell).toHaveCount(0);
+  await expect(cell).toHaveText('—');
   await page.getByText('前端 未讀到').click();
   await expect(page.locator('.missing-side code')).toHaveText('App.vue');
   const next = page.getByRole('button', { name: '再讀一輪' });
@@ -504,6 +507,53 @@ test('T24 continuing a map adds the frontend implementation to the original feat
   await expect(page.locator('.head .sent-list summary')).toContainText('共 3 輪');
   await expect(page.locator('.side-coverage')).toContainText('前端 1 個功能有實作依據');
   await expect(next).toHaveCount(0);
+});
+
+test('T25b mixed project keeps unlinked test cells and hides absent backend rules', async ({ page }) => {
+  const project = layered(await indexedProject(page));
+  project.layers['service.py'].side = '前端';
+  project.layers['test_service.py'].layer = '測試';
+  project.edges = project.edges.filter(edge => edge.type !== 'IMPORTS');
+  await start(page, project);
+  await expect(page.locator('.matrix th:not(:first-child)')).toHaveText(['前端', '流程', '測試']);
+  await expect(page.locator('.matrix [data-column="測試"]')).toHaveText(
+    project.nodes.filter(node => node.type === 'Feature').map(() => '—'));
+});
+
+test('T25b imported test opens its file and appears on the selection card only for that source', async ({ page }) => {
+  const project = await indexedProject(page);
+  project.edges = project.edges.filter(edge => edge.type !== 'TESTS');
+  const path = 'frontend/tests/submit.test.ts';
+  const target = project.nodes.find(node => node.type === 'File' && node.path === 'pipeline_1.py');
+  project.layers[target.path] = { side: '前端', layer: '流程' };
+  project.layers[path] = { side: '前端', layer: '測試' };
+  project.files.push({ path, line_count: 1, language: 'TypeScript' });
+  project.nodes.push({ id: path, name: path, type: 'File', path });
+  project.edges.push({ type: 'IMPORTS', source: path, target: target.id });
+  await start(page, project);
+  const rows = page.locator('.matrix tbody tr');
+  const frontend = rows.first().locator('[data-column="前端"] .sym').filter({ hasText: 'submit.test.ts' });
+  await expect(frontend).toHaveText('submit.test.ts');
+  await expect(frontend).toHaveAttribute('title', path);
+  const testFile = rows.first().locator('[data-column="測試"] .sym');
+  await expect(testFile).toHaveText('test_service.py');
+  await expect(testFile).toHaveAttribute('title', 'test_service.py');
+  await expect(rows.nth(1).locator('[data-column="測試"]')).toHaveText('—');
+  await testFile.click();
+  await expect(page.locator('#detailTitle')).toHaveText('test_service.py');
+  await expect(page.locator('.src pre')).toContainText('from service import batch_status');
+  await page.locator('#closeDetail').click();
+  await openFeatureReading(page, 'Batch status');
+  await expect(page.locator('#featureFlow .nd')).toHaveCount(8);
+  await page.locator('.graph [aria-label="batch_status"]').click();
+  await page.locator('.node-more > summary').click();
+  const linked = page.locator('.node-more > .sym');
+  await expect(linked).toHaveText('test_service.py');
+  await linked.click();
+  await expect(page.locator('.selection-card h4').first()).toHaveText('test_service.py');
+  await page.locator('.graph [aria-label="process_0"]').click();
+  await page.locator('.node-more > summary').click();
+  await expect(page.locator('.node-more')).toContainText('未找到已連結的測試');
 });
 
 test('T25 route, symbol breaks and adjustable details survive reopening', async ({ page }) => {

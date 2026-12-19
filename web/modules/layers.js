@@ -23,9 +23,9 @@ function changedPaths(project, features, changed) {
 
 export function layerColumns(project) {
   const labels = Object.values(project.layers || {});
-  const sides = new Set(labels.map(item => item.side));
-  const mixed = sides.has('前端') && sides.has('後端');
-  const columns = mixed ? ['前端', ...layers] : [...(sides.has('前端') ? frontend : layers)];
+  const sides = ['後端', '前端'].filter(side => labels.some(item => item.side === side));
+  const mixed = sides.length === 2;
+  const columns = mixed ? ['前端', ...layers] : [...(sides.includes('前端') ? frontend : layers)];
   function place(node) {
     const item = classify(node, project);
     if (item.label === '未分類') {
@@ -36,11 +36,42 @@ export function layerColumns(project) {
     }
     return item;
   }
-  return { columns, place, verified: labels.filter(item => item.source === 'model').length };
+  return { columns, place, sides, verified: labels.filter(item => item.source === 'model').length };
+}
+
+function visibleColumns(project, nodes, columns, sides) {
+  const side = sides.includes('後端') ? '後端' : sides[0];
+  const names = side === '前端' ? frontend : layers;
+  const present = new Set();
+  function include(path, layer) {
+    const label = project.layers?.[path];
+    if (!label || !layer) return;
+    // Local inference identifies the Worker entry but can leave its tests without a side.
+    const workerTest = label.source === 'local' && layer === '測試' && path.startsWith('worker/');
+    const fileSide = label.side ?? (workerTest ? '後端' : undefined);
+    if (!side || fileSide === side) present.add(names[layers.indexOf(layer)]);
+  }
+  for (const [path, label] of Object.entries(project.layers || {})) include(path, label.layer);
+  for (const [id, layer] of Object.entries(project.symbol_layers || {})) include(nodes.get(id)?.path, layer);
+  return columns.filter(column => column === '未分類' || column === '前端' || present.has(column));
+}
+
+function importedTests(project, nodes) {
+  const testsByPath = new Map();
+  for (const edge of project.edges) {
+    if (edge.type !== 'IMPORTS') continue;
+    const test = nodes.get(edge.source), target = nodes.get(edge.target);
+    if (test?.type !== 'File' || target?.type !== 'File' || project.layers?.[test.path]?.layer !== '測試') continue;
+    if (project.layers?.[target.path]?.layer === '測試') continue;
+    if (!testsByPath.has(target.path)) testsByPath.set(target.path, new Set());
+    testsByPath.get(target.path).add(test);
+  }
+  return testsByPath;
 }
 
 export function projectLayers(project, nodes) {
-  const { columns, place, verified } = layerColumns(project);
+  const { columns, place, sides, verified } = layerColumns(project);
+  const testsByPath = importedTests(project, nodes);
   const features = project.nodes.filter(node => node.type === 'Feature');
   const changed = new Set(project.map?.changed_features);
   for (const feature of features) if (feature.implementation_changed) changed.add(feature.name);
@@ -70,10 +101,18 @@ export function projectLayers(project, nodes) {
       }
     }
   }
-  const sides = ['後端', '前端'].filter(side => Object.values(project.layers || {}).some(item => item.side === side));
   for (const row of rows.values()) {
-    row.sides = new Set((row.feature.evidence || []).map(ref => project.layers?.[ref.path]?.side));
+    const evidence = row.feature.evidence || [];
+    row.sides = new Set(evidence.map(ref => project.layers?.[ref.path]?.side));
     const items = [...row.implementations.values()];
+    const sources = new Set(items.map(item => item.path));
+    for (const ref of evidence) sources.add(ref.path);
+    // Keep import-derived links out of the feature flow and its grouping threshold.
+    const tests = new Set();
+    for (const path of sources) {
+      for (const file of testsByPath.get(path) || []) tests.add(file);
+    }
+    for (const file of tests) if (!row.implementations.has(file.id)) items.push(place(file));
     row.cells = columns.map(column => {
       const cell = items.filter(item => item.column === column);
       const apis = cell.filter(item => item.type === 'API');
@@ -84,6 +123,6 @@ export function projectLayers(project, nodes) {
       || row.cells[columns.indexOf('前端')]?.find(node => node.rank === 0);
     if (entry) entry.entry = row.feature.entry;
   }
-  const visible = columns.filter((column, i) => [...rows.values()].some(row => row.cells[i].length));
-  return { columns, rows, paths, changed, verified, visible, sides };
+  const visible = visibleColumns(project, nodes, columns, sides);
+  return { columns, rows, paths, changed, verified, visible, sides, testsByPath };
 }

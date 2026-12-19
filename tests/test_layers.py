@@ -25,6 +25,45 @@ def test_entry_handlers_keep_entry_layer_but_rules_still_apply():
     assert symbol_layers(snapshot, resolve_layers(snapshot, {})) == {'web/pages/List.vue:formatAmount': '規則'}
 
 
+def test_coordination_uses_direct_callees_and_preserves_name_and_file_precedence():
+    transactions = 'worker/src/transactions.ts'
+    paths = {
+        'createBatchTransactions': transactions, 'checkOnlyRules': transactions,
+        'prepare': transactions, 'listX': transactions, 'validateX': transactions,
+        'insertY': transactions, 'fetch': 'worker/src/index.ts', 'submit': 'frontend/Form.vue',
+        'runTest': 'worker/test/a.test.ts', 'run': 'services/run.py', 'outer': 'domain/order.py',
+    }
+    nodes = [dict(id=name, type='Symbol', name=name, path=path, declaration='function_declaration')
+             for name, path in paths.items()]
+    calls = {name: ['validateX', 'insertY'] for name in
+             ('createBatchTransactions', 'checkOnlyRules', 'listX', 'fetch', 'submit', 'runTest', 'run')}
+    calls['prepare'] = ['validateX']
+    # The inner coordinator still counts as data when classifying its caller.
+    calls['outer'] = ['validateX', 'createBatchTransactions']
+    edges = [dict(type='CALLS', source=name, target=target)
+             for name, targets in calls.items() for target in targets]
+    edges.append(dict(type='READS', source='prepare', target='insertY'))
+    snapshot = {'files': dict.fromkeys(paths.values(), {'blob': '1'}), 'nodes': nodes, 'edges': edges}
+    saved = {transactions: dict(layer='資料', side='後端', reason='寫入交易', blob='1')}
+    assert symbol_layers(snapshot, resolve_layers(snapshot, saved)) == {
+        'validateX': '規則', 'checkOnlyRules': '規則', 'createBatchTransactions': '流程', 'outer': '流程',
+    }
+
+
+def test_method_coordinates_file_layers_but_not_two_rule_calls_or_a_class():
+    nodes = [dict(id=name, type='Symbol', name=name, path='Order.java', declaration=kind)
+             for name, kind in [('apply', 'method_declaration'), ('Order', 'class_declaration'),
+                                ('preview', 'method_declaration')]]
+    nodes.extend(dict(id=name, type='Symbol', name=name, path=path, declaration='method_declaration')
+                 for name, path in [('price', 'domain/Price.java'), ('write', 'db/Store.java'),
+                                    ('validateOrder', 'db/Store.java')])
+    edges = [dict(type='CALLS', source=source, target=target)
+             for source in ('apply', 'Order', 'preview')
+             for target in ('price', 'validateOrder' if source == 'preview' else 'write')]
+    snapshot = {'files': {n['path']: {} for n in nodes}, 'nodes': nodes, 'edges': edges}
+    assert symbol_layers(snapshot, local_layers(snapshot)) == {'apply': '流程', 'validateOrder': '規則'}
+
+
 def test_local_layers_by_responsibility_and_side():
     expected = {
         'api/routes.py': ('入口', '後端'),
