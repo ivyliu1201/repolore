@@ -107,18 +107,60 @@ def _verified_layers(items, tools, paths):
     return verified
 
 
+def _followups(items):
+    if not isinstance(items, list):
+        return []
+    questions = []
+    for item in items:
+        if not isinstance(item, str):
+            continue
+        text = item.strip()
+        if (1 <= len(text) <= 30 and len(text.splitlines()) == 1 and not sensitive(text)
+                and text not in questions):
+            questions.append(text)
+        if len(questions) == 3:
+            break
+    return questions
+
+
+def _verify_entries(features, tools, reads):
+    if not isinstance(features, list):
+        return features
+    excerpts = None
+    result = []
+    for feature in features:
+        value = feature.get("entry")
+        entry = " ".join(value.split()) if isinstance(value, str) else ""
+        if not entry or len(entry) > 80 or sensitive(entry):
+            entry = ""
+        else:
+            if excerpts is None:
+                excerpts = [" ".join(tools.local_excerpt(path, start, end)["text"].split())
+                            for path, start, end in {(r["path"], r["start"], r["end"]) for r in reads
+                                                     if r["commit"] == tools.revision}]
+            http = re.fullmatch(r"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CONNECT|TRACE) (/\S*)", entry)
+            parts = http.groups() if http else [entry]
+            if not any(all(part in text for part in parts) for text in excerpts):
+                entry = ""
+        result.append({**feature, "entry": entry})
+    return result
+
+
 def validate_answer(answer, tools, *, mode="chat"):
     # Report missing additions with the other repairable planning errors below.
-    if not isinstance(answer, dict) or (answer.keys() | {"additions"}) != ANSWER_SCHEMA["properties"].keys():
+    if not isinstance(answer, dict) or (answer.keys() | {"additions", "followups"}) != ANSWER_SCHEMA["properties"].keys():
         raise ValueError("模型回覆缺少必要欄位或包含未定義欄位")
     if answer["commit"] != tools.revision:
         raise ValueError("模型引用了不同的 commit")
     reads, commits = tools.session_evidence()
     turn_reads = _turn_reads(tools, reads)
-    if tools.carried is not None:
+    if tools.carried is not None or mode == "overview":
         reads = turn_reads
     read_paths = {r["path"] for r in turn_reads if r["commit"] == tools.revision}
-    answer = {**answer, "unread": _unread_sources(answer["unread"], tools, read_paths)}
+    fresh_reads = turn_reads[len(tools.carried or []):]
+    answer = {**answer, "unread": _unread_sources(answer["unread"], tools, read_paths),
+              "features": _verify_entries(answer["features"], tools, fresh_reads),
+              "followups": _followups(answer.get("followups")) if mode == "chat" else []}
     if not isinstance(answer["summary"], str) or sensitive(json.dumps(answer, ensure_ascii=False)):
         raise ValueError("模型輸出無效或包含疑似敏感內容")
 

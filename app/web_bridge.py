@@ -13,7 +13,7 @@ import uuid
 from copy import deepcopy
 from time import monotonic
 from app.build_info import ROOT, source_fingerprint
-from app.settings import resolve_model
+from app.settings import resolve_auto_rounds, resolve_model
 
 
 CREATE_FLAGS = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
@@ -116,7 +116,9 @@ class WorkerProcess:
             if request['action'] == 'models' and cached and cached[0] == resolve_model() and monotonic() - cached[1] < 300:
                 return deepcopy(cached[2])
             try:
-                result = self.request(request, timeout=300)
+                multiple = request['action'] in ('ask', 'map') and not request.get('continue')
+                rounds = resolve_auto_rounds() if multiple else 1
+                result = self.request(request, timeout=300 * rounds)
             except EOFError:
                 raise RuntimeError(self.start_error) from None
             except (OSError, queue.Empty):

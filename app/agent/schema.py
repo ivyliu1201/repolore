@@ -24,5 +24,6 @@ ANSWER_SCHEMA = object_schema({
     "unread": {"type": "array", "items": object_schema({"path": STRING, "reason": STRING})},
     "impact": {"type": "array", "items": STRING}, "recommendations": {"type": "array", "items": STRING},
     "risks": {"type": "array", "items": STRING}, "verification": {"type": "array", "items": STRING},
-    "features": {"type": "array", "items": object_schema({"name": STRING, "description": STRING, "evidence": EVIDENCES})},
+    "followups": {"type": "array", "items": STRING},
+    "features": {"type": "array", "items": object_schema({"name": STRING, "description": STRING, "entry": STRING, "evidence": EVIDENCES})},
 })

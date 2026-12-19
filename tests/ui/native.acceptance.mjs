@@ -186,8 +186,8 @@ try {
     await openFeatureReading(page, feature.name);
     await expect(page.locator('#detailPanel')).toBeVisible();
     await page.screenshot({ path: path.join(output, 'map.png') });
-    await generateIfMissing(page, '#detailPanel');
-    await expect(page.locator('#featureDescription')).not.toBeEmpty();
+    await expect(page.locator('#featureFlow')).toContainText(feature.description);
+    await expect(page.locator('#detailPanel .explain')).toHaveCount(0);
     await page.screenshot({ path: path.join(output, 'feature.png') });
     await page.locator('#featureFlow .nd[aria-label="batch_status"]').click();
     await page.locator('.node-more > summary').click();

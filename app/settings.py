@@ -12,6 +12,14 @@ DEFAULT_MAP_LIMIT = 200000
 def resolve_send_limit(config_path=CONFIG_PATH, *, mode='chat'):
     key, default = (('map_source_chars', DEFAULT_MAP_LIMIT) if mode == 'overview'
                     else ('request_source_chars', DEFAULT_SEND_LIMIT))
+    return _positive_integer(config_path, key, default)
+
+
+def resolve_auto_rounds(config_path=CONFIG_PATH):
+    return _positive_integer(config_path, 'auto_rounds', 2)
+
+
+def _positive_integer(config_path, key, default):
     with Path(config_path).open('rb') as stream:
         value = tomllib.load(stream).get('agent', {}).get(key, default)
     if type(value) is not int or value <= 0:

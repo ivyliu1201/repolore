@@ -138,6 +138,8 @@ def add_features(snapshot, features, *, changed=(), evidence_commit=None):
         evidence = feature["evidence"][0]
         entity = node(evidence["path"], "Feature", feature["name"], evidence["start"], evidence["end"],
                       description=feature["description"], evidence=feature["evidence"], commit=snapshot["commit"])
+        if feature.get("entry"):
+            entity["entry"] = feature["entry"]
         entity["status"] = "Inferred"
         snapshot["nodes"] = [n for n in snapshot["nodes"] if n["id"] != entity["id"]]
         snapshot["edges"] = [e for e in snapshot["edges"] if e["target"] != entity["id"]]

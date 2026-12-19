@@ -110,12 +110,16 @@ def local_layers(snapshot):
     return result
 
 
-def reading_hints(snapshot):
+def entry_paths(layers):
     paths = defaultdict(list)
-    for name, label in local_layers(snapshot).items():
+    for name, label in layers.items():
         if label["layer"] == "入口" and label["side"]:
             paths[label["side"]].append(name)
-    return {side: sorted(names)[:15] for side, names in paths.items()}
+    return {side: sorted(names) for side, names in paths.items()}
+
+
+def reading_hints(snapshot):
+    return {side: names[:15] for side, names in entry_paths(local_layers(snapshot)).items()}
 
 
 def symbol_layers(snapshot, layers):

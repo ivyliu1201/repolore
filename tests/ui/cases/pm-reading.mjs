@@ -60,9 +60,7 @@ test('PM03 method reading and answer followups preserve explicit context without
   await expect(next.locator('.followup-question')).toHaveCount(3);
   await expect(next).not.toContainText('輸入、輸出與主要流程是什麼');
   await expect(next).not.toContainText('從開始到完成會經過哪些步驟');
-  // The fixture returns a plain fact, and the new first question is not a flow request.
-  await expect(next).toContainText('對應哪些實作');
-  await expect(next.locator('.followup-question').last()).toHaveAttribute('title', /哪些部分尚未確認/);
+  await expect(next.locator('.followup-question')).toHaveText(['批次回傳 ready 的前提是什麼？', '哪個呼叫端會使用 ready？', '如何驗證批次失敗狀態？']);
   await page.locator('#questionContext').click();
   await expect(page.locator('#questionContext')).toBeHidden();
   const followup = await next.locator('.followup-question').last().getAttribute('title');

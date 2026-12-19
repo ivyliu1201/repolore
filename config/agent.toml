@@ -5,3 +5,4 @@ model = ""
 request_source_chars = 120000
 # 暫定值，依實測調整
 map_source_chars = 200000
+auto_rounds = 2

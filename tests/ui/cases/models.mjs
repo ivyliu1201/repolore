@@ -60,6 +60,8 @@ test('E02 each explicit explanation uses the model and effort selected when sent
   await page.goto('/');
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await page.getByRole('button', { name: 'Batch status', exact: true }).click();
+  await page.locator('#featureFlow .nd[aria-label="batch_status"]').click();
+  await page.locator('.node-more > summary').click();
   await selectModel(page, '測試模型 A', '低');
   expect(requests).toHaveLength(0);
   await page.getByRole('button', { name: '產生說明', exact: true }).click();

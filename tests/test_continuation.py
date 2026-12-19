@@ -77,7 +77,7 @@ class Limited(Backend):
 
 
 @pytest.fixture
-def workspace(repository, monkeypatch):
+def auto_workspace(repository, monkeypatch):
     repo, database, write, commit, _ = repository
     write('service.py', 'x = 1\ny = 2\n')
     write(FRONT, '\n'.join(VUE_LINES) + '\n')
@@ -89,6 +89,14 @@ def workspace(repository, monkeypatch):
         workspace.execute(dict(action='consent', accepted=True))
         workspace.execute(dict(action='index'))
         yield workspace
+
+
+@pytest.fixture
+def workspace(auto_workspace, monkeypatch):
+    # Exercise the single manual round independently of the automatic loop.
+    monkeypatch.setattr('app.agent.session.resolve_auto_rounds', lambda: 1)
+    monkeypatch.setattr('app.workspace.catalog.resolve_auto_rounds', lambda: 1)
+    return auto_workspace
 
 
 @pytest.mark.parametrize('limited', [False, True])
@@ -295,3 +303,159 @@ def test_targets_skip_covered_hints_and_keep_unread_first(workspace, monkeypatch
                         lambda snapshot: {'後端': ['service.py'], '前端': [FRONT, *paths]})
     workspace.execute(MAP)
     assert workspace.worker.session.backend.data['targets'] == [FRONT, *paths[:19]]
+
+
+def test_auto_chat_then_one_manual_round(auto_workspace):
+    workspace = auto_workspace
+    backend = workspace.worker.session.backend
+    backend.failure = 'limit'
+    result = workspace.execute(ASK.copy())
+    message, = workspace.worker.conversation()['messages']
+    answer = result['answer']
+    assert message['status'] == 'complete' and message['answer'] == answer
+    assert answer['summary'] == '完整回答' and answer['unread'] == []
+    assert answer['sent']['rounds'] == 2 and answer['sent']['limit_reached']
+    assert answer['sent']['chars'] == len("1: x = 1\n2: y = 2") + VIEW_CHARS
+    assert backend.data['question'] == ASK['question']
+    assert backend.data['carried'] == [dict(commit=answer['commit'], **SOURCE)]
+    backend.failure = None
+    assert workspace.execute(MORE)['answer']['sent']['rounds'] == 3
+    assert len(backend.calls) == 3
+
+
+@pytest.mark.parametrize('is_map', [True, False])
+@pytest.mark.parametrize('failure', ['stop', 'error'])
+def test_incomplete_auto_round_preserves_first_and_can_retry(auto_workspace, is_map, failure):
+    workspace = auto_workspace
+    project = workspace.worker
+    backend = project.session.backend
+    backend.failure = failure
+    with ThreadPoolExecutor() as pool:
+        work = pool.submit(workspace.execute, dict(action='map') if is_map else ASK.copy())
+        assert backend.started.wait(5)
+        if failure == 'stop':
+            conversation = workspace.execute(dict(action='conversation'))['conversation']
+            if is_map:
+                assert not project.overview_path.exists()
+                progress = conversation['map_progress']
+                assert progress['sides'] == {'後端': dict(read=1, total=1), '前端': dict(read=1, total=1)}
+            else:
+                pending, = conversation['messages']
+                progress = pending['progress']
+            assert progress['round'] == 2 and progress['stage'] == 'model'
+            assert progress['files_read'] == 2 and progress['latest']['path'] == FRONT
+            assert workspace.execute(dict(action='stop'))['stopped']
+        result = work.result()
+    if is_map:
+        first = result['project']['overview']
+        assert result['project']['entry_paths'] == {'前端': [FRONT]}
+        assert all(f['evidence'] == [SOURCE] for f in first['features'])
+    else:
+        message, = project.conversation()['messages']
+        first = message['answer']
+        assert message['status'] == 'complete' and first == result['answer']
+    assert first['summary'] == 'Batch status returns ready.'
+    assert first['sent']['incomplete_round'] == 2
+    assert project.read_disclosures({})['disclosures']['total'] == 2
+    backend.failure = None
+    retry = workspace.execute(MAP if is_map else MORE)
+    answer = retry['project']['overview'] if is_map else retry['answer']
+    assert answer['sent']['rounds'] == 2 and 'incomplete_round' not in answer['sent']
+
+
+@pytest.mark.parametrize('both', [False, True])
+def test_map_missing_side_without_limit_and_incremental(auto_workspace, repository, both):
+    workspace = auto_workspace
+    backend = workspace.worker.session.backend
+
+    def run(mode, question, tools):
+        answer = Backend.run(backend, mode, question, tools)
+        if len(backend.calls) == 2 and not both:
+            assert json.loads(question.splitlines()[-1])['targets'] == [FRONT]
+            tools.read_source(FRONT)
+            answer['features'][0]['evidence'] = [VIEW]
+            answer['claims'] = []
+        else:
+            tools.read_source('service.py')
+            if both and len(backend.calls) == 1:
+                tools.read_source(FRONT)
+                answer['features'][0]['evidence'].append(VIEW)
+        return answer
+
+    backend.run = run
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr('app.agent.session.resolve_send_limit', lambda mode: 1000)
+        result = workspace.execute(dict(action='map'))['project']
+        assert result['auto_rounds'] == 2
+        assert len(backend.calls) == (1 if both else 2)
+        assert result['overview']['features'][0]['evidence'] == [SOURCE, VIEW]
+        assert not result['overview']['sent']['limit_reached']
+        symbol = next(n for n in result['nodes'] if n['name'] == 'submitBatch')
+        assert any(e['type'] == 'IMPLEMENTS' and e['source'] == symbol['id'] for e in result['edges'])
+        repository[2]('service.py', 'x = 2\ny = 2\n')
+        repository[3]()
+        workspace.execute(dict(action='map'))
+        assert len(backend.calls) == (2 if both else 3)
+
+
+def test_entry_and_followups_are_checked_without_repair(repository):
+    repo, database, write, commit, _ = repository
+    write('service.py', 'method = "POST"\npath = "/api/batch"\ncmd = "do   work /other"\n' + '#' * 82 + '\n')
+    commit()
+
+    class Routes(Backend):
+        def run(self, mode, question, tools):
+            result = super().run(mode, question, tools)
+            tools.read_source('service.py', 3, 4)
+            result['features'] = [dict(result['features'][0], entry=entry) for entry in
+                                  ('POST  /api/batch', 'do work', 'GET /api/batch', 'POST /other', '#' * 81, None)]
+            result['followups'] = [' ', None, '字' * 31, ' 批次怎麼回滾？ ', '重試會重複嗎？', '哪裡記錄結果？', '還能匯出嗎？']
+            return result
+
+    backend = Routes()
+    with closing(WebProject(repo, database, backend)) as project:
+        project.dispatch(dict(action='consent', accepted=True))
+        project.dispatch(dict(action='index'))
+        answer = project.ask(ASK.copy())['answer']
+        assert [item['entry'] for item in answer['features']] == ['POST /api/batch', 'do work', '', '', '', '']
+        assert answer['followups'] == ['批次怎麼回滾？', '重試會重複嗎？', '哪裡記錄結果？']
+        assert len(backend.calls) == 1
+
+
+def test_auto_rounds_requires_positive_integer(tmp_path):
+    from app.settings import resolve_auto_rounds
+    config = tmp_path / 'agent.toml'
+    for value in ('0', '-1', '1.5', 'true', '"2"'):
+        config.write_text(f'[agent]\nauto_rounds = {value}', encoding='utf-8')
+        with pytest.raises(ValueError, match='agent.auto_rounds 必須是正整數'):
+            resolve_auto_rounds(config)
+
+
+def test_map_retry_without_limit_and_unique_progress(auto_workspace):
+    workspace = auto_workspace
+    backend = workspace.worker.session.backend
+
+    def run(mode, question, tools):
+        answer = Backend.run(backend, mode, question, tools)
+        if len(backend.calls) == 1:
+            tools.read_source('service.py')
+            tools.read_source('service.py')
+            progress = workspace.execute(dict(action='conversation'))['conversation']['map_progress']
+            assert progress['sides'] == {'後端': dict(read=1, total=1), '前端': dict(read=0, total=1)}
+            assert progress['ranges_read'] == 2
+        else:
+            tools.read_source(FRONT)
+            if len(backend.calls) == 2:
+                raise RuntimeError('模型失敗')
+            answer.update(claims=[], features=[dict(name='Batch status', description='前後端',
+                                                   evidence=[VIEW], entry='submitBatch')])
+        return answer
+
+    backend.run = run
+    first = workspace.execute(dict(action='map'))['project']['overview']
+    assert not first['sent']['limit_reached'] and first['sent']['incomplete_round'] == 2
+    project = workspace.execute(MAP)['project']
+    assert project['overview']['sent']['rounds'] == 2
+    feature, = [node for node in project['nodes'] if node['type'] == 'Feature']
+    assert feature['entry'] == 'submitBatch' and feature['evidence'] == [SOURCE, VIEW]
+    assert 'map_progress' not in workspace.worker.conversation()

@@ -49,13 +49,15 @@ test('A11 explicit single-node refresh keeps old prose after failure and replace
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/);
   await openFeatureReading(page, feature.name);
-  await expect(page.locator('#featureDescription')).toContainText('舊版可讀說明');
+  await page.locator('#featureFlow .nd[aria-label="batch_status"]').click();
+  await page.locator('.node-more > summary').click();
+  await expect(page.locator('#nodeExplanation')).toContainText('舊版可讀說明');
   await page.locator('#retryExplanation').click();
   await expect(page.locator('#statusMessage')).toContainText('更新失敗');
-  await expect(page.locator('#featureDescription')).toContainText('舊版可讀說明');
+  await expect(page.locator('#nodeExplanation')).toContainText('舊版可讀說明');
   await page.locator('#retryExplanation').click();
-  await expect(page.locator('#featureDescription')).toContainText('新版說明');
-  await expect(page.locator('#featureDescription')).toContainText('新的查證流程');
+  await expect(page.locator('#nodeExplanation')).toContainText('新版說明');
+  await expect(page.locator('#nodeExplanation')).toContainText('新的查證流程');
   expect(updates).toBe(2);
 });
 

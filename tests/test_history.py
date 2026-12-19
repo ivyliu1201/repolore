@@ -19,7 +19,7 @@ def indexed_tools(repository, log=None):
 
 
 def answer_for(revision):
-    return {"commit": revision, "summary": "說明", "claims": [], "candidates": [], "additions": [], "layers": [], "unread": [], "impact": [],
+    return {"commit": revision, "summary": "說明", "claims": [], "candidates": [], "additions": [], "layers": [], "unread": [], "followups": [], "impact": [],
             "recommendations": [], "risks": [], "verification": [], "features": []}
 
 

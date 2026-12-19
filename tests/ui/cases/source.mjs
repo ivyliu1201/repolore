@@ -6,8 +6,10 @@ test('P19 paired claim previews exact committed lines and returns from full sour
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await openFeatureReading(page, 'Batch status');
+  await page.locator('#featureFlow .nd[aria-label="batch_status"]').click();
+  await page.locator('.node-more > summary').click();
   await generateIfMissing(page, '#detailPanel');
-  const citation = page.locator('#featureDescription .claim-evidence').first();
+  const citation = page.locator('#nodeExplanation .claim-evidence').first();
   await openEvidenceParents(citation);
   await citation.locator('summary').click();
   await expect(citation.locator('.evidence-excerpt')).toContainText('return');
@@ -23,14 +25,21 @@ test('P19 paired claim previews exact committed lines and returns from full sour
 
 test('P20 mismatched excerpt stays unreadable', async ({ page }) => {
   const project = await indexedProject(page);
-  project.overview.claims = [{ text: '技術棧／前端：Vue 2、vue 3、VUE 3、Postgres 15、PostgreSQL 15、PostgreSQL 16、TypeScript、typescript', status: 'Verified', evidence: [{ path:'README.md',start:1,end:2 }] }];
+  // Use a distinct range so the node snippet cache cannot satisfy the citation request.
+  const node = project.nodes.find(n => n.name === 'batch_status');
+  const claim = { text: '固定狀態', status: 'Verified', evidence: [{ path: 'service.py', start: 2, end: 2 }] };
+  await page.route('**/api/explanations', route => route.fulfill({ json: { answers: [{
+    node: node.id, answer: { commit: project.commit, summary: '查詢', claims: [claim], risks: [] },
+  }] } }));
   await page.route('**/api/project', route => route.fulfill({ json:{ project } }));
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout:90000 });
   await openFeatureReading(page, 'Batch status');
+  await page.locator('#featureFlow .nd[aria-label="batch_status"]').click();
+  await page.locator('.node-more > summary').click();
   await generateIfMissing(page, '#detailPanel');
   await page.route('**/api/source?*', route => route.fulfill({ json:{ commit:'wrong',path:'service.py',start:1,end:2,text:'WRONG VERSION' } }));
-  const citation = page.locator('#featureDescription .claim-evidence').first();
+  const citation = page.locator('#nodeExplanation .claim-evidence').first();
   await openEvidenceParents(citation);
   await citation.locator('summary').click();
   await expect(citation).toContainText('來源版本或位置不符');

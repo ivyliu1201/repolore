@@ -47,8 +47,10 @@ test('U06 flow numbering is shown once for fullwidth and halfwidth prefixes', as
   await page.goto('/');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: feature.name, exact: true }).click();
-  await expect(page.locator('#featureDescription ol > li .answer-point > div > p')).toHaveText(expected);
-  await expect(page.locator('#featureDescription ol')).toHaveCSS('list-style-type', 'decimal');
+  await page.locator('#featureFlow .nd[aria-label="batch_status"]').click();
+  await page.locator('.node-more > summary').click();
+  await expect(page.locator('#nodeExplanation ol > li .answer-point > div > p')).toHaveText(expected);
+  await expect(page.locator('#nodeExplanation ol')).toHaveCSS('list-style-type', 'decimal');
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await page.locator('#featureFlow').scrollIntoViewIfNeeded();

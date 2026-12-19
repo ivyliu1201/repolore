@@ -12,21 +12,6 @@ const reasons = {
 };
 const actions = { chat: '問答', ask: '問答', overview: '建立地圖', map: '功能地圖', map_update: '更新地圖', explain: '產生說明' };
 
-function topFiles(files) {
-  const section = el('section', '', 'top-files');
-  section.append(el('h2', '送出最多次的檔案'));
-  const top = [...files].sort((a, b) => b.count - a.count).slice(0, 10);
-  if (!top.length) section.append(el('p', '尚無紀錄'));
-  for (const file of top) {
-    const row = el('div', '', 'brow'), track = el('span', '', 'track'), fill = el('i', '');
-    fill.style.width = 100 * file.count / top[0].count + '%';
-    track.append(fill);
-    row.append(el('code', file.path), track, el('span', file.count, 'num'));
-    section.append(row);
-  }
-  return section;
-}
-
 function table(heading, labels, rows, empty = '尚無紀錄') {
   const section = el('section', ''), table = el('table', '', 'tbl');
   const header = table.createTHead().insertRow();
@@ -58,9 +43,7 @@ export function createPrivacy({ state, api, runBusy, applyProject, loadExplanati
     const content = el('div', '', 'page');
     content.append(el('h1', '隱私'), el('p', sending_confirmed_at ? '送出同意時間 ' + time(sending_confirmed_at) : '尚未同意送出'),
       el('h2', '各目錄曾送出檔案數／檔案總數'), directoryBars(state.project.files, new Set(files.map(file => file.path))));
-    const columns = el('div', '', 'cols2');
-    columns.append(topFiles(files),
-      table('最近的送出', ['動作', '時間', '字元數'], recent.map(item => [actions[item.action] || item.action, time(item.created_at), item.chars?.toLocaleString('zh-TW')])));
+    const recentTable = table('最近的送出', ['動作', '時間', '字元數'], recent.map(item => [actions[item.action] || item.action, time(item.created_at), item.chars?.toLocaleString('zh-TW')]));
     const rows = patterns.map(pattern => [el('code', pattern), '自訂',
       actionButton('移除', () => save(patterns.filter(value => value !== pattern)), 'link')]);
     for (const file of coverage?.excluded || []) {
@@ -89,7 +72,8 @@ export function createPrivacy({ state, api, runBusy, applyProject, loadExplanati
           notify('已清除送出紀錄');
         });
       }, 'btn'));
-    content.append(columns, actionButton('清除送出紀錄', () => clear.showModal(), 'btn'), clear,
+    recentTable.className = 'recent-actions';
+    content.append(recentTable, actionButton('清除送出紀錄', () => clear.showModal(), 'btn'), clear,
       table('排除清單', ['路徑', '來源', ''], rows, '目前沒有被排除的檔案'), add);
     page.replaceChildren(content);
   }

@@ -132,6 +132,8 @@ def merge_continuation(overview, answer, snapshot):
         spans = previous.get('evidence', []) + item['evidence']
         evidence = {(span['path'], span['start'], span['end']): span for span in spans}
         merged = {**previous, **item, 'evidence': list(evidence.values()), 'verified_commit': snapshot['commit']}
+        if previous.get('entry') and not item.get('entry'):
+            merged['entry'] = previous['entry']
         merged['sources'] = _sources([merged], snapshot)
         features[name] = merged
     layers = {**overview.get('layers', {}), **_saved_layers(answer.get('layers', []), snapshot)}

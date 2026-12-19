@@ -1,6 +1,6 @@
 import { $, $$, actionButton } from './modules/dom.js';
 import { createApi } from './modules/api.js';
-import { createAnswerRenderer, formatElapsed } from './modules/formatting.js';
+import { createAnswerRenderer, formatElapsed, mapProgressMessage } from './modules/formatting.js';
 import { createProject, titleOf } from './modules/project.js';
 import { renderMap, renderTable } from './modules/map-view.js';
 import { renderStructure } from './modules/structure-panel.js';
@@ -286,7 +286,22 @@ $('#indexButton').addEventListener('click', () => runBusy('檢查本機索引中
 function buildMap(continuing = false, trigger = $('#mapButton')) {
   const options = continuing ? { continue: true } : { rebuild: state.project.map?.status === 'current' };
   return runModelWork('map', continuing ? '正在補讀未讀部分' : '正在建立功能地圖', async () => {
-    const result = await api('/api/map', { ...modelSelection(state), ...options });
+    const current = operation;
+    let polling = false, finished = false;
+    const timer = setInterval(async () => {
+      if (polling || current !== operation) return;
+      polling = true;
+      try {
+        const { conversation } = await api('/api/conversation');
+        const progress = conversation.map_progress;
+        if (!progress || current !== operation || finished) return;
+        notify(mapProgressMessage(progress));
+      } catch { /* A missed progress update must not interrupt the map. */ }
+      finally { polling = false; }
+    }, 1000);
+    let result;
+    try { result = await api('/api/map', { ...modelSelection(state), ...options }); }
+    finally { finished = true; clearInterval(timer); }
     showStop(null);
     applyProject(result.project);
     await loadExplanations();

@@ -4,6 +4,7 @@ import { featureFlow, neighborhood, renderFlow } from './flow-graph.js';
 
 export function createDetails({ state, api, runModelWork, notify, titleOf, select, ask, loadNodeSource, loadSource, renderAnswer, evidenceButton }) {
   const body = $('.detail-body');
+  enableResizing();
 
   function version(commit, prefix = '', suffix = '') {
     const label = el('span', prefix + commit.slice(0, 7) + suffix);
@@ -17,7 +18,7 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
     const header = el('div', '', 'label');
 
     const content = el('div', '');
-    content.id = node.type === 'Feature' ? 'featureDescription' : 'nodeExplanation';
+    content.id = 'nodeExplanation';
     if (item) {
       const origin = item.generated_commit || item.answer.commit;
       const model = item.model || ({ rules: '本機規則', derived: '本機衍生' }[item.provenance] || '模型未記錄');
@@ -46,7 +47,7 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
     if (commit !== state.project?.commit) return;
     state.explanations.clear();
     for (const item of answers) {
-      if (state.nodes.has(item.node) && item.answer.commit === commit) state.explanations.set(item.node, item);
+      if (state.nodes.has(item.node) && state.nodes.get(item.node).type !== 'Feature' && item.answer.commit === commit) state.explanations.set(item.node, item);
     }
     refreshExplanation();
   }
@@ -114,9 +115,7 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
       card.hidden = !active;
       if (active) card.dataset.node = id;
       else delete card.dataset.node;
-      body.querySelector(':scope > .explain')?.remove();
       if (active) nodePanel(selected, { card, peers, choose, row });
-      else body.append(explanation(node));
     }
     clearSelection = () => {
       const block = box.querySelector('[aria-pressed=true]') || box.querySelector('.nd');
@@ -241,4 +240,37 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
     body.scrollTop = scroll;
   }
   return { renderDetails, loadExplanations, clearSelection: () => clearSelection?.() };
+}
+
+function enableResizing() {
+  const handle = $('#detailResize'), shell = $('#appShell');
+  const key = 'repolore.detailWidth';
+  let width = 520;
+  function resize(value) {
+    width = Math.min(900, Math.max(420, Math.round(value)));
+    shell.style.setProperty('--detail-width', width + 'px');
+    handle.setAttribute('aria-valuenow', width);
+  }
+  function save() {
+    try { localStorage.setItem(key, width); } catch { /* Storage may be disabled. */ }
+  }
+  try { resize(Number(localStorage.getItem(key)) || width); } catch { resize(width); }
+  handle.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    resize(width + (event.key === 'ArrowLeft' ? 20 : -20));
+    save();
+  });
+  handle.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    handle.setPointerCapture(event.pointerId);
+    shell.classList.add('resizing');
+  });
+  handle.addEventListener('pointermove', event => {
+    if (handle.hasPointerCapture(event.pointerId)) resize(shell.getBoundingClientRect().right - event.clientX);
+  });
+  handle.addEventListener('lostpointercapture', () => {
+    shell.classList.remove('resizing');
+    save();
+  });
 }

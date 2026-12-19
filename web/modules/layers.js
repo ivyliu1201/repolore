@@ -70,13 +70,20 @@ export function projectLayers(project, nodes) {
       }
     }
   }
+  const sides = ['後端', '前端'].filter(side => Object.values(project.layers || {}).some(item => item.side === side));
   for (const row of rows.values()) {
+    row.sides = new Set((row.feature.evidence || []).map(ref => project.layers?.[ref.path]?.side));
     const items = [...row.implementations.values()];
     row.cells = columns.map(column => {
       const cell = items.filter(item => item.column === column);
       const apis = cell.filter(item => item.type === 'API');
       return column === '入口' && apis.length ? apis : cell;
     });
+    if (!row.feature.entry) continue;
+    const entry = row.cells[columns.indexOf('入口')]?.[0] || row.cells[columns.indexOf('頁面')]?.[0]
+      || row.cells[columns.indexOf('前端')]?.find(node => node.rank === 0);
+    if (entry) entry.entry = row.feature.entry;
   }
-  return { columns, rows, paths, changed, verified };
+  const visible = columns.filter((column, i) => [...rows.values()].some(row => row.cells[i].length));
+  return { columns, rows, paths, changed, verified, visible, sides };
 }

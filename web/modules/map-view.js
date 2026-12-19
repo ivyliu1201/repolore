@@ -1,5 +1,5 @@
-import { $, actionButton, textElement as el } from './dom.js';
-import { markdown, renderWarnings, disclosure } from './formatting.js';
+import { $, actionButton, symbolText, textElement as el } from './dom.js';
+import { canReadMore, markdown, renderWarnings, disclosure } from './formatting.js';
 
 export function directoryBars(files, sent) {
   const groups = new Map();
@@ -22,6 +22,25 @@ export function directoryBars(files, sent) {
   return bars;
 }
 
+function coverageLine(project, layers) {
+  const line = el('div', '', 'side-coverage');
+  for (const side of layers.sides) {
+    const count = [...layers.rows.values()].filter(row => row.sides.has(side)).length;
+    if (line.childNodes.length) line.append(' · ');
+    if (count) {
+      line.append(el('span', side + ' ' + count + ' 個功能有實作依據'));
+      continue;
+    }
+    const missing = el('details', '', 'missing-side');
+    missing.append(el('summary', side + ' 未讀到'));
+    const paths = project.entry_paths?.[side] || [];
+    for (const path of paths) missing.append(el('code', path));
+    if (!paths.length) missing.append(el('span', '本機未辨識到入口檔'));
+    line.append(missing);
+  }
+  return line;
+}
+
 export function renderMap(state, select, build, selectReference) {
   const page = $('#mapPage'), { project, layers } = state;
   const { overview, commit } = project;
@@ -40,10 +59,10 @@ export function renderMap(state, select, build, selectReference) {
     renderWarnings(summary, overview);
     const risks = el('ul', '', 'limits');
     for (const risk of new Set(overview.risks)) risks.append(el('li', risk));
-    purpose.append(summary, risks);
+    purpose.append(summary, risks, coverageLine(project, layers));
     const current = overview.commit === commit && project.head === commit;
     info = disclosure(overview, project.map_source_chars, selectReference, true,
-      current ? event => build(true, event.currentTarget) : null).row;
+      current && canReadMore(overview.sent, project.auto_rounds) ? event => build(true, event.currentTarget) : null).row;
     purpose.append(info);
   } else {
     purpose.append(el('div', '本機索引完成', 'label'),
@@ -71,13 +90,14 @@ export function renderMap(state, select, build, selectReference) {
 export function renderTable(state, select) {
   const matrix = $('#featureCatalog');
   if (!matrix) return;
-  const { columns, rows, paths } = state.layers;
+  const { columns, rows, paths, sides, visible } = state.layers;
   const compact = state.detailOpen;
   matrix.classList.toggle('compact', compact);
   const table = document.createElement('table');
   table.setAttribute('aria-label', '功能 × 分層');
   const heading = table.createTHead().insertRow();
-  for (const label of ['功能', ...columns]) heading.append(el('th', label));
+  const headers = compact ? [] : visible;
+  for (const label of ['功能', ...headers]) heading.append(el('th', label));
   const tip = el('button', 'ⓘ', 'layer-info');
   tip.title = state.layers.verified + ' 個檔案由模型查證分層，其餘依檔名推論';
   tip.setAttribute('aria-label', tip.title);
@@ -86,7 +106,7 @@ export function renderTable(state, select) {
   tip.addEventListener('click', () => note.hidden = !note.hidden);
   heading.cells[0].append(tip, note);
   const body = table.createTBody();
-  for (const { feature, cells, changed } of rows.values()) {
+  for (const { feature, cells, changed, sides: covered } of rows.values()) {
     const row = body.insertRow(), title = row.insertCell();
     const choose = () => select(feature.id);
     row.classList.toggle('changed', changed);
@@ -94,16 +114,30 @@ export function renderTable(state, select) {
     const button = actionButton(feature.name, choose, 'fname');
     button.dataset.node = feature.id;
     title.append(button);
-    if (changed) title.append(el('span', '實作有變動', 'flag'));
-    if (compact) row.addEventListener('click', event => { if (!event.target.closest('button')) choose(); });
-    for (const [index, items] of cells.entries()) {
+    if (changed && !compact) title.append(el('span', '實作有變動', 'flag'));
+    if (compact) {
+      row.addEventListener('click', event => { if (!event.target.closest('button')) choose(); });
+      const markers = el('span', '', 'side-markers');
+      for (const side of [...sides].reverse()) {
+        const marker = el('span', side[0], covered.has(side) ? 'filled' : '');
+        marker.title = side + (covered.has(side) ? '有實作依據' : '無實作依據');
+        marker.setAttribute('aria-label', marker.title);
+        markers.append(marker);
+      }
+      button.setAttribute('aria-label', feature.name);
+      button.setAttribute('aria-description', [...markers.children].map(marker => marker.title).join('，'));
+      button.append(markers);
+      continue;
+    }
+    for (const column of headers) {
+      const items = cells[columns.indexOf(column)];
       const cell = row.insertCell();
-      cell.dataset.column = columns[index];
+      cell.dataset.column = column;
       if (!items.length) { cell.append(el('span', '—', 'empty-cell')); continue; }
-      const group = el('div', '', compact ? 'dots' : 'symbols');
-      if (compact) group.setAttribute('aria-label', items.length + ' 個實作');
+      const group = el('div', '', 'symbols');
       for (const node of items) {
-        const symbol = compact ? el('i', '') : actionButton(node.name, () => select(node.id, feature.id), 'sym');
+        const symbol = actionButton('', () => select(node.id, feature.id), 'sym');
+        symbolText(symbol, node.entry || node.name);
         symbol.dataset.node = node.id;
         symbol.title = node.name + ' · ' + node.path;
         symbol.classList.toggle('changed', paths.has(node.path));
@@ -115,7 +149,7 @@ export function renderTable(state, select) {
   for (const feature of state.project.overview.features || []) {
     if (!feature.evidence_excluded) continue;
     const cell = body.insertRow().insertCell();
-    cell.colSpan = columns.length + 1;
+    cell.colSpan = headers.length + 1;
     cell.append(el('strong', feature.name));
     renderWarnings(cell, feature);
   }
