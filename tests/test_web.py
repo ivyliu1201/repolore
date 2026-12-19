@@ -73,8 +73,11 @@ def test_project_symbol_layers_only_override_functions_outside_tests(repository)
         assert state['layers']['db/transactions.ts']['layer'] == '資料'
         ids = {node['name']: node['id'] for node in state['nodes'] if node['type'] == 'Symbol'}
         assert {'validateX', 'listRecentTransactions', 'fetch', 'CheckInput', 'issue', 'listener'} <= ids.keys()
+        qualified = {node['qualified']: node['id'] for node in state['nodes'] if node['type'] == 'Symbol'}
+        # Names refine file labels outside tests; entries, too-generic names and same-layer names add nothing.
         assert state['symbol_layers'] == {
-            ids['validate_order']: '規則', ids['save_order']: '資料'}
+            ids['validateType']: '規則', qualified['CheckInput.verify_cost']: '規則', ids['CAN_save']: '規則',
+            ids['save_record']: '資料', ids['validate_order']: '規則', ids['save_order']: '資料'}
 
 
 def test_unconfirmed_project_keeps_local_work_and_restores_consent(repository):
