@@ -61,21 +61,29 @@ function visibleColumns(project, nodes, columns, sides) {
 }
 
 function importedTests(project, nodes) {
-  const testsByPath = new Map();
+  // A named import ties a test to that symbol; default or namespace imports tie it to the whole file.
+  const importsByPath = new Map();
   for (const edge of project.edges) {
     if (edge.type !== 'IMPORTS') continue;
     const test = nodes.get(edge.source), target = nodes.get(edge.target);
     if (test?.type !== 'File' || target?.type !== 'File' || project.layers?.[test.path]?.layer !== '測試') continue;
     if (project.layers?.[target.path]?.layer === '測試') continue;
-    if (!testsByPath.has(target.path)) testsByPath.set(target.path, new Set());
-    testsByPath.get(target.path).add(test);
+    if (!importsByPath.has(target.path)) importsByPath.set(target.path, []);
+    importsByPath.get(target.path).push({ test, symbol: edge.symbol });
   }
-  return testsByPath;
+  const whole = symbol => !symbol || symbol === 'default' || symbol === '*';
+  return function testsFor(path, name) {
+    const tests = new Set();
+    for (const { test, symbol } of importsByPath.get(path) || []) {
+      if (whole(symbol) || (name && symbol === name)) tests.add(test);
+    }
+    return tests;
+  };
 }
 
 export function projectLayers(project, nodes) {
   const { columns, place, sides, classified, verified } = layerColumns(project);
-  const testsByPath = importedTests(project, nodes);
+  const testsFor = importedTests(project, nodes);
   const features = project.nodes.filter(node => node.type === 'Feature');
   const changed = new Set(project.map?.changed_features);
   for (const feature of features) if (feature.implementation_changed) changed.add(feature.name);
@@ -109,12 +117,12 @@ export function projectLayers(project, nodes) {
     const evidence = row.feature.evidence || [];
     row.sides = new Set(evidence.filter(ref => classified.has(ref.path)).map(ref => project.layers[ref.path]?.side));
     const items = [...row.implementations.values()];
-    const sources = new Set(items.map(item => item.path));
-    for (const ref of evidence) sources.add(ref.path);
     // Keep import-derived links out of the feature flow and its grouping threshold.
     const tests = new Set();
-    for (const path of sources) {
-      for (const file of testsByPath.get(path) || []) tests.add(file);
+    const named = new Set(items.map(item => item.path));
+    for (const item of items) for (const file of testsFor(item.path, item.name)) tests.add(file);
+    for (const ref of evidence) {
+      if (!named.has(ref.path)) for (const file of testsFor(ref.path)) tests.add(file);
     }
     for (const file of tests) if (!row.implementations.has(file.id)) items.push(place(file));
     row.cells = columns.map(column => {
@@ -128,5 +136,5 @@ export function projectLayers(project, nodes) {
     if (entry) entry.entry = row.feature.entry;
   }
   const visible = visibleColumns(project, nodes, columns, sides);
-  return { columns, rows, paths, changed, verified, visible, sides, testsByPath };
+  return { columns, rows, paths, changed, verified, visible, sides, testsFor };
 }

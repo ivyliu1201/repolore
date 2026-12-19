@@ -67,8 +67,8 @@ test('file imports join evidence and implementations once per row without changi
   assert.deepEqual(cell(table, 'B', '測試'), []);
   assert.deepEqual(cell(table, 'C', '測試'), [apiTest]);
   assert.deepEqual(cell(table, 'D', '測試'), [apiTest]);
-  assert.deepEqual([...table.testsByPath.get(source)].map(node => node.path), [apiTest]);
-  assert.deepEqual([...table.testsByPath.keys()], [source, other, page]);
+  assert.deepEqual([...table.testsFor(source)].map(node => node.path), [apiTest]);
+  assert.deepEqual([...table.testsFor('helper.ts')], []);
   const flow = featureFlow(table.rows.get('A'), data, new Map());
   assert.deepEqual(flow.sections.flatMap(section => [...section.rows.values()].flat().map(n => n.id)), ['persist']);
   assert.deepEqual(data, original);
@@ -78,4 +78,18 @@ test('files without a side count toward the main columns they are placed in', ()
   const data = project({ 'web/App.vue': frontend('入口'), 'server.ts': backend('入口'),
     'shared/db.ts': { source: 'local', side: null, layer: '資料' } }, [feature('A')], [], {});
   assert.ok(matrix(data).visible.includes('資料'));
+});
+
+test('named imports link a test only to the features that use that symbol', () => {
+  const source = 'api/orders.ts', spec = 'tests/orders.test.ts';
+  const data = project({ [source]: backend('資料'), [spec]: backend('測試') },
+    [feature('A', source), feature('B', source),
+      { id: 'create', type: 'Symbol', name: 'createOrder', path: source },
+      { id: 'list', type: 'Symbol', name: 'listOrders', path: source }],
+    [edge('IMPLEMENTS', 'create', 'A'), edge('IMPLEMENTS', 'list', 'B'),
+      { ...edge('IMPORTS', spec, source), symbol: 'createOrder' }]);
+  const table = matrix(data);
+  assert.deepEqual(cell(table, 'A', '測試'), [spec]);
+  assert.deepEqual(cell(table, 'B', '測試'), []);
+  assert.deepEqual([...table.testsFor(source, 'listOrders')], []);
 });
