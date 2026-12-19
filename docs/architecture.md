@@ -26,6 +26,40 @@ Windows 安裝指令／桌面捷徑             Docker 開發入口
 
 HTTP 層驗證 loopback 來源並轉換請求。協調器依專案工作階段安排順序，專案物件決定使用主對話或隔離說明工作階段。Agent 鎖定 commit，選取索引與必要原文，驗證來源後才保存答案與引用。CLI 的 `app.main` 不經 HTTP 與 worker，直接使用同一個 `ProjectCatalog` 與 `AgentSession`，未指定 `--database` 時與 Windows 原生網頁版用同一個 `database_path`，共用本機索引、功能地圖、送出同意與排除規則。
 
+### 一次模型工作的讀取回合
+
+建立功能地圖與問答都依下圖進行。地圖與問答的差別只在額度：`map_source_chars` 或 `request_source_chars`。
+
+```mermaid
+sequenceDiagram
+    participant UI as 瀏覽器
+    participant P as WebProject／ProjectCatalog
+    participant S as AgentSession
+    participant C as Codex（SDK）
+    participant T as MCP tools → SourceTools
+    participant DB as storage（disclosures）
+
+    UI->>P: 建立地圖／提問
+    Note over P,S: 問答由 AgentSession.ask、地圖由 ProjectCatalog._read_map 決定是否續讀
+    loop 每輪，最多 auto_rounds 輪
+        P->>S: ask(mode, prompt)
+        S->>T: begin_turn(limit, carried)
+        S->>C: run(prompt)
+        C->>T: search_symbols／read_source…
+        T-->>C: 帶行號片段＋remaining_chars
+        Note over T: 超過額度 → SendLimitReached，記一筆 limit
+        C-->>S: 結構化回答（含 unread）
+        S->>S: validate_answer（引用須為本輪或 carried 讀過）
+        S->>DB: 保存本輪收據
+        S-->>P: 本輪回答
+        opt 到上限且仍有 unread，或地圖漏讀一側
+            P->>P: 組續讀 prompt（問答帶 carried 已讀範圍）
+        end
+    end
+    P->>P: 合併各輪（merge_sent／merge_continuation）
+    P-->>UI: 原位更新地圖或同一則回答
+```
+
 ## 從需求找到修改位置
 
 | 要修改的行為 | 實作責任 | 對應驗證 |
