@@ -159,20 +159,6 @@ if (Test-Path -LiteralPath $install) {
     }
 }
 
-$oldRoot = Join-Path $env:LOCALAPPDATA 'ProjectUnderstandingAgent'
-if (Test-Path -LiteralPath $oldRoot -PathType Container) {
-    Write-Host "請改用 RepoLore 捷徑。關閉舊版並確認資料已沿用後，可在檔案總管刪除舊安裝資料夾：$oldRoot"
-}
-$desktop = [Environment]::GetFolderPath('DesktopDirectory')
-if ($desktop) {
-    $links = Get-ChildItem -LiteralPath $desktop -File -Filter 'Project Understanding Agent*.lnk' -ErrorAction SilentlyContinue
-    foreach ($link in $links) {
-        if ($link.Name -match '^Project Understanding Agent( \(\d+\))?\.lnk$') {
-            Write-Host "舊捷徑仍指向舊版，請改用 RepoLore 捷徑。確認目標後可在桌面刪除舊捷徑：$($link.FullName)"
-        }
-    }
-}
-
 Push-Location -LiteralPath $install
 try {
     & $python -B -X utf8 -m app.desktop

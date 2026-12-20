@@ -1,23 +1,16 @@
 RepoLore · Windows x64 快速開始
 
-開啟已下載的 ZIP
-1. 在檔案總管選「解壓縮全部」，將整個 RepoLore 資料夾放到要保留的位置。
-2. 開啟 RepoLore 資料夾，確認看得到 runtime 和這份 Quickstart.txt。
-3. 在檔案總管網址列輸入 powershell，按 Enter，在開啟的視窗執行這一行。
+先安裝 Windows x64 版 Codex CLI。在新開的 PowerShell 執行 codex --version 確認安裝。
+
+1. 在檔案總管選「解壓縮全部」，將整個 RepoLore 資料夾移到要保留的位置。
+2. 開啟含 runtime 與 Quickstart.txt 的資料夾。在網址列輸入 powershell，按 Enter。
+3. 執行下列命令。若出現官方登入頁，依提示授權。
 
 .\runtime\python.exe -B -X utf8 -m app.desktop
 
-第一次使用
-請先備妥 Windows x64 版 Codex CLI。在新開的 PowerShell 執行 codex --version 可確認安裝。若啟動時出現官方登入頁，依提示完成登入。個人 Codex 設有全域指令時，RepoLore 會引導你登入專用環境。
+若瀏覽器未開啟，貼上啟動視窗中的本機網址。按「選擇本機資料夾」，選取至少有一次提交的 Git 專案。建立功能地圖或提問會使用 Codex 額度，首次送出片段前須確認。
 
-瀏覽器開啟後，按「選擇本機資料夾」，選擇至少有一個 commit 的 Git 專案。建立本機索引後，可按「建立功能地圖」或直接提問。首次送出前需要確認，模型會收到必要的已提交片段，並使用你的 Codex 帳號額度。
+下次雙擊桌面的「RepoLore」。保留啟動視窗，按 Ctrl+C 結束。
+捷徑受限時可重跑上方命令。更新或移動整個資料夾後，從新位置執行一次。
 
-從舊版（Project Understanding Agent）升級
-1. 關閉舊版後啟動 RepoLore。未指定資料目錄且新目錄不存在時，程式會自動將 %USERPROFILE%\.project-understanding-agent 改名為 .repolore。兩個目錄都存在時只使用新目錄。若搬移失敗，這次會沿用舊目錄，關閉舊版後重新啟動即可重試。
-2. 舊捷徑仍會開啟舊版，請改用「RepoLore」。確認資料已沿用後，可在桌面刪除「Project Understanding Agent」捷徑，再用檔案總管刪除舊安裝資料夾 %LOCALAPPDATA%\ProjectUnderstandingAgent。
-3. 舊的 PUA_* 環境變數仍有效，建議改用 REPOLORE_*。兩者都有設定時以新名稱為準，例如 REPOLORE_DATA_DIR 和 REPOLORE_MODEL。
-
-下次使用與更新
-雙擊桌面的「RepoLore」。使用時保留啟動視窗，以 Ctrl+C 結束。若瀏覽器沒有自動開啟，可將視窗中的本機網址貼到瀏覽器。
-
-若捷徑受限，可從原資料夾再執行上方命令。更新或搬移時保留完整 RepoLore 資料夾，並在新位置執行一次。若當初使用發行頁的 PowerShell 指令安裝，也可以重貼同一版指令啟動，或貼上新版指令更新。
+操作與隱私說明 https://github.com/ivyliu1201/repolore#第一次閱讀專案

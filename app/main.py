@@ -10,7 +10,6 @@ from app.agent.disclosure import sent_items
 from app.agent.session import AgentSession, SendingNotConfirmed
 from app.agent.telemetry import Timings
 from app.repository import Repository, database_path, validate_database
-from app.settings import prepare_data_dir
 from app.storage import Storage
 from app.workspace.catalog import ProjectCatalog
 from app.workspace.project import WebProject
@@ -79,10 +78,7 @@ def _execute(args):
     repo = Repository(args.repository)
     database = args.database
     if database is None:
-        directory, warning = prepare_data_dir()
-        if warning:
-            print(warning, file=sys.stderr)
-        database = database_path(repo.root, directory)
+        database = database_path(repo.root)
     validate_database(repo.root, database)
     with Storage(database) as store:
         if args.accept_sending:

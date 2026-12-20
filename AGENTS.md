@@ -11,9 +11,9 @@
 
 ## 目錄地圖
 
-- `app/` 負責啟動設定、產品 Prompt 與模型設定、資料目錄搬移、專案索引、圖譜、模型工作與持久化，畫面投影不回寫圖譜。
-- `app/agent/` 負責問答摘要、模型回合、SDK 工作階段、來源驗證與送出紀錄，先前問答只供理解脈絡。
-- `packaging/windows/` 負責 RepoLore 可攜版建置、驗證與安裝，舊安裝及捷徑由使用者清除。
+- `app/` 負責啟動設定、模型指令（Prompt）與設定、專案索引、圖譜、模型工作與持久化，畫面投影不回寫圖譜。
+- `app/agent/` 負責問答摘要、模型回合、Codex 工作階段、來源驗證與送出紀錄。
+- `packaging/windows/` 負責 RepoLore 可攜版建置、驗證與安裝。
 - `app/workspace/` 負責 HTTP、工作階段、快照及本機讀取，來源與歷史共用固定版本和排除規則。
 - `web/` 負責網頁框架、面板、畫面切換與全域鍵盤操作。
 - `web/modules/` 負責分層與圖形、功能地圖、詳情、結構、隱私、送出同意、問答及來源閱讀。
@@ -27,20 +27,18 @@
 
 | 文件 | 負責內容 |
 | --- | --- |
-| [README.md](README.md) | 使用者安裝、第一次使用、資料與隱私 |
+| [README.md](README.md) | 使用者安裝、第一次使用、預設資料目錄與隱私 |
 | [docs/spec.md](docs/spec.md) | 產品行為、隱私邊界、介面需求與驗收情境（權威來源） |
 | [docs/architecture.md](docs/architecture.md) | 模組責任、資料流、需求對應的程式與測試 |
 | [docs/development.md](docs/development.md) | 從原始碼建置、執行入口、測試命令、本機維護注意事項（worktree、PATH、暫存目錄） |
 | [docs/verification.md](docs/verification.md) | 已執行驗收的環境、日期與結果；重跑成品驗收的命令 |
-| 根目錄的 `HANDOFF.md`（不進版控） | 目前階段、未完成的下一步與接手要知道的決策 |
+| `.codex/HANDOFF.md`（不進版控） | 目前階段、未完成的下一步與接手要知道的決策 |
 
 ## 核心資料流
 
-模組分工、資料流與對應測試見[架構文件](docs/architecture.md)。
-
-- 啟動 RepoLore 桌面版或 CLI → `app/`、`app/workspace/` → 依環境設定選擇資料目錄，使用預設路徑時在啟動階段搬移舊資料。
-- 貼上 Windows 安裝指令 → `.github/workflows/` 發布的 `install.ps1`、`packaging/windows/`、`app/` → 檢查 Codex CLI，核對並安裝同版 ZIP 或重用已安裝版本，啟動桌面版。
-- 開啟專案與本機探索 → `app/workspace/`、`app/`、`web/modules/` → 依 commit 索引框架訊號與套件清單的執行端，合併同 blob 的分層標記並提供來源閱讀。
-- 建立或補讀地圖、產生節點說明 → `web/`、`app/workspace/`、`app/agent/`、`app/` → 隔離問答脈絡，建圖與補讀依本機骨架定位、保留前後端讀取額度，依收據續讀並發布結果與用量。
-- 網頁或 CLI 提問、網頁繼續查證 → `web/` 或 `app/main.py`、`app/workspace/`、`app/agent/`、`app/storage.py` → 追問依 SQLite 摘要開新 thread，同題自動續讀及修正共用 thread，驗證後保存回答與各輪送出紀錄。
-- 查看隱私與調整排除 → `web/modules/`、`app/workspace/` → 專案紀錄與排除設定。
+- 啟動桌面版或命令列 → `app/`、`app/workspace/` → 選用[專案資料庫](docs/spec.md#71-入口)。
+- 執行 Windows 安裝指令 → `.github/workflows/`、`packaging/windows/`、`app/` → [安裝並啟動桌面版](docs/spec.md#11-windows-x64-可攜版)。
+- 開啟專案 → `app/workspace/`、`app/`、`web/modules/` → 建立索引，提供[分層](docs/spec.md#41-檔案與符號分層)與來源閱讀。
+- 建圖、補讀或產生說明 → `web/`、`app/workspace/`、`app/agent/`、`app/` → 發布結果與[送出紀錄](docs/spec.md#34-送出紀錄)。
+- 網頁或命令列提問 → `web/` 或 `app/main.py`、`app/workspace/`、`app/agent/`、`app/storage.py` → 驗證來源並[保存對話](docs/spec.md#82-工作階段)。
+- 查看隱私與調整排除 → `web/modules/`、`app/workspace/` → 查看專案紀錄與管理[排除規則](docs/spec.md#33-排除規則)。

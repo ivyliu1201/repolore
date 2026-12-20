@@ -236,29 +236,6 @@ def test_manual_build_can_be_moved_and_installed_before_release(tmp_path, releas
     assert_launched(run_paste(block, local, record, downloaded), record, local)
 
 
-def test_upgrade_reports_old_install_and_shortcuts_without_removing_them(tmp_path, release):
-    package, digest = release
-    local = tmp_path / 'Local'
-    old = local / 'ProjectUnderstandingAgent'
-    old.mkdir(parents=True)
-    desktop = tmp_path / 'Desktop'
-    desktop.mkdir()
-    links = [desktop / f'Project Understanding Agent{suffix}.lnk' for suffix in ('', ' (2)')]
-    for link in links:
-        link.write_bytes(b'old shortcut')
-    generate = runpy.run_path(str(COMMAND_GENERATOR))['powershell_block']
-    block = generate(package.as_uri(), digest).replace(
-        "[Environment]::GetFolderPath('DesktopDirectory')", "(Join-Path $PWD.Path 'Desktop')")
-    record = tmp_path / 'launch.json'
-    result = run_paste(block, local, record, tmp_path)
-    assert_launched(result, record, local)
-    assert old.is_dir() and f'刪除舊安裝資料夾：{old}' in result.stdout
-    assert '請改用 RepoLore 捷徑' in result.stdout
-    for link in links:
-        assert f'刪除舊捷徑：{link}' in result.stdout
-        assert link.read_bytes() == b'old shortcut'
-
-
 def test_install_reopen_and_recover_from_failed_update(tmp_path, release):
     package, digest = release
     local = tmp_path / '測試 Local AppData'
