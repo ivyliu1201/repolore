@@ -23,10 +23,10 @@ jobs:
           python packaging/windows/build.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python packaging/windows/check.py (Get-Item artifacts/release/*.zip).FullName
-      - name: Verify the copy-and-paste installer in Windows PowerShell
+      - name: Verify the one-line installer in Windows PowerShell and PowerShell 7
         shell: powershell
         run: |
-          # The installer tests launch Windows PowerShell 5.1 child processes.
+          # Keep Windows PowerShell 5.1 modules available to child processes.
           $env:PSModulePath = (Join-Path $PSHOME 'Modules') + ';' + $env:PSModulePath
           $testPackages = python -c "import tomllib; print(*tomllib.load(open('pyproject.toml', 'rb'))['project']['optional-dependencies']['test'], sep='\n')"
           python -m pip install $testPackages
@@ -35,7 +35,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
-          path: artifacts/release/RepoLore-*
+          path: |
+            artifacts/release/RepoLore-*
+            artifacts/release/install.ps1
           if-no-files-found: error
 
   release:
@@ -53,23 +55,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          {
-            cat <<'INTRO'
-          ## 安裝 Windows x64 版
-
-          先備妥 Codex CLI。展開下方指令，按程式碼右上角的複製按鈕，貼到 PowerShell 後按 Enter。若出現 Codex 登入頁，完成授權後就會開啟 RepoLore。
-
-          <details><summary>顯示 PowerShell 安裝指令</summary>
-
+          cat > "$RUNNER_TEMP/windows-install.md" <<'END'
           ```powershell
-          INTRO
-            sed '1s/^\xEF\xBB\xBF//' release/*.install.txt
-            cat <<'END'
+          irm https://github.com/ivyliu1201/repolore/releases/latest/download/install.ps1 | iex
           ```
 
-          </details>
-
-          下次雙擊桌面的「RepoLore」即可開啟。要手動安裝，請下載本頁的 ZIP 並依包內 Quickstart.txt 操作。
+          手動安裝：下載 ZIP，依包內 Quickstart.txt 操作。
           END
-          } > "$RUNNER_TEMP/windows-install.md"
           gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file "$RUNNER_TEMP/windows-install.md" --generate-notes

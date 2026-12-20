@@ -3,6 +3,7 @@
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$Sha256
 )
 
+# BEGIN INSTALLER
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $architecture = $env:PROCESSOR_ARCHITECTURE
@@ -16,6 +17,44 @@ if (-not $PackageUrl.IsAbsoluteUri -or (-not $localPackage -and $PackageUrl.Sche
     throw '下載網址無效，請重新複製發行頁的安裝指令。'
 }
 
+function Test-CodexCli {
+    foreach ($cli in Get-Command codex.cmd, codex -CommandType Application -ErrorAction SilentlyContinue) {
+        try {
+            & $cli.Source --version *> $null
+            if ($LASTEXITCODE -eq 0) { return $true }
+        } catch {
+            continue
+        }
+    }
+    return $false
+}
+
+function Confirm-CodexCli {
+    if (Test-CodexCli) { return }
+
+    Write-Host 'RepoLore 需要可執行的 Codex CLI。'
+    $help = @'
+請先安裝 Node.js 與 Codex CLI，再開啟新的 PowerShell 重試。
+Node.js：https://nodejs.org/en/download
+Codex CLI：https://developers.openai.com/codex/cli/
+'@
+    $npm = Get-Command npm.cmd, npm -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($npm) {
+        try {
+            $answer = Read-Host '要現在執行 npm install -g @openai/codex 嗎？(Y/N)'
+        } catch {
+            $answer = 'N'
+        }
+        if ($answer -eq 'Y') {
+            & $npm.Source install -g '@openai/codex'
+            if ($LASTEXITCODE -eq 0 -and (Test-CodexCli)) { return }
+        }
+    }
+    throw $help
+}
+
+Confirm-CodexCli
 $digest = $Sha256.ToLowerInvariant()
 $root = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'RepoLore'))
 $install = Join-Path $root $digest.Substring(0, 16)
