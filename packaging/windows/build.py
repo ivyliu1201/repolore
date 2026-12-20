@@ -83,15 +83,19 @@ def add_wheels(root):
 
 
 def add_application(root):
-    sources = {"app": {".py"}, "config": {".toml"}, "prompts": {".md"},
-               "web": {".html", ".js", ".css", ".svg", ".png", ".ico", ".woff2"}}
-    for directory, extensions in sources.items():
-        for source in (ROOT / directory).rglob("*"):
+    sources = {
+        "app/**/*": {".py"},
+        "app/prompts/**/*": {".md"},
+        "app/config/*": {".toml"},
+        "web/**/*": {".html", ".js", ".css", ".svg", ".png", ".ico", ".woff2"},
+    }
+    for pattern, extensions in sources.items():
+        for source in ROOT.glob(pattern):
             if source.is_file() and source.suffix in extensions:
                 target = root / source.relative_to(ROOT)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, target)
-    for required in ("app/desktop.py", "web/index.html", "prompts/system.md", "config/agent.toml"):
+    for required in ("app/desktop.py", "web/index.html", "app/prompts/system.md", "app/config/agent.toml"):
         if not (root / required).is_file():
             raise FileNotFoundError(f"Required application resource missing from release: {required}")
     for filename in ("Quickstart.txt", "THIRD-PARTY.txt", "LICENSE-codex.txt", "NOTICE-codex.txt"):

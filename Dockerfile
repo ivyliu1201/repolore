@@ -20,8 +20,6 @@ RUN python -c "import subprocess,sys,tomllib; p=tomllib.load(open('pyproject.tom
 
 COPY app ./app
 COPY tests ./tests
-COPY prompts ./prompts
-COPY config ./config
 COPY web ./web
 RUN git config --system --add safe.directory /repository
 USER agent

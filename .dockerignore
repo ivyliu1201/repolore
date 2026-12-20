@@ -5,10 +5,6 @@
 !app/**
 !tests/
 !tests/**
-!prompts/
-!prompts/**
-!config/
-!config/**
 !web/
 !web/**
 **/__pycache__/

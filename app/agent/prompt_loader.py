@@ -1,7 +1,7 @@
 """Load only named product prompts, never repository-supplied instructions."""
 from pathlib import Path
 
-PROMPT_ROOT = Path(__file__).resolve().parents[2] / 'prompts'
+PROMPT_ROOT = Path(__file__).resolve().parents[1] / 'prompts'
 PROMPTS = {
     'system': 'system.md',
     'overview-web': 'tasks/overview-web.md',
