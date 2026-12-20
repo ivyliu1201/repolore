@@ -186,6 +186,14 @@ export function canReadMore(sent, rounds = 2) {
   return Boolean(sent?.incomplete_round || sent?.limit_reached && (sent.rounds || 1) >= rounds);
 }
 
+export function mapCoverage(layers, entries = {}) {
+  const sides = ['後端', '前端'].filter(side => layers.sides.includes(side) || entries[side]?.length);
+  return sides.map(side => {
+    const count = [...layers.rows.values()].filter(row => row.sides.has(side)).length;
+    return { side, count, missing: !count && Boolean(entries[side]?.length) };
+  });
+}
+
 export function progressLabel(progress) {
   if (progress.round > 1 && progress.stage === 'model') return '第 ' + progress.round + ' 輪 · 補讀未讀部分';
   return { model: '讀取來源', validation: '驗證引用', repair: '修正一次' }[progress.stage];
@@ -196,6 +204,12 @@ export function mapProgressMessage(progress) {
   const last = progress.latest;
   const location = last && last.path + (last.start ? ':' + last.start : '');
   return [progressLabel(progress), ...sides, location].filter(Boolean).join(' · ');
+}
+
+export function continueButton(label, limit, onContinue) {
+  const next = actionButton(label, onContinue, 'btn send continue-reading');
+  if (limit) next.title = '最多再送 ' + limit.toLocaleString('zh-TW') + ' 字元';
+  return next;
 }
 
 export function disclosure(answer, limit, open, map = false, onContinue) {
@@ -229,11 +243,7 @@ export function disclosure(answer, limit, open, map = false, onContinue) {
   }
   const incomplete = answer.sent?.incomplete_round;
   if (incomplete) row.append(textElement('span', '第 ' + incomplete + ' 輪未完成，可重試', 'flag'));
-  if (onContinue) {
-    const next = actionButton(incomplete ? '重試' : '再讀一輪', onContinue, 'btn send continue-reading');
-    if (limit) next.title = '最多再送 ' + limit.toLocaleString('zh-TW') + ' 字元';
-    row.append(next);
-  }
+  if (onContinue) row.append(continueButton(incomplete ? '重試' : '再讀一輪', limit, onContinue));
   return { row, list };
 }
 
@@ -456,8 +466,6 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
     for (const claim of (concise || plan ? points : [])) details.append(renderClaim(claim, answer.commit, true, citations));
     if (concise) answerList(details, '影響範圍', answer.impact);
     if (plan) answerList(details, '驗證方式', answer.verification);
-    for (const gap of answer.reading?.gaps || []) details.append(textElement('p', gap, 'coverage-warning'));
-    if (answer.reading?.next_step) details.append(textElement('p', answer.reading.next_step));
     if (!allClaims.some(c => c.evidence?.length) && answer.evidence?.length) container.append(textElement('p', '此答案尚未逐項配對結論與來源；保留原文與完整來源清單。'));
     const evidence = uniqueEvidence([...(answer.evidence || []), ...claims.flatMap(claim => claim.evidence || []), ...(answer.candidates || []).flatMap(item => item.evidence || [])]);
     evidence.filter(item => !citations.has([answer.commit, item.path, item.start, item.end].join(':')))

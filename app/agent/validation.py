@@ -32,12 +32,7 @@ def reading_context(answer, snapshot):
         claims.append({**claim, 'kind': kind, 'label': label,
                        'flow': claim['text'].startswith('流程／') and bool(claim['evidence'])
                                and claim['status'] != 'Unresolved'})
-    gaps = []
-    if snapshot.get('excluded') or snapshot.get('errors'):
-        gaps.append('專案有未納入或未解析的來源；無法僅憑排除清單判定特定功能或畫面是否完整。')
-    return {'version': 1, 'claims': claims, 'gaps': gaps,
-            'next_step': '可自行新增不含機密的說明文件並提交到專案，再檢查更新；文件支持不代表程式或畫面已確認。'
-                         if gaps else ''}
+    return {'version': 1, 'claims': claims, 'gaps': [], 'next_step': ''}
 
 
 def _check_addition(item, tools, mode):

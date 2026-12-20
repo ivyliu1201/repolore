@@ -152,7 +152,7 @@ def test_rejection_does_not_write(repository, workspace, reason):
         workspace.execute(dict(action='exclusions', patterns=['service.py']))
     if reason == 'empty':
         project.overview['unread'] = []
-        project.overview['layers'] = {FRONT: {}}
+        project.overview['features'][0]['evidence'].append(VIEW)
     with Storage(database) as store:
         cid = project.saved_conversation['id']
         if reason == 'old':
@@ -178,6 +178,8 @@ def test_rejection_does_not_write(repository, workspace, reason):
     assert any('\u4e00' <= char <= '\u9fff' for char in message)
     if reason == 'empty':
         assert message == '沒有可補讀的來源'
+    if reason == 'map_commit':
+        assert message == '專案版本已變更，請更新功能地圖'
     assert database.read_bytes() == before
     if is_map:
         assert project.overview_path.read_bytes() == original
@@ -297,9 +299,38 @@ def test_continue_map_rolls_back_failed_publication(workspace, monkeypatch):
     assert catalog.state()['edges'] == original['edges']
 
 
+def test_manual_map_prioritizes_missing_side_even_after_reading_it_below_limit(workspace, monkeypatch):
+    backend = workspace.worker.session.backend
+    monkeypatch.setattr('app.agent.session.resolve_send_limit', lambda mode: 10000)
+
+    def run(mode, question, tools):
+        answer = Backend.run(backend, mode, question, tools)
+        tools.read_source(FRONT)
+        if len(backend.calls) == 1:
+            tools.read_source('service.py')
+            answer['layers'] = [dict(path=FRONT, symbol='', layer='入口', side='前端', reason='頁面')]
+        else:
+            assert json.loads(question.splitlines()[-1])['targets'] == [FRONT, 'service.py']
+            answer.update(summary='', claims=[])
+            answer['features'][0]['evidence'] = [VIEW]
+        return answer
+
+    backend.run = run
+    first = workspace.execute(dict(action='map'))['project']['overview']
+    assert not first['sent']['limit_reached'] and FRONT in first['layers']
+    workspace.worker.overview['unread'] = [dict(path='service.py', reason='其他範圍')]
+    with create_server(0, workspace) as server:
+        second = post(server, 'map', **{'continue': True})['project']['overview']
+    assert second['features'][0]['evidence'] == [SOURCE, VIEW]
+    with pytest.raises(ValueError, match='功能地圖未達送出上限'):
+        workspace.execute(MAP)
+    assert len(backend.calls) == 2
+
+
 def test_targets_skip_covered_hints_and_keep_unread_first(workspace, monkeypatch):
     workspace.execute(dict(action='map'))
     catalog = workspace.worker.catalog
+    catalog.overview['features'][0]['evidence'].append(VIEW)
     catalog.overview['layers'] = {FRONT: {}}
     paths = [f'page{i}.vue' for i in range(25)]
     monkeypatch.setattr('app.workspace.catalog.reading_hints',

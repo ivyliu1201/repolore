@@ -475,15 +475,123 @@ test('T23 stable feature selection, depth, layers and explicit context', async (
   await expect(page.locator('#questionContext')).toBeHidden();
 });
 
-test('T24 continuing a map adds the frontend implementation to the original feature', async ({ page }) => {
-  const project = await indexedProject(page);
-  const feature = project.nodes.find(node => node.type === 'Feature');
+function missingFrontend(project) {
+  layered(project);
+  project.entry_paths = { 前端: ['App.vue', ...Array.from({ length: 12 }, (_, i) => 'pages/View' + i + '.vue')] };
+  for (const path of project.entry_paths.前端) project.layers[path] = { layer: '入口', side: '前端' };
+  project.overview.summary = '批次查詢工具讓操作人員確認資料的處理進度。\n\n系統彙整各階段的結果，提供批次狀態查詢與分類統計。';
+  project.overview.risks = ['外部排程服務位於另一個專案，無法確認批次啟動時間。'];
   project.map_source_chars = 200000;
-  project.overview.sent = { items: [], chars: 100, rounds: 2, limit_reached: true };
+  return project;
+}
+
+test('T30 analysis scope keeps version, consent and index checks together', async ({ page }) => {
+  const project = missingFrontend(await indexedProject(page));
+  project.sending_confirmed = false;
+  await start(page, project);
+  const next = page.getByRole('button', { name: '補讀前端' });
+  await expect(next).toBeDisabled();
+  project.sending_confirmed = true;
+  project.head = 'b'.repeat(40);
+  project.needs_index = true;
+  let checked = false;
+  await page.route('**/api/index', route => {
+    if (checked) {
+      project.commit = project.head;
+      project.needs_index = false;
+    }
+    return route.fulfill({ json: { project } });
+  });
+  await page.reload();
+  const scope = page.locator('.side-coverage');
+  await expect(scope).toContainText('索引待更新');
+  await expect(page.locator('.head p.coverage-warning')).toHaveCount(0);
+  await expect(scope.locator('.check-index')).toBeEnabled();
+  await expect(next).toBeDisabled();
+  checked = true;
+  await scope.getByRole('button', { name: '檢查更新' }).click();
+  await expect(scope).not.toContainText('索引待更新');
+  await expect(page.locator('#mapButton')).toBeEnabled();
+  await expect(next).toBeDisabled();
+});
+
+test('T30 structure collapses all folders and expands the changed path', async ({ page }) => {
+  const project = await indexedProject(page);
+  project.files.push({ path: 'web/views/App.vue', implementation_changed: true }, { path: 'docs/guide.md' });
+  await start(page, project);
+  await page.locator('#toggleStructure').click();
+  const tree = page.locator('#fileTree');
+  await expect(tree.locator('details')).toHaveCount(3);
+  await expect(tree.locator('details[open]')).toHaveCount(0);
+  await page.locator('#changedFiles').click();
+  await expect(tree.locator('details[open]')).toHaveCount(2);
+  await expect(tree.locator('.file')).toHaveText('App.vue');
+  await expect(tree.locator('.file')).toBeVisible();
+  await page.locator('#allFiles').click();
+  await expect(tree.locator('details[open]')).toHaveCount(0);
+});
+
+test('T30 analysis status keeps diagnostics inside the file list', async ({ page }) => {
+  const project = await indexedProject(page);
+  project.coverage.excluded = [{ path: 'excluded.vue', reason: '排除', category: 'custom' }];
+  project.coverage.limitations = ['靜態關係僅供參考'];
+  project.overview.risks = ['解析器備註'];
+  await start(page, project);
+  await page.locator('#projectSwitchButton').click();
+  await page.getByText('分析狀態', { exact: true }).click();
+  const status = page.locator('#coverage');
+  await expect(status.locator(':scope > *')).toHaveCount(2);
+  await expect(status.locator('p')).toHaveText('結構：完成 · 概述：完成');
+  await expect(status.locator('summary')).toHaveText(project.coverage.files + ' 份檔案 · 1 份排除');
+  await expect(status.locator('ul')).toBeHidden();
+  await status.locator('summary').click();
+  await expect(status.locator('li')).toHaveText(['excluded.vue — 排除（自訂）', '靜態關係僅供參考']);
+});
+
+test('T30 missing backend and two missing sides each offer one action', async ({ page }) => {
+  const project = layered(await indexedProject(page), '前端');
+  project.entry_paths = { 後端: ['api.py'], 前端: ['App.vue'] };
+  project.layers['api.py'] = { layer: '入口', side: '後端' };
   project.layers['App.vue'] = { layer: '入口', side: '前端' };
-  project.entry_paths = { 前端: ['App.vue'] };
-  project.layers['service.py'] = { layer: '流程', side: '後端' };
+  await start(page, project);
+  const next = page.locator('.head .continue-reading');
+  await expect(next).toHaveText('補讀後端');
+  await expect(next).toBeEnabled();
+  for (const node of project.nodes) {
+    if (node.type === 'Feature') node.evidence = [{ path: 'README.md', start: 1, end: 2 }];
+  }
+  await page.reload();
+  await expect(next).toHaveText('補讀前後端');
+  await expect(page.locator('.missing-side summary')).toHaveText(['後端未讀到（1 個入口檔）', '前端未讀到（1 個入口檔）']);
+});
+
+test('T30 limit and missing side share one continuation', async ({ page }) => {
+  const project = missingFrontend(await indexedProject(page));
+  project.overview.sent = { items: [], chars: 100, rounds: 2, limit_reached: true };
+  await start(page, project);
+  await expect(page.locator('.head .continue-reading')).toHaveText('補讀前端');
+  await expect(page.locator('.head')).not.toContainText('再讀一輪');
+  await expect(page.locator('.head .limit-info')).toBeVisible();
   await page.route('**/api/map', route => {
+    expect(route.request().postDataJSON().continue).toBe(true);
+    project.overview.sent = { items: [], chars: 180, rounds: 3, limit_reached: false };
+    return route.fulfill({ json: { project } });
+  });
+  await page.locator('.head .continue-reading').click();
+  await expect(page.locator('.head .sent-list summary')).toContainText('共 3 輪');
+  await expect(page.locator('.head .continue-reading')).toHaveText('補讀前端');
+});
+
+test('T24 T30 continuing a map adds the frontend implementation to the original feature', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const project = missingFrontend(await indexedProject(page));
+  const feature = project.nodes.find(node => node.type === 'Feature');
+  const sentBefore = project.overview.sent;
+  expect(sentBefore.limit_reached).toBe(false);
+  let release;
+  const gate = new Promise(resolve => release = resolve);
+  await page.route('**/api/map', async route => {
+    await gate;
     const request = route.request().postDataJSON();
     expect(request.continue).toBe(true);
     expect(request.rebuild).toBeFalsy();
@@ -492,21 +600,45 @@ test('T24 continuing a map adds the frontend implementation to the original feat
     feature.evidence.push({ path: node.path, start: 2, end: 4 });
     project.edges.push({ type: 'IMPLEMENTS', source: node.id, target: feature.id });
     project.layers[node.path] = { layer: '入口', side: '前端', source: 'model' };
-    project.overview.sent = { items: [], chars: 180, rounds: 3, limit_reached: false };
+    project.overview.risks = [];
+    const read = { kind: 'read', path: node.path, start: 2, end: 4 };
+    project.overview.sent = { items: [...sentBefore.items, read], chars: sentBefore.chars + 80, rounds: 2, limit_reached: false };
     return route.fulfill({ json: { project } });
   });
   await start(page, project);
   const cell = page.locator('#featureCatalog tbody tr').filter({ hasText: feature.name }).locator('[data-column="前端"]');
   await expect(cell.getByText('submitBatch')).toHaveCount(0);
   await expect(cell).toHaveText('—');
-  await page.getByText('前端 未讀到').click();
-  await expect(page.locator('.missing-side code')).toHaveText('App.vue');
-  const next = page.getByRole('button', { name: '再讀一輪' });
+  const heading = page.getByRole('heading', { name: '專案用途' });
+  expect(await heading.evaluate(el => Number(getComputedStyle(el).fontWeight))).toBeGreaterThanOrEqual(600);
+  const size = el => parseFloat(getComputedStyle(el).fontSize);
+  expect(await heading.evaluate(size)).toBeGreaterThan(await page.locator('.project-description p').first().evaluate(size));
+  const scope = page.locator('.side-coverage');
+  await expect(scope.locator('.coverage-warning')).toHaveText('前端未讀到（13 個入口檔）');
+  expect((await page.locator('body').innerText()).match(/未讀到|未納入|可自行新增說明文件/g)).toEqual(['未讀到']);
+  const next = scope.getByRole('button', { name: '補讀前端' });
   await expect(next).toHaveAttribute('title', '最多再送 200,000 字元');
+  await expect(next).toBeEnabled();
+  const label = await page.getByText('分析範圍', { exact: true }).boundingBox();
+  const action = await next.boundingBox();
+  expect(label.y).toBeGreaterThanOrEqual(action.y);
+  expect(label.y + label.height).toBeLessThanOrEqual(action.y + action.height);
+  await page.screenshot({ path: info.outputPath('map-1280x800.png') });
+  await scope.locator('summary').click();
+  await expect(scope.locator('code')).toHaveText(project.entry_paths.前端);
+  await scope.locator('summary').click();
+  const sent = page.waitForRequest('**/api/map');
   await next.click();
+  try {
+    expect((await sent).postDataJSON().continue).toBe(true);
+    await expect(next).toBeDisabled();
+    expect((await next.boundingBox()).width).toBe(action.width);
+  } finally { release(); }
   await expect(cell.getByText('submitBatch')).toBeVisible();
-  await expect(page.locator('.head .sent-list summary')).toContainText('共 3 輪');
-  await expect(page.locator('.side-coverage')).toContainText('前端 1 個功能有實作依據');
+  await expect(page.locator('.head .sent-list summary')).toContainText('共 2 輪');
+  await expect(scope).toHaveText('後端 8 個功能 · 前端 1 個功能');
+  await expect(scope.locator('.coverage-warning, button')).toHaveCount(0);
+  await expect(page.locator('.limits')).toHaveCount(0);
   await expect(next).toHaveCount(0);
 });
 

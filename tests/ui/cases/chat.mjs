@@ -229,7 +229,7 @@ test('P22 three-step follow-up keeps three actions and risk visible with support
   const project = await indexedProject(page);
   const claim={text:'查證依據：先確認再存檔。',status:'Verified',evidence:[{path:'service.py',start:1,end:2}]};
   await page.route('**/api/ask', route => route.fulfill({json:{
-    answer:{commit:project.commit,unread: [], summary:'優先做以下三步。',claims:[claim],reading:{claims:[claim],gaps:['專案級缺口'],next_step:'自行補充去敏文件'},risks:['失敗時可能部分存檔。'],recommendations:['定義確認規則。','對齊前後端。','驗證取消與重試。']},
+    answer:{commit:project.commit,unread: [], summary:'優先做以下三步。',claims:[claim],reading:{claims:[claim],gaps:['專案有未納入或未解析的來源'],next_step:'可自行新增不含機密的說明文件'},risks:['失敗時可能部分存檔。'],recommendations:['定義確認規則。','對齊前後端。','驗證取消與重試。']},
     project,message_id:route.request().postDataJSON().message_id,status:'complete',model:'synthetic-a',
   }}));
   await page.goto('/');
@@ -242,10 +242,10 @@ test('P22 three-step follow-up keeps three actions and risk visible with support
   await answer.locator('.guidance > summary').click();
   await expect(answer.getByText('失敗時可能部分存檔。',{exact:true})).toBeVisible();
   await expect(answer.locator('.answer-point')).toBeHidden();
-  await expect(answer.getByText('自行補充去敏文件',{exact:true})).toBeHidden();
+  await expect(answer).not.toContainText('專案有未納入或未解析的來源');
   await answer.locator('summary').filter({hasText:/^依據與送出/}).click();
   await expect(answer.locator('.answer-point')).toBeVisible();
-  await expect(answer.getByText('自行補充去敏文件',{exact:true})).toBeVisible();
+  await expect(answer).not.toContainText(/專案有未納入或未解析的來源|可自行新增不含機密的說明文件/);
 });
 
 test('U04 numbered recommendations render one continuous sequence and retain subitems', async ({ page }, info) => {

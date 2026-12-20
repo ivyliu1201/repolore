@@ -123,8 +123,7 @@ def test_reading_separates_document_support_from_static_code_and_project_gaps(re
     assert reading['claims'][0]['flow'] is True
     assert reading['claims'][1]['flow'] is False
     assert '靜態' in reading['claims'][1]['label']
-    assert reading['gaps'] and '特定功能' in reading['gaps'][0]
-    assert '提交' in reading['next_step']
+    assert reading['gaps'] == [] and reading['next_step'] == ''
     assert 'private.vue' not in str(reading)  # no guessed per-feature mapping
 
 

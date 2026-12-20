@@ -1,7 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { canContinueAnswer } from '../../web/modules/chat.js';
-import { sentSummary } from '../../web/modules/formatting.js';
+import { mapCoverage, sentSummary } from '../../web/modules/formatting.js';
+
+test('map coverage counts each feature once per side and only offers missing sides with entries', () => {
+  const entries = { 前端: ['App.vue'], 後端: ['api.py'] };
+  const layers = { sides: ['後端', '前端'], rows: new Map() };
+  layers.rows.set('save', { sides: new Set(['後端']) });
+  assert.deepEqual(mapCoverage(layers, entries), [
+    { side: '後端', count: 1, missing: false }, { side: '前端', count: 0, missing: true },
+  ]);
+  assert.equal(mapCoverage(layers, { 前端: [] })[1].missing, false);
+  layers.rows.get('save').sides = new Set(['前端']);
+  assert.equal(mapCoverage(layers, entries)[0].missing, true);
+  layers.rows.set('list', { sides: new Set(['前端', '後端']) });
+  assert.deepEqual(mapCoverage(layers, entries), [
+    { side: '後端', count: 1, missing: false }, { side: '前端', count: 2, missing: false },
+  ]);
+});
 
 test('only the latest completed answer at the current commit offers continuation', () => {
   const answer = { commit: 'same', sent: { limit_reached: true } };
