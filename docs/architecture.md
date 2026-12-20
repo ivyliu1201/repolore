@@ -71,7 +71,7 @@ sequenceDiagram
 
 | 要修改的行為 | 實作責任 | 對應驗證 |
 | --- | --- | --- |
-| 啟動與資料相容 | `app/settings.py` 統一讀取新舊環境變數。`app/desktop.py` 和 `app/main.py` 啟動時呼叫 `prepare_data_dir`，將選定目錄交給 `app/repository.py` 的 `database_path`。桌面版切換專案時沿用同一目錄。Node 驗收工具在 `tests/ui/runtime.mjs` 使用相同的變數優先序。 | `tests/test_settings.py`、`tests/test_windows_desktop.py` |
+| 啟動與資料目錄 | `app/settings.py` 的 `data_dir()` 解析資料目錄。`app/desktop.py` 在啟動時選定目錄，切換專案時沿用。CLI 未指定 `--database` 時，由 `app/main.py` 呼叫 `app/repository.py` 的 `database_path()` 依資料目錄與專案路徑決定資料庫。 | `tests/test_settings.py`、`tests/test_windows_desktop.py` |
 | Windows 啟動、捷徑、選檔 | `app/desktop.py` 管理啟動選項與開瀏覽器；`app/workspace/shortcut.py` 透過 Windows Shell 建立或更新使用者桌面捷徑；`app/folder_picker.py` 在獨立程序顯示原生選擇器。 | `tests/test_windows_desktop.py`、最終 ZIP |
 | Windows 安裝與發版 | `packaging/windows/build.py` 建置可攜 ZIP，`install_command.py` 將資產網址與雜湊寫入安裝腳本。`install.ps1` 負責檢查 Codex CLI、下載、校驗、安裝與啟動。`.github/workflows/windows-release.yml` 發布腳本與 ZIP，在 Release 說明提供一行安裝指令。 | `tests/test_windows_installer.py`、`packaging/windows/check.py`、`tests/live/windows_release.py` |
 | HTTP 端點與工作排程 | `app/workspace/http.py` 管同源、安全標頭、明列靜態資產與錯誤映射；`coordinator.py` 管專案切換、工作身分、取消與單題排隊。 | `tests/test_web.py`、`tests/test_workspace_cancel.py`、`tests/test_conversations.py` |

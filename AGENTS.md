@@ -11,9 +11,9 @@
 
 ## 目錄地圖
 
-- `app/` 負責啟動設定、產品 Prompt 與模型設定、資料目錄搬移、專案索引、圖譜、模型工作與持久化，畫面投影不回寫圖譜。
+- `app/` 負責啟動設定、產品 Prompt 與模型設定、專案索引、圖譜、模型工作與持久化，畫面投影不回寫圖譜。
 - `app/agent/` 負責問答摘要、模型回合、SDK 工作階段、來源驗證與送出紀錄，先前問答只供理解脈絡。
-- `packaging/windows/` 負責 RepoLore 可攜版建置、驗證與安裝，舊安裝及捷徑由使用者清除。
+- `packaging/windows/` 負責 RepoLore 可攜版建置、驗證與安裝。
 - `app/workspace/` 負責 HTTP、工作階段、快照及本機讀取，來源與歷史共用固定版本和排除規則。
 - `web/` 負責網頁框架、面板、畫面切換與全域鍵盤操作。
 - `web/modules/` 負責分層與圖形、功能地圖、詳情、結構、隱私、送出同意、問答及來源閱讀。
@@ -38,7 +38,7 @@
 
 模組分工、資料流與對應測試見[架構文件](docs/architecture.md)。
 
-- 啟動 RepoLore 桌面版或 CLI → `app/`、`app/workspace/` → 依環境設定選擇資料目錄，使用預設路徑時在啟動階段搬移舊資料。
+- 啟動 RepoLore 桌面版或 CLI → `app/`、`app/workspace/` → 依環境設定選擇資料目錄，CLI 可直接指定資料庫。
 - 貼上 Windows 安裝指令 → `.github/workflows/` 發布的 `install.ps1`、`packaging/windows/`、`app/` → 檢查 Codex CLI，核對並安裝同版 ZIP 或重用已安裝版本，啟動桌面版。
 - 開啟專案與本機探索 → `app/workspace/`、`app/`、`web/modules/` → 依 commit 索引框架訊號與套件清單的執行端，合併同 blob 的分層標記並提供來源閱讀。
 - 建立或補讀地圖、產生節點說明 → `web/`、`app/workspace/`、`app/agent/`、`app/` → 隔離問答脈絡，建圖與補讀依本機骨架定位、保留前後端讀取額度，依收據續讀並發布結果與用量。

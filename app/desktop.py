@@ -7,7 +7,7 @@ import sys
 import webbrowser
 
 from app.agent.cli_runtime import prepare_desktop_cli
-from app.settings import prepare_data_dir
+from app.settings import data_dir
 from app.workspace.coordinator import Workspace
 from app.workspace.http import create_server
 
@@ -58,10 +58,7 @@ def main():
     from app.workspace.native import NativeProject
 
     prepare_desktop_cli(interactive=not args.no_browser)
-    directory, warning = prepare_data_dir()
-    if warning:
-        print(warning, file=sys.stderr, flush=True)
-    workspace = Workspace(factory=partial(NativeProject, data_dir=directory))
+    workspace = Workspace(factory=partial(NativeProject, data_dir=data_dir()))
     with create_server(args.port, workspace=workspace) as server:
         try:
             if project:

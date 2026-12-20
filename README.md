@@ -66,7 +66,7 @@ flowchart LR
 
 **下次使用**可雙擊桌面的「RepoLore」。使用期間保留啟動視窗，結束時按 Ctrl+C。
 
-**更新版本**或 Windows App Control 封鎖捷徑時，先結束舊版，再貼上同一行指令。若已安裝最新版，會直接啟動。新版會安裝到獨立目錄，啟動時更新捷徑。
+**更新版本**或 Windows App Control 封鎖捷徑時，先結束正在執行的 RepoLore，再貼上同一行指令。若已安裝最新版，會直接啟動。新版會安裝到獨立目錄，啟動時更新捷徑。
 
 <details>
 <summary>手動下載 ZIP 與啟動方式</summary>
@@ -79,15 +79,9 @@ flowchart LR
 .\runtime\python.exe -B -X utf8 -m app.desktop
 ```
 
-下次可從同一資料夾執行這行命令。更新或搬移後，請從新位置執行一次。如果裝置政策封鎖程式本身，請洽管理員。
+下次可從同一資料夾執行這行命令。更新或移動資料夾後，請從新位置執行一次。如果裝置政策封鎖程式本身，請洽管理員。
 
 </details>
-
-### 從舊版（Project Understanding Agent）升級
-
-1. 關閉舊版後啟動 RepoLore。未指定資料目錄且新目錄不存在時，程式會將 `%USERPROFILE%\.project-understanding-agent` 自動改名為 `.repolore`。兩個目錄都存在時只使用新目錄。若舊目錄被鎖定，這次仍使用舊資料，關閉舊版後重新啟動即可重試。
-2. 舊捷徑仍會開啟舊版，請改用桌面的「RepoLore」。確認索引與對話已沿用後，可在桌面刪除「Project Understanding Agent」捷徑，再用檔案總管刪除舊安裝資料夾 `%LOCALAPPDATA%\ProjectUnderstandingAgent`。安裝器會提示路徑，保留舊檔。
-3. 舊的 `PUA_*` 環境變數仍有效，建議改用 `REPOLORE_*`。兩者都有設定時以新名稱為準，例如 `REPOLORE_DATA_DIR` 和 `REPOLORE_MODEL`。
 
 ## 第一次閱讀專案
 
@@ -105,7 +99,7 @@ flowchart LR
 
 ## 驗證與開發
 
-[驗證紀錄](docs/verification.md)列出各版本的整合測試、Windows 安裝、模型問答與資料保存驗收結果。
+[驗證紀錄](docs/verification.md)列出目前版本的整合測試、Windows 發行與安裝結果，以及尚未驗收的項目。
 
 要從原始碼執行、打包或重跑測試，請從開發指南開始。[開發指南](docs/development.md) · [架構與模組責任](docs/architecture.md) · [產品規格](docs/spec.md)
 

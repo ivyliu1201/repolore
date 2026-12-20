@@ -10,30 +10,11 @@ DEFAULT_MAP_LIMIT = 120000
 
 
 def env(name, default=None):
-    key = 'REPOLORE_' + name
-    if key in os.environ:
-        return os.environ[key]
-    return os.environ.get('PUA_' + name, default)
+    return os.environ.get('REPOLORE_' + name, default)
 
 
 def data_dir():
     return Path(env('DATA_DIR') or Path.home() / '.repolore')
-
-
-def prepare_data_dir():
-    """Choose storage once per local startup. Never migrate during project selection."""
-    target = data_dir()
-    if env('DATA_DIR') or target.exists():
-        return target, None
-    legacy = target.with_name('.project-understanding-agent')
-    if legacy.is_dir():
-        try:
-            legacy.rename(target)
-        except OSError:
-            # Another startup may already have moved the directory.
-            if not target.exists():
-                return legacy, '舊版仍在使用資料，關閉後重新啟動即可完成搬移'
-    return target, None
 
 
 def resolve_send_limit(config_path=CONFIG_PATH, *, mode='chat'):

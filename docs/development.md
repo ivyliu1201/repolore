@@ -78,7 +78,7 @@ docker run @repoloreArgs repolore:local status /repository
 | Playwright 瀏覽器回歸 | 見下方 [Playwright 安裝與執行](#playwright-安裝與執行)。 |
 | Docker 來源唯讀與外部資料寫入 | 建置映像後執行 `.\.venv\Scripts\python.exe -m tests.live.readonly` |
 | Docker 真實模型 | 執行 `docker run --rm --read-only --tmpfs /tmp --mount type=volume,source=repolore-codex,target=/home/agent/.codex --entrypoint python repolore:local -m tests.live.acceptance`。將模組改為 `tests.live.languages` 可驗 Java／Vue。兩者都會產生模型用量。 |
-| Windows 發行包 | 測試命令、各項驗收所用的模型與已知限制見 [驗證紀錄](verification.md)。 |
+| Windows 發行包 | 執行方式見[重跑成品驗收](verification.md#重跑成品驗收)。 |
 
 ### Playwright 安裝與執行
 

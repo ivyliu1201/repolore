@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 export function env(name) {
-  return process.env['REPOLORE_' + name] ?? process.env['PUA_' + name];
+  return process.env['REPOLORE_' + name];
 }
 
 const require = createRequire(import.meta.url);
