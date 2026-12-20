@@ -94,5 +94,9 @@ test('PM18 overview preserves the complete product introduction and groups limit
   await page.route('**/api/project', route => route.fulfill({ json: { project } }));
   await page.goto('/');
   await expect(page.locator('.project-description')).toHaveText(project.overview.summary);
+  await expect(page.locator('.limits summary')).toHaveText('其他限制 2 項');
+  await expect(page.locator('.limits ul')).toBeHidden();
+  await page.locator('.limits summary').click();
+  await expect(page.locator('.limits ul')).toBeVisible();
   await expect(page.locator('.limits li')).toHaveText(project.overview.risks.slice(0, 2));
 });

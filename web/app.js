@@ -37,7 +37,7 @@ const { renderContext, renderConversation, resizeInput, requestAnswer, renderQue
 const loadPrivacy = createPrivacy({ state, api, runBusy, applyProject, loadExplanations, loadConversation, notify });
 
 function renderProject() {
-  renderMap(state, select, buildMap, selectReference);
+  renderMap(state, select, buildMap, selectReference, checkIndex);
   renderStructure(state, select);
   if (state.detailOpen && state.screen !== 'reader') renderDetails();
   showScreen(state.screen);
@@ -164,7 +164,12 @@ function setBusy(busy) {
   state.busy = busy; $('#statusLine').classList.toggle('busy', busy);
   if (!busy || state.switching) showStop(null);
   for (const button of $$('#folderButton,#leaveButton,#projectSwitchButton')) button.disabled = state.switching;
-  for (const button of $$('#indexButton,#mapButton,#newConversation,.continue-reading')) button.disabled = busy;
+  for (const button of $$('#indexButton,.check-index,#mapButton,#newConversation,.agent-answer .continue-reading')) button.disabled = busy;
+  const more = $('#mapPage .continue-reading');
+  if (more && state.project) {
+    const { overview, commit, head, sending_confirmed } = state.project;
+    more.disabled = busy || !sending_confirmed || !overview.sent || overview.commit !== commit || head !== commit;
+  }
   for (const button of $$('.flow-refresh,.exclusions button,#privacyPage .link')) button.disabled = busy;
   const unavailable = busy || !state.project?.commit;
   for (const button of $$('.send-button,.retry-answer')) button.disabled = unavailable;
@@ -235,7 +240,7 @@ async function changeProject(action) {
         if (state.project) {
           await loadConversation();
           notify(state.project.needs_index
-            ? '已保留原專案，可在「分析狀態」重試未完成的內容'
+            ? '已保留原專案，可按「檢查更新」重試索引'
             : '已取消選擇，可以繼續閱讀原專案');
           $('#projectSwitchButton').focus();
         } else {
@@ -278,10 +283,13 @@ $('#leaveButton').addEventListener('click', () => changeProject('leave'));
 $('#projectSwitchButton').addEventListener('click', () => { const menu=$('#projectSwitchMenu'); menu.hidden=!menu.hidden; $('#projectSwitchButton').setAttribute('aria-expanded',String(!menu.hidden)); });
 document.addEventListener('click', event => { if (!event.target.closest('#projectSwitch')) { $('#projectSwitchMenu').hidden=true; $('#projectSwitchButton').setAttribute('aria-expanded','false'); } });
 $('#projectSwitch').addEventListener('keydown', event => { if(event.key==='Escape') { $('#projectSwitchMenu').hidden=true; $('#projectSwitchButton').setAttribute('aria-expanded','false'); $('#projectSwitchButton').focus(); event.stopPropagation(); } });
-$('#indexButton').addEventListener('click', () => runBusy('檢查本機索引中', async () => {
-  await indexProject(state.project.coverage?.state === 'partial');
-  await loadExplanations();
-}));
+function checkIndex() {
+  return runBusy('檢查本機索引中', async () => {
+    await indexProject(state.project.coverage?.state === 'partial');
+    await loadExplanations();
+  });
+}
+$('#indexButton').addEventListener('click', checkIndex);
 
 function buildMap(continuing = false, trigger = $('#mapButton')) {
   const options = continuing ? { continue: true } : { rebuild: state.project.map?.status === 'current' };

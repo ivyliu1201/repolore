@@ -174,21 +174,36 @@ class ProjectCatalog:
         if policy.evidence_excluded(previous) or any(path not in files or policy.path_category(path) for path in paths):
             raise ValueError('先前讀取的來源已排除或不在目前版本')
 
+    @staticmethod
+    def _missing_entries(overview, current):
+        # Match the map's feature counts, including files classified only by symbol.
+        layers = current['layers']
+        classified = {path for path, label in layers.items() if label['layer']}
+        classified.update(node['path'] for node in current['nodes'] if node['id'] in current['symbol_layers'])
+        covered = {layers[span['path']]['side'] for feature in overview['features']
+                   for span in feature['evidence'] if span['path'] in classified}
+        missing = [paths for side, paths in current.get('entry_paths', {}).items() if paths and side not in covered]
+        # Give each missing side a slot before filling the 20-target budget.
+        return [paths[0] for paths in missing] + [path for paths in missing for path in paths[1:]]
+
     def _continuation_prompt(self, current, snapshot):
         overview = self.overview
         sent = (overview or {}).get('sent', {})
-        if not (sent.get('incomplete_round') or sent.get('limit_reached') is True):
+        if not sent:
             raise ValueError('功能地圖未達送出上限')
         if not snapshot or overview['commit'] != current['commit'] or current['commit'] != current['head']:
             raise ValueError('專案版本已變更，請更新功能地圖')
+        priority = self._missing_entries(overview, current)
+        if not (priority or sent.get('incomplete_round') or sent.get('limit_reached') is True):
+            raise ValueError('功能地圖未達送出上限')
         self.check_read_paths(overview, current)
-        prompt = self._supplement(overview, snapshot)
+        prompt = self._supplement(overview, snapshot, priority=priority)
         if not prompt:
             raise ValueError('沒有可補讀的來源')
         return prompt
 
     @staticmethod
-    def _supplement(overview, snapshot, *, local=None):
+    def _supplement(overview, snapshot, *, local=None, priority=()):
         hints = reading_hints(snapshot)
         covered = set(overview.get('layers', {}))
         covered.update(key.rsplit('#', 1)[0] for key in overview.get('symbol_labels', {}))
@@ -197,7 +212,8 @@ class ProjectCatalog:
             paths = list(dict.fromkeys(span['path'] for span in feature['evidence']))
             covered.update(paths)
             features.append(dict(name=feature['name'], description=feature['description'], evidence_paths=paths))
-        targets = [item['path'] for item in overview['unread'] if item['path'] in snapshot['files']]
+        targets = list(priority)
+        targets.extend(item['path'] for item in overview['unread'] if item['path'] in snapshot['files'])
         targets.extend(path for paths in hints.values() for path in paths if path not in covered)
         if local is not None:
             seen = {local[item['path']]['side'] for item in overview['sent']['items']

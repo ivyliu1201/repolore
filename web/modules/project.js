@@ -116,7 +116,6 @@ export function createProject({ state, resetModels, cancelPending, locateNode, r
     const container = $('#coverage'); container.replaceChildren(); const coverage = state.project?.coverage; if (!coverage) return;
     const labels = { complete: '完成', partial: '部分完成', failed: '失敗', pending: '待分析' };
     container.append(textElement('p', '結構：' + labels[coverage.state] + ' · 概述：' + labels[coverage.semantic_state]));
-    if (coverage.errors.length || coverage.excluded.some(item => /\.(vue|py|java|[cm]?[jt]sx?)$/i.test(item.path))) container.append(textElement('strong', '功能辨識不完整：部分程式未納入分析。', 'coverage-warning'));
     const details = document.createElement('details'); details.append(textElement('summary', coverage.files + ' 份檔案 · ' + coverage.excluded.length + ' 份排除'));
     const list = document.createElement('ul');
     const categories = { default: '預設', custom: '自訂', too_large: '過大', sensitive: '機密內容' };
@@ -126,14 +125,6 @@ export function createProject({ state, resetModels, cancelPending, locateNode, r
     }
     for (const limitation of coverage.limitations) list.append(textElement('li', limitation));
     details.append(list); container.append(details);
-    const archived = (state.project.overview?.risks || []).filter(risk => /索引|解析器|解析不完整|靜態關係/.test(risk));
-    if (archived.length) {
-      const previous = document.createElement('details');
-      previous.append(textElement('summary', '概述生成時的分析備註（非目前狀態）'));
-      archived.forEach(risk => previous.append(textElement('p', risk))); container.append(previous);
-    }
-    container.append(textElement('p', '索引與語意查詢完成不代表全部功能、畫面或執行結果已確認。'));
-    if (coverage.errors.length || coverage.excluded.length) container.append(textElement('p', '專案級缺口：不能僅憑排除檔名判定特定功能的影響。可自行新增不含機密的說明文件並提交，再檢查更新；文件支持不代表實作已確認。'));
   }
 
   return applyProject;

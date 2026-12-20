@@ -63,7 +63,7 @@ class UIBackend(Backend):
         if mode == 'overview':
             tools.read_source('README.md', 1, 5)
             answer['claims'].append({'text': '技術棧／API：Python', 'status': 'Verified', 'evidence': [{'path': 'README.md', 'start': 1, 'end': 5}]})
-            answer['features'].append({'name': '分類圖表', 'description': '文件支持，實作未確認：呈現分類分布。', 'evidence': [{'path': 'README.md', 'start': 1, 'end': 5}]})
+            answer['features'].append({'name': '分類圖表', 'description': '依文件記載，分類圖表呈現各分類的分布。', 'evidence': [{'path': 'README.md', 'start': 1, 'end': 5}]})
             for i in range(7):
                 path = f'pipeline_{i}.py'
                 tools.read_source(path, 1, 2)

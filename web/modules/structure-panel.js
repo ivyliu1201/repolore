@@ -17,13 +17,13 @@ export function renderStructure(state, select) {
     }
     parent.files.push({ name, path });
   }
-  function append(parent, folder, depth) {
+  function append(parent, folder) {
     for (const [name, child] of folder.folders) {
       const group = document.createElement('details'), summary = el('summary', name, 'dir');
       summary.append(el('span', child.count, 'n'));
-      group.open = state.changedOnly || depth === 0;
+      group.open = state.changedOnly;
       group.append(summary);
-      append(group, child, depth + 1);
+      append(group, child);
       parent.append(group);
     }
     for (const { name, path } of folder.files) {
@@ -36,7 +36,7 @@ export function renderStructure(state, select) {
     }
   }
   tree.replaceChildren();
-  append(tree, root, 0);
+  append(tree, root);
   if (!tree.childElementCount) tree.append(el('p', state.changedOnly ? '沒有變動檔案' : '沒有已索引檔案'));
   $('#allFiles').setAttribute('aria-pressed', !state.changedOnly);
   $('#changedFiles').setAttribute('aria-pressed', state.changedOnly);

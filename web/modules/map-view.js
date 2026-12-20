@@ -1,5 +1,5 @@
 import { $, actionButton, symbolText, textElement as el } from './dom.js';
-import { canReadMore, markdown, renderWarnings, disclosure } from './formatting.js';
+import { canReadMore, continueButton, mapCoverage, markdown, renderWarnings, disclosure } from './formatting.js';
 import { titleOf } from './project.js';
 
 export function directoryBars(files, sent) {
@@ -23,26 +23,44 @@ export function directoryBars(files, sent) {
   return bars;
 }
 
-function coverageLine(project, layers) {
+function analysisScope(project, coverage, onContinue, checkIndex) {
+  const scope = el('div', '', 'analysis-scope');
   const line = el('div', '', 'side-coverage');
-  for (const side of layers.sides) {
-    const count = [...layers.rows.values()].filter(row => row.sides.has(side)).length;
+  const missing = [];
+  for (const item of coverage) {
+    const { side, count } = item;
     if (line.childNodes.length) line.append(' · ');
-    if (count) {
-      line.append(el('span', side + ' ' + count + ' 個功能有實作依據'));
+    if (!item.missing) {
+      line.append(el('span', side + ' ' + count + ' 個功能'));
       continue;
     }
-    const missing = el('details', '', 'missing-side');
-    missing.append(el('summary', side + ' 未讀到'));
-    const paths = project.entry_paths?.[side] || [];
-    for (const path of paths) missing.append(el('code', path));
-    if (!paths.length) missing.append(el('span', '本機未辨識到入口檔'));
-    line.append(missing);
+    missing.push(side);
+    const paths = project.entry_paths[side];
+    const files = el('details', '', 'missing-side');
+    files.append(el('summary', side + '未讀到（' + paths.length + ' 個入口檔）', 'coverage-warning'));
+    for (const path of paths) files.append(el('code', path));
+    line.append(files);
   }
-  return line;
+  if (missing.length) {
+    const label = missing.length === 2 ? '前後端' : missing[0];
+    line.append(continueButton('補讀' + label, project.map_source_chars, onContinue));
+  }
+  if (project.needs_index || project.coverage?.state === 'partial') {
+    line.append(el('span', project.needs_index ? '索引待更新' : '解析不完整', 'coverage-warning'),
+      actionButton('檢查更新', checkIndex, 'link check-index'));
+  }
+  if (line.childNodes.length) scope.append(el('strong', '分析範圍'), line);
+  const risks = new Set(project.overview?.risks);
+  if (risks.size) {
+    const details = el('details', '', 'limits'), list = el('ul', '');
+    for (const risk of risks) list.append(el('li', risk));
+    details.append(el('summary', '其他限制 ' + risks.size + ' 項'), list);
+    scope.append(details);
+  }
+  return scope;
 }
 
-export function renderMap(state, select, build, selectReference) {
+export function renderMap(state, select, build, selectReference, checkIndex) {
   const page = $('#mapPage'), { project, layers } = state;
   const { overview, commit } = project;
   const head = el('div', '', 'head'), purpose = el('section', '', 'card');
@@ -54,24 +72,24 @@ export function renderMap(state, select, build, selectReference) {
     return;
   }
   if (overview) {
-    purpose.append(el('div', '專案用途', 'label'));
+    purpose.append(el('h2', '專案用途'));
     const summary = el('div', '', 'project-description');
     markdown(summary, overview.summary);
     renderWarnings(summary, overview);
-    const risks = el('ul', '', 'limits');
-    for (const risk of new Set(overview.risks)) risks.append(el('li', risk));
-    purpose.append(summary, risks, coverageLine(project, layers));
+    const coverage = mapCoverage(layers, project.entry_paths);
+    const onContinue = event => build(true, event.currentTarget);
+    purpose.append(summary, analysisScope(project, coverage, onContinue, checkIndex));
     const current = overview.commit === commit && project.head === commit;
-    info = disclosure(overview, project.map_source_chars, selectReference, true,
-      current && canReadMore(overview.sent, project.auto_rounds) ? event => build(true, event.currentTarget) : null).row;
+    const more = current && !coverage.some(item => item.missing) && canReadMore(overview.sent, project.auto_rounds);
+    info = disclosure(overview, project.map_source_chars, selectReference, true, more ? onContinue : null).row;
     purpose.append(info);
   } else {
     purpose.append(el('div', '本機索引完成', 'label'),
       el('p', '已解析 ' + project.files.length + ' 個檔案、' + project.nodes.length + ' 個節點、' + project.edges.length + ' 條關係。'),
       el('p', '從「結構」瀏覽檔案，搜尋與來源閱讀都只在本機進行。'));
     info.append(el('div', '尚未建立功能地圖', 'label'));
+    purpose.append(analysisScope(project, [], null, checkIndex));
   }
-  if (project.coverage?.state === 'partial' || project.needs_index) purpose.append(el('p', '索引待更新或解析不完整，請查看分析狀態。', 'coverage-warning'));
   const count = layers.changed.size;
   const button = actionButton(!overview ? '建立功能地圖' : count ? count + ' 個功能有變動 · 更新' : '重新建立',
     () => build(), !overview || count ? 'btn send' : 'link');

@@ -53,7 +53,8 @@ test('T07 R05 R10 R11 R12 R13 source, cache, cancellation and timing regression'
   if (await page.locator('#emptyPage').isVisible()) await projectAction(page, '#folderButton');
   await expect(page.locator('#statusLine')).not.toHaveClass(/busy/, { timeout: 90000 });
   await page.getByRole('button', { name: '分類圖表', exact: true }).click();
-  await expect(page.locator('#featureFlow')).toContainText('文件支持，實作未確認');
+  await expect(page.locator('#featureFlow')).toContainText('依文件記載，分類圖表呈現各分類的分布。');
+  await expect(page.locator('#featureFlow')).not.toContainText('實作未確認');
   await page.locator('#toggleStructure').click();
   await page.locator('.tree .file').filter({ hasText: 'README.md' }).click();
   await page.locator('#viewSource').click();
