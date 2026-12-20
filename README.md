@@ -16,6 +16,10 @@
 
 </div>
 
+<p align="center">
+  <img src="docs/images/repolore-feature-map.png" alt="RepoLore 功能地圖：左側為專案用途與功能清單，右側為「AI 快速新增」的前後端分層功能流程" width="100%">
+</p>
+
 ## RepoLore 能幫你做什麼？
 
 - **接手專案**　從功能地圖了解專案有哪些功能、各自解決什麼問題，以及使用上有哪些限制。
