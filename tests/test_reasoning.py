@@ -1,16 +1,74 @@
 """Reasoning selection across SDK calls, persistence, and cached answers."""
 import sqlite3
+from contextlib import closing
 from types import SimpleNamespace as NS
 
 import pytest
 
 from app.agent.codex_backend import CodexBackend
+from app.agent.disclosure import read_receipts
+from app.settings import resolve_reasoning_effort
 from app.agent.models import read_models
 from app.storage import Storage
 from app.workspace.project import WebProject
 from tests.support.fake_backend import sdk_turn
 from tests.test_models import ModelBackend
 from tests.test_web import prepare
+
+
+def test_reasoning_configuration_and_model_labels(repository, tmp_path, monkeypatch):
+    config = tmp_path / 'agent.toml'
+    monkeypatch.setenv('REPOLORE_REASONING_EFFORT', '')
+    assert resolve_reasoning_effort(config) == 'medium'
+    config.write_text('[agent]\nreasoning_effort = ""', encoding='utf8')
+    assert resolve_reasoning_effort(config) is None
+    project, _ = prepare(repository, EffortBackend())
+    with closing(project):
+        assert project.dispatch({'action': 'models'})['models'][0]['effective_reasoning_effort'] == 'low'
+        monkeypatch.setenv('REPOLORE_REASONING_EFFORT', 'high')
+        assert project.dispatch({'action': 'models'})['models'][0]['effective_reasoning_effort'] == 'high'
+
+
+def test_mode_and_repair_timers(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    timer = Mock()
+    monkeypatch.setattr('app.agent.codex_backend.threading.Timer', timer)
+    with closing(CodexBackend(tmp_path)) as backend:
+        monkeypatch.setattr(backend, '_run', lambda *args: {})
+        backend.run('overview', '', None)
+        backend.run('chat', '', None)
+        backend.continue_turn('overview', '', None, repair=True)
+    assert [call.args[0] for call in timer.call_args_list] == [300, 180, 90]
+
+
+def test_sdk_token_deltas_and_effort_in_map_chat_and_timings(repository, sdk_backend, monkeypatch):
+    from app.agent import codex_backend
+    from openai_codex.generated.v2_all import ThreadTokenUsage
+    run = codex_backend._run_turn
+    counts = dict(input_tokens=100, cached_input_tokens=25, output_tokens=11,
+                  reasoning_output_tokens=5, total_tokens=111)
+    expected = dict(input=100, cached_input=25, output=11, reasoning=5, total=111)
+    efforts = []
+
+    def with_usage(thread, prompt, **options):
+        result = run(thread, prompt, **options)
+        efforts.append(options['effort'])
+        result.usage = ThreadTokenUsage(total=counts, last=counts) if len(efforts) < 3 else None
+        return result
+
+    monkeypatch.setattr(codex_backend, '_run_turn', with_usage)
+    monkeypatch.setenv('REPOLORE_REASONING_EFFORT', '')
+    project, _ = prepare(repository, sdk_backend)
+    with closing(project):
+        project.dispatch(dict(action='index'))
+        overview = project.dispatch(dict(action='map'))['project']['overview']
+        assert overview['sent']['tokens'] == expected and overview['reasoning_effort'] == 'medium'
+        chat = project.dispatch(dict(action='ask', question='first', reasoning_effort='high'))
+        assert chat['answer']['sent']['tokens'] == expected and chat['reasoning_effort'] == 'high'
+        assert project.dispatch(dict(action='ask', question='second'))['answer']['sent']['tokens'] is None
+        timings = [r for r in read_receipts(project.session.timings.path) if r['stage'] == 'model']
+        assert [r['tokens'] for r in timings] == [expected, expected, None]
+        assert [r['reasoning_effort'] for r in timings] == efforts == ['medium', 'high', 'medium']
 
 
 class EffortBackend(ModelBackend):
@@ -144,13 +202,15 @@ def test_sdk_default_reloads_thread_configuration_after_explicit_effort(tmp_path
         backend.run('chat', 'two', NS(revision='commit', send_limit=120000), model='a', reasoning_effort=None)
         assert events == ['thread/start', 'high', 'thread/start', 'low']
         assert backend.thread.id == 'second'
-        assert backend.reasoning_effort is None
+        assert backend.reasoning_effort == 'low'
     finally:
         backend.close()
 
 
-@pytest.mark.parametrize('environment,expected', [(None, None), ('medium', 'medium')])
-def test_new_thread_uses_environment_default_without_extra_probe(tmp_path, monkeypatch, environment, expected):
+@pytest.mark.parametrize('environment,override,expected', [(None, '', 'medium'), ('high', '', 'medium'),
+                                                            ('high', 'low', 'low'), ('high', 'invalid', 'high')])
+def test_new_thread_resolves_configured_effort(tmp_path, monkeypatch, environment, override, expected):
+    monkeypatch.setenv('REPOLORE_REASONING_EFFORT', override)
     import openai_codex
     import openai_codex.client
     events = []
@@ -185,6 +245,6 @@ def test_new_thread_uses_environment_default_without_extra_probe(tmp_path, monke
     try:
         backend.run('chat', 'default', NS(revision='commit', send_limit=120000), model='a')
         assert events == ['thread/start', expected]
-        assert backend.reasoning_effort is None and backend.thread.id == 'fresh'
+        assert backend.reasoning_effort == expected and backend.thread.id == 'fresh'
     finally:
         backend.close()

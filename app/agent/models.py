@@ -19,6 +19,12 @@ def read_models(client):
             return models
 
 
+def effective_effort(model, configured, thread_default=None):
+    if configured and configured in model.get('supported_reasoning_efforts', []):
+        return configured
+    return thread_default or model.get('default_reasoning_effort')
+
+
 def validate_effort(effort, model, catalog):
     if effort is None:
         return

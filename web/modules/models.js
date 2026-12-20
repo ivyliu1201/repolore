@@ -3,14 +3,23 @@ import { $, textElement } from './dom.js';
 export const effortLabel = value => ({ none: '無', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '極高' }[value] || value || '預設');
 export const modelSelection = state => ({ model: state.model || null, reasoning_effort: state.reasoningEffort || null });
 
+export function selectionLabel(value, model) {
+  const effective = model?.effective_reasoning_effort;
+  return !value && effective ? '預設（' + effortLabel(effective) + '）' : effortLabel(value);
+}
+
 export function createModels({ state, api }) {
   const control = $('#modelControl'), trigger = $('#modelSelect'), menu = $('#modelMenu');
   const models = $('#modelOptions'), efforts = $('#effortOptions');
   let catalog = [], configuredDefault = null, pendingModel = null;
 
+  function selectedModel(id) {
+    return catalog.find(item => item.id === (id || configuredDefault)) || (!id ? catalog.find(item => item.default) : null);
+  }
   function displaySelection() {
-    const model = catalog.find(item => item.id === state.model);
-    trigger.textContent = (model?.name || state.model || 'Codex 預設') + ' · ' + effortLabel(state.reasoningEffort) + ' ▾';
+    const model = selectedModel(state.model);
+    const name = state.model ? model?.name || state.model : 'Codex 預設';
+    trigger.textContent = name + ' · ' + selectionLabel(state.reasoningEffort, model) + ' ▾';
     trigger.title = trigger.textContent + '；變更從下一次請求生效';
   }
   function closeMenu(focus = false) {
@@ -32,16 +41,17 @@ export function createModels({ state, api }) {
   }
   function showEfforts(id) {
     pendingModel = id;
-    const model = catalog.find(item => item.id === (id || configuredDefault)) || (!id ? catalog.find(item => item.default) : null);
+    const model = selectedModel(id);
     $('#effortHeading').textContent = (model?.name || id || 'Codex 預設') + ' · 推理程度';
     efforts.replaceChildren();
     const values = [null, ...new Set((model?.supported_reasoning_efforts || []).filter(value => typeof value === 'string' && value))];
     for (const value of values) {
       const selected = id === (state.model || '') && value === (state.reasoningEffort || null);
-      const button = textElement('button', effortLabel(value) + (selected ? ' ✓' : ''), 'model-option');
+      const label = selectionLabel(value, model);
+      const button = textElement('button', label + (selected ? ' ✓' : ''), 'model-option');
       button.type = 'button'; button.dataset.effort = value || '';
       button.setAttribute('role', 'menuitemradio'); button.setAttribute('aria-checked', String(selected));
-      button.setAttribute('aria-label', effortLabel(value));
+      button.setAttribute('aria-label', label);
       button.addEventListener('click', () => {
         state.model = id || null; state.reasoningEffort = value;
         displaySelection(); closeMenu(true);

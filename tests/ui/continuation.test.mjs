@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { canContinueAnswer } from '../../web/modules/chat.js';
-import { mapCoverage, sentSummary } from '../../web/modules/formatting.js';
+import { mapCoverage, sentSummary, tokenUsage } from '../../web/modules/formatting.js';
+import { selectionLabel } from '../../web/modules/models.js';
+
+test('default effort follows the server and token usage is optional', () => {
+  const model = { effective_reasoning_effort: 'medium' };
+  assert.equal(selectionLabel(null, model), '預設（中）');
+  assert.equal(selectionLabel('high', model), '高');
+  assert.equal(selectionLabel(null, {}), '預設');
+  assert.equal(tokenUsage(null), '');
+  assert.equal(tokenUsage(undefined), '');
+  assert.equal(tokenUsage({ input: 12000, cached_input: 0, output: 401 }), '用量：輸入 12,000（快取 0）· 輸出 401 tokens');
+});
 
 test('map coverage counts each feature once per side and only offers missing sides with entries', () => {
   const entries = { 前端: ['App.vue'], 後端: ['api.py'] };

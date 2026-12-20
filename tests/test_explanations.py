@@ -26,6 +26,7 @@ def test_backend_keeps_single_schema(tmp_path):
             calls.append(options)
             return sdk_turn('{"answers": []}')
     backend = CodexBackend(tmp_path)
+    backend.catalog = [{'id': 'batch-model', 'supported_reasoning_efforts': ['low']}]
     backend.client = NS(close=lambda: None)
     backend.thread = Thread()
     backend.model = 'batch-model'

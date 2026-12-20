@@ -40,6 +40,10 @@ class Limited(Backend):
             assert tools.carried
         if len(self.calls) == 1:
             tools.read_source('service.py')
+            if mode == 'overview':
+                # Exhaust the total budget without exceeding either side's share.
+                tools.read_source('service.py')
+                tools.read_source('service.py')
             with pytest.raises(SendLimitReached):
                 tools.read_source(FRONT)
             answer.update(unread=[dict(path=FRONT, reason='確認操作')], risks=['缺少前端'],
@@ -52,7 +56,7 @@ class Limited(Backend):
             assert self.data['unread'] == []
             assert dict(commit=tools.revision, **VIEW) in self.data['carried']
         else:
-            assert tools.read_source(FRONT)['remaining_chars'] == 0
+            assert tools.read_source(FRONT)['remaining_chars'] == (50 if mode == 'overview' else 0)
         self.started.set()
         if self.failure == 'stop':
             assert self.stopped.wait(5)
@@ -80,7 +84,7 @@ def auto_workspace(repository, monkeypatch):
     write('service.py', 'x = 1\ny = 2\n')
     write(FRONT, '\n'.join(VUE_LINES) + '\n')
     commit()
-    monkeypatch.setattr('app.agent.session.resolve_send_limit', lambda mode: VIEW_CHARS)
+    monkeypatch.setattr('app.agent.session.resolve_send_limit', lambda mode: VIEW_CHARS + (50 if mode == 'overview' else 0))
     backend = Limited()
     with closing(Workspace(factory=lambda root: WebProject(root, database, backend))) as workspace:
         workspace.open_project(repo)
@@ -118,7 +122,7 @@ def test_continue_after_restart_uses_only_this_messages_receipts(repository, wor
     assert second['claims'][0]['evidence'] == [SOURCE, VIEW]
     assert second['sent'] == dict(items=[dict(kind='read', **SOURCE), dict(kind='read', **VIEW)],
                                   chars=first['sent']['chars'] + VIEW_CHARS,
-                                  rounds=2, limit_reached=limited)
+                                  rounds=2, limit_reached=limited, tokens=None)
     message, = workspace.worker.conversation()['messages']
     assert message['id'] == result['message_id'] == 'batch' and message['answer'] == second
     with Storage(database) as store:
@@ -205,7 +209,7 @@ def test_failure_preserves_result_and_partial_disclosures(workspace, failure, is
             assert workspace.execute(dict(action='stop'))['stopped']
         with pytest.raises(ModelStopped if failure == 'stop' else RuntimeError):
             work.result()
-    assert project.read_disclosures({})['disclosures']['total'] == 2
+    assert project.read_disclosures({})['disclosures']['total'] == (4 if is_map else 2)
     if is_map:
         assert project.overview_path.read_bytes() == original
         assert project.overview == first['project']['overview']
@@ -223,6 +227,7 @@ def test_continue_map_only_merges_new_evidence(workspace):
     result = workspace.execute(MAP)['project']
     second = result['overview']
     assert workspace.worker.session.backend.data['targets'] == [FRONT]
+    assert workspace.worker.session.backend.data['reading_outline']['前端'][0]['path'] == FRONT
     assert [item['name'] for item in second['features']] == ['批次新增', '查詢', '匯出']
     feature, other, added = second['features']
     assert other == first['features'][1]
@@ -254,6 +259,7 @@ def test_sdk_only_allows_carried_ranges_for_continuations(tmp_path):
 
     with closing(CodexBackend(tmp_path)) as backend:
         backend.model = 'synthetic'
+        backend.catalog = [{'id': 'synthetic', 'supported_reasoning_efforts': ['medium']}]
         backend.client = SimpleNamespace(close=lambda: None)
         backend.thread = SimpleNamespace(id='same', turn=run)
         backend.revision = 'commit'
@@ -336,7 +342,20 @@ def test_targets_skip_covered_hints_and_keep_unread_first(workspace, monkeypatch
     assert workspace.worker.session.backend.data['targets'] == [FRONT, *paths[:19]]
 
 
-def test_sdk_repair_and_automatic_round_share_thread_but_manual_retry_starts_new(auto_workspace, sdk_backend):
+def test_sdk_repair_and_automatic_round_share_thread_but_manual_retry_starts_new(auto_workspace, sdk_backend, monkeypatch):
+    from app.agent import codex_backend
+    from app.agent.disclosure import read_receipts
+    from openai_codex.generated.v2_all import ThreadTokenUsage
+    run = codex_backend._run_turn
+    counts = dict(input_tokens=20, cached_input_tokens=7, output_tokens=8, reasoning_output_tokens=2, total_tokens=28)
+
+    def with_usage(thread, prompt, **options):
+        result = run(thread, prompt, **options)
+        turns = sum(t == thread.id for t, _ in sdk_backend.turns)
+        result.usage = ThreadTokenUsage(last=counts, total={k: v * turns for k, v in counts.items()})
+        return result
+
+    monkeypatch.setattr(codex_backend, '_run_turn', with_usage)
     project = auto_workspace.worker
     limited = project.session.backend
     project.session.backend = sdk_backend
@@ -354,8 +373,12 @@ def test_sdk_repair_and_automatic_round_share_thread_but_manual_retry_starts_new
     assert answer['sent']['rounds'] == 2
     assert 'missing.py' in sdk_backend.turns[1][1]
     assert [thread for thread, _ in sdk_backend.turns] == ['thread-1'] * 3
+    assert answer['sent']['tokens'] == dict(input=60, cached_input=21, output=24, reasoning=6, total=84)
+    records = read_receipts(project.session.timings.path)
+    assert [r['tokens']['total'] for r in records if r['stage'] == 'model'] == [28, 28, 28]
     limited.failure = None
-    assert auto_workspace.execute(MORE)['answer']['sent']['rounds'] == 3
+    manual = auto_workspace.execute(MORE)['answer']['sent']
+    assert manual['rounds'] == 3 and manual['tokens']['total'] == 112
     assert sdk_backend.turns[-1][0] == 'thread-2'
 
 
@@ -410,7 +433,7 @@ def test_incomplete_auto_round_preserves_first_and_can_retry(auto_workspace, is_
         assert message['status'] == 'complete' and first == result['answer']
     assert first['summary'] == 'Batch status returns ready.'
     assert first['sent']['incomplete_round'] == 2
-    assert project.read_disclosures({})['disclosures']['total'] == 2
+    assert project.read_disclosures({})['disclosures']['total'] == (4 if is_map else 2)
     backend.failure = None
     retry = workspace.execute(MAP if is_map else MORE)
     answer = retry['project']['overview'] if is_map else retry['answer']

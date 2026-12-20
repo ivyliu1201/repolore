@@ -12,7 +12,7 @@ from app.storage import Storage
 from app.source_tools import SourceTools
 from app.settings import resolve_auto_rounds, resolve_model, resolve_send_limit
 from .codex_backend import CodexBackend, CodexFailure, ModelStopped
-from .disclosure import disclosure_rows, merge_sent, read_receipts, sent_items, sent_usage
+from .disclosure import disclosure_rows, merge_sent, read_receipts, sent_items, sent_usage, sum_tokens
 from .history import HISTORY_LIMIT, conversation_digest
 from .validation import CandidateValidationError, validate_answer, reading_context
 from .schema import ANSWER_SCHEMA
@@ -110,12 +110,12 @@ class AgentSession:
 
     def ask(self, mode, question, revision=None, model=None, reasoning_effort=None,
             progress=None, knowledge=None, check_overview=None, *, reference=None, carried=None,
-            defer_map=False, original_question=None, conversation_id=None, context_prefix=''):
+            defer_map=False, original_question=None, conversation_id=None, context_prefix='', sides=None):
         options = dict(model=model, reasoning_effort=reasoning_effort, progress=progress, reference=reference)
         rounds = resolve_auto_rounds() if mode == 'chat' and carried is None else 1
         result = self._ask_round(mode, question, revision, knowledge=knowledge, check_overview=check_overview,
                                  carried=carried, defer_map=defer_map, conversation_id=conversation_id,
-                                 context_prefix=context_prefix, **options)
+                                 context_prefix=context_prefix, sides=sides, **options)
         for number in range(2, rounds + 1):
             if not result['sent']['limit_reached'] or not result['unread']:
                 break
@@ -135,7 +135,7 @@ class AgentSession:
 
     def _ask_round(self, mode, question, revision, *, model, reasoning_effort, progress, reference,
                    knowledge=None, check_overview=None, carried=None, defer_map=False,
-                   conversation_id=None, context_prefix='', automatic=False):
+                   conversation_id=None, context_prefix='', automatic=False, sides=None):
         if mode not in {"overview", "explain", "chat"}:
             raise ValueError("Unknown question mode")
         root = str(self.repository.root)
@@ -159,7 +159,8 @@ class AgentSession:
             with Storage(self.database) as store:
                 store.save(requested)
         log = Path(self._temporary.name) / f"{revision}-{policy.fingerprint}.jsonl"
-        tools = SourceTools(self.repository.root, self.database, revision, log, send_limit=resolve_send_limit(mode=mode))
+        tools = SourceTools(self.repository.root, self.database, revision, log, send_limit=resolve_send_limit(mode=mode),
+                            sides=sides if mode == 'overview' else None)
         request = context_prefix + question
         if mode == 'chat' and knowledge and knowledge.get('commit') == revision:
             # Saved prose helps locate relevant evidence; it never creates read
@@ -177,8 +178,10 @@ class AgentSession:
             # Resolve the concrete SDK model in the backend when using its default.
             options['reasoning_effort'] = reasoning_effort
         offset = None
+        tokens = None
 
         def run_model(prompt, *, repair=False):
+            nonlocal tokens
             with self.timings.measure('model', mode=mode, commit=revision, model=model,
                                       reasoning_effort=reasoning_effort, tokens=None) as timing:
                 if repair:
@@ -196,6 +199,8 @@ class AgentSession:
                     timing['error_type'] = error.error_type if isinstance(error, CodexFailure) else type(error).__name__
                     raise
                 finally:
+                    timing.update(reasoning_effort=self.reasoning_effort, tokens=getattr(backend, 'tokens', None))
+                    tokens = sum_tokens(tokens, timing['tokens'])
                     # Both runs use the same offset. Log errors are handled when saving disclosures.
                     with suppress(OSError, ValueError):
                         timing.update(sent_usage(read_receipts(log, offset)))
@@ -259,7 +264,7 @@ class AgentSession:
                 # Preserve the original model or validation failure during unwinding.
                 if result is not None:
                     raise
-        result['sent'] = sent_items(receipts)
+        result['sent'] = dict(sent_items(receipts), tokens=tokens)
         if not result['sent']['limit_reached']:
             result['unread'] = []
         return result

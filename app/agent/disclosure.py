@@ -66,8 +66,15 @@ def sent_items(receipts):
     return {'items': items, **sent_usage(receipts)}
 
 
+def sum_tokens(previous, current):
+    if not previous or not current:
+        return current or previous
+    return {key: previous[key] + current[key] for key in current}
+
+
 def merge_sent(previous, current):
     return {**current, 'items': previous['items'] + current['items'],
+            'tokens': sum_tokens(previous.get('tokens'), current.get('tokens')),
             'chars': previous['chars'] + current['chars'], 'rounds': previous.get('rounds', 1) + 1}
 
 

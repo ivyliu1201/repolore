@@ -37,6 +37,10 @@ def test_engineering_prompts_and_change_planning():
     for removed in ('日常用語', '剛接觸專案', '不用 API、Worker', '避免以 Worker', '白話提醒', 'analyze'):
         assert removed not in prompts
     system = load_prompt('system')
+    assert len(system) <= 12000
+    for rule in ('唯讀', '不執行', 'read_source', 'reading_outline', 'carried', 'commit:', 'description 不附來源限制句',
+                 'risks 不寫', '不接受', '不改檔', '最多 10', '最多 80'):
+        assert rule in system
     for required in ('接手專案的工程師', '流程／', '技術細節／', '技術棧／', '生效條件／',
                      'Verified：來源直接支持的程式事實', 'Inferred：', 'Unresolved：證據不足',
                      '**這個方法是什麼**', '**資料輸入**', '**資料輸出**', '**處理流程**',
@@ -68,7 +72,7 @@ def test_sent_includes_repair_but_not_previous_question(repository):
     assert first['sent']['items'] == [read, dict(kind='search', path='service.py', line=2),
                                       dict(kind='metadata', tool='index_status', calls=1, results=1), read]
     source = "1: def batch_status():\n2:     return 'ready'"
-    assert second['sent'] == {'items': [read], 'chars': len(source), 'limit_reached': False}
+    assert second['sent'] == {'items': [read], 'chars': len(source), 'limit_reached': False, 'tokens': None}
     with Storage(database) as store:
         rows = store.connection.execute('SELECT reference, kind FROM disclosures ORDER BY id')
         assert [tuple(row) for row in rows] == [
@@ -534,6 +538,7 @@ def test_sdk_disables_inherited_mcp_servers_before_model_turn(repository, monkey
     monkeypatch.setattr(openai_codex.client, "CodexClient", Client)
     monkeypatch.setattr(openai_codex, "Thread", Thread)
     backend = CodexBackend(tmp_path)
+    backend.catalog = [{'id': 'synthetic-a', 'supported_reasoning_efforts': ['medium']}]
     source = SourceTools(repo, database, sha, tmp_path / "evidence.jsonl")
     try:
         backend.run("overview", "Introduce", source)

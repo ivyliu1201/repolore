@@ -3,8 +3,8 @@ from contextlib import closing
 import json
 from pathlib import Path
 import threading
-from app.settings import env, resolve_model
-from .models import list_models, validate_effort
+from app.settings import env, resolve_model, resolve_reasoning_effort
+from .models import effective_effort, list_models, read_models, validate_effort
 from .schema import ANSWER_SCHEMA
 from .prompt_loader import INSTRUCTIONS
 from .runtime_policy import ENABLED_TOOLS, runtime_config, toml_value, validate_thread
@@ -85,6 +85,11 @@ class ModelStopped(RuntimeError):
         super().__init__('已停止，可重試')
 
 
+def _token_counts(usage):
+    return dict(input=usage.input_tokens, cached_input=usage.cached_input_tokens,
+                output=usage.output_tokens, reasoning=usage.reasoning_output_tokens, total=usage.total_tokens)
+
+
 class CodexBackend:
     def __init__(self, cwd):
         self.cwd = str(Path(cwd).resolve())
@@ -96,6 +101,9 @@ class CodexBackend:
         self.model = None
         self.reasoning_effort = None
         self.default_effort = None
+        self.tokens = None
+        self._thread_tokens = {}
+        self._reserve_sides = False
         self.catalog = None
         self.on_model = None
         self.stopped = threading.Event()
@@ -111,7 +119,7 @@ class CodexBackend:
 
     def list_models(self):
         if self.catalog is None:
-            self.catalog = list_models(self.cwd)
+            self.catalog = read_models(self.client) if self.client else list_models(self.cwd)
         return self.catalog
 
     def continue_turn(self, mode, question, tools, *, repair=False, **options):
@@ -119,8 +127,12 @@ class CodexBackend:
             options['timeout_seconds'] = 90
         return self.run(mode, question, tools, reuse_thread=True, **options)
 
-    def run(self, mode, question, tools, model=None, reasoning_effort=None, timeout_seconds=180, *, reuse_thread=False):
+    def run(self, mode, question, tools, model=None, reasoning_effort=None, timeout_seconds=None, *, reuse_thread=False):
         from openai_codex.errors import CodexError, TransportClosedError
+        self.tokens = None
+        self.reasoning_effort = None
+        if timeout_seconds is None:
+            timeout_seconds = 300 if mode == 'overview' else 180
         expired = threading.Event()
 
         def timeout():
@@ -207,6 +219,7 @@ class CodexBackend:
                 if self.client is not client:
                     raise TransportClosedError()
                 self.thread = Thread(client, started.thread.id)
+                self._thread_tokens = {}
                 self.model = started.model
                 self.default_effort = getattr(started, 'reasoning_effort', None)
             return
@@ -218,19 +231,28 @@ class CodexBackend:
             validate_effort(reasoning_effort, model, self.list_models())
         # The stdio MCP process holds a snapshot in memory across turns.
         fingerprint = getattr(tools, 'snapshot', {}).get('exclusion_fingerprint')
+        reserve_sides = bool(getattr(tools, 'sides', None))
         if (self.revision != tools.revision or self.exclusion_fingerprint != fingerprint
-                or model and model != self.model):
+                or reserve_sides != self._reserve_sides or model and model != self.model):
             self.close()
         if self.client is None or self.thread is None or (mode == 'chat' and not reuse_thread):
             try:
                 self._start_thread(tools, model)
                 self.revision = tools.revision
                 self.exclusion_fingerprint = fingerprint
+                self._reserve_sides = reserve_sides
             except Exception:
                 self.close()
                 raise
         if reasoning_effort is not None:
             validate_effort(reasoning_effort, self.model, self.list_models())
+        else:
+            configured = resolve_reasoning_effort()
+            if configured:
+                selected = next((item for item in self.list_models() if item['id'] == self.model), {})
+                reasoning_effort = effective_effort(selected, configured, self.default_effort)
+            else:
+                reasoning_effort = self.default_effort
         self.reasoning_effort = reasoning_effort
         instruction = "Use only this commit. Verify every citation using read_source."
         if mode == 'chat' and getattr(tools, 'carried', None):
@@ -246,7 +268,13 @@ class CodexBackend:
             self.on_model(model or self.model)
         self._check_stop()
         result = _run_turn(self.thread, prompt, output_schema=ANSWER_SCHEMA, model=model or self.model,
-                           effort=reasoning_effort if reasoning_effort is not None else self.default_effort)
+                           effort=reasoning_effort)
+        # total spans the thread, including intermediate tool calls. Count only this turn.
+        usage = getattr(result, 'usage', None)
+        if usage is not None:
+            total = _token_counts(usage.total)
+            self.tokens = {key: value - self._thread_tokens.get(key, 0) for key, value in total.items()}
+            self._thread_tokens = total
         _check_turn(result)
         for item in result.items:
             event = item.root if hasattr(item, "root") else item
@@ -266,6 +294,7 @@ class CodexBackend:
 
     def reset(self):
         self.close()
+        self.tokens = None
         self.revision = None
         self.exclusion_fingerprint = None
         self.model = None

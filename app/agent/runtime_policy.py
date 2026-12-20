@@ -52,7 +52,7 @@ def runtime_config(tools):
             "command": sys.executable,
             "args": ["-m", "app.tools", str(tools.repository.root), str(Path(tools.database).resolve()),
                      tools.revision, "--evidence-log", str(tools.evidence_log),
-                     "--send-limit", str(tools.send_limit)],
+                     "--send-limit", str(tools.send_limit), *(["--reserve-sides"] if tools.sides else [])],
             "cwd": str(Path(__file__).resolve().parents[2]),
             "required": True, "startup_timeout_sec": 30,
             "enabled_tools": list(ENABLED_TOOLS),

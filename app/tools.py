@@ -2,7 +2,8 @@
 import argparse
 
 from app.settings import DEFAULT_SEND_LIMIT
-from app.source_tools import SendLimitReached, SourceTools
+from app.layers import local_layers, reading_sides
+from app.source_tools import SendLimitReached, SideReserved, SourceTools
 
 
 def create_server(source):
@@ -15,7 +16,7 @@ def create_server(source):
     def content_call(operation, *args, **kwargs):
         try:
             return operation(*args, **kwargs)
-        except SendLimitReached as error:
+        except (SendLimitReached, SideReserved) as error:
             raise ToolError(str(error)) from error
 
     @server.tool(annotations=annotations)
@@ -68,9 +69,12 @@ def main(argv=None):
     parser.add_argument("revision")
     parser.add_argument("--evidence-log")
     parser.add_argument("--send-limit", type=int, default=DEFAULT_SEND_LIMIT)
+    parser.add_argument("--reserve-sides", action="store_true")
     args = parser.parse_args(argv)
-    create_server(SourceTools(args.repository, args.database, args.revision, args.evidence_log,
-                              send_limit=args.send_limit)).run()
+    source = SourceTools(args.repository, args.database, args.revision, args.evidence_log, send_limit=args.send_limit)
+    if args.reserve_sides:
+        source.sides = reading_sides(local_layers(source.snapshot))
+    create_server(source).run()
 
 
 

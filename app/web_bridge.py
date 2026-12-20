@@ -13,7 +13,7 @@ import uuid
 from copy import deepcopy
 from time import monotonic
 from app.build_info import ROOT, source_fingerprint
-from app.settings import resolve_auto_rounds, resolve_model
+from app.settings import resolve_auto_rounds, resolve_model, resolve_reasoning_effort
 
 
 CREATE_FLAGS = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
@@ -112,13 +112,16 @@ class WorkerProcess:
         with self.lock:
             if not self.is_alive():
                 raise RuntimeError('分析程序已停止，請重新選取專案')
-            cached = type(self)._model_catalog
-            if request['action'] == 'models' and cached and cached[0] == resolve_model() and monotonic() - cached[1] < 300:
-                return deepcopy(cached[2])
+            if request['action'] == 'models':
+                cached = type(self)._model_catalog
+                defaults = (resolve_model(), resolve_reasoning_effort())
+                if cached and cached[0] == defaults and monotonic() - cached[1] < 300:
+                    return deepcopy(cached[2])
             try:
                 multiple = request['action'] in ('ask', 'map') and not request.get('continue')
                 rounds = resolve_auto_rounds() if multiple else 1
-                result = self.request(request, timeout=300 * rounds)
+                # Allow one repair (90s) and worker overhead (30s) per round.
+                result = self.request(request, timeout=(420 if request['action'] == 'map' else 300) * rounds)
             except EOFError:
                 raise RuntimeError(self.start_error) from None
             except (OSError, queue.Empty):
@@ -127,7 +130,7 @@ class WorkerProcess:
             if result.get('invalid_request'):
                 raise ValueError(result['error'])
             if request['action'] == 'models' and result.get('ok') is not False:
-                type(self)._model_catalog = (resolve_model(), monotonic(), deepcopy(result))
+                type(self)._model_catalog = (defaults, monotonic(), deepcopy(result))
             return result
 
     def is_alive(self):
@@ -168,8 +171,10 @@ class DockerProject(WorkerProcess):
         self.volume = volume or 'repolore-web-' + digest
         self.name = 'repolore-web-session-' + uuid.uuid4().hex[:12]
         model = resolve_model()
+        effort = resolve_reasoning_effort()
         command = ['docker', 'run', '--rm', '-i', '--name', self.name, '--read-only', '--tmpfs', '/tmp',
                    *(['--env', 'REPOLORE_MODEL=' + model] if model else []),
+                   *(['--env', 'REPOLORE_REASONING_EFFORT=' + effort] if effort else []),
                    '--mount', mount('type=bind', f'source={self.root}', 'target=/repository', 'readonly'),
                    '--mount', mount('type=volume', f'source={self.volume}', 'target=/data'),
                    '--mount', 'type=volume,source=repolore-codex,target=/home/agent/.codex',

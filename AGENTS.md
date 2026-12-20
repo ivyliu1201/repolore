@@ -41,6 +41,6 @@
 - 啟動 RepoLore 桌面版或 CLI → `app/`、`app/workspace/` → 依環境設定選擇資料目錄，使用預設路徑時在啟動階段搬移舊資料。
 - 貼上 Windows 安裝指令 → `.github/workflows/` 發布的 `install.ps1`、`packaging/windows/`、`app/` → 檢查 Codex CLI，核對並安裝同版 ZIP 或重用已安裝版本，啟動桌面版。
 - 開啟專案與本機探索 → `app/workspace/`、`app/`、`web/modules/` → 依 commit 索引框架訊號與套件清單的執行端，合併同 blob 的分層標記並提供來源閱讀。
-- 建立或補讀地圖、產生節點說明 → `web/`、`app/workspace/`、`app/agent/`、`app/` → 隔離問答脈絡，依收據續讀地圖、顯示進度並發布結果。
+- 建立或補讀地圖、產生節點說明 → `web/`、`app/workspace/`、`app/agent/`、`app/` → 隔離問答脈絡，建圖與補讀依本機骨架定位、保留前後端讀取額度，依收據續讀並發布結果與用量。
 - 網頁或 CLI 提問、網頁繼續查證 → `web/` 或 `app/main.py`、`app/workspace/`、`app/agent/`、`app/storage.py` → 追問依 SQLite 摘要開新 thread，同題自動續讀及修正共用 thread，驗證後保存回答與各輪送出紀錄。
 - 查看隱私與調整排除 → `web/modules/`、`app/workspace/` → 專案紀錄與排除設定。

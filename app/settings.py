@@ -5,8 +5,8 @@ import tomllib
 
 
 CONFIG_PATH = Path(__file__).resolve().parent / 'config/agent.toml'
-DEFAULT_SEND_LIMIT = 120000
-DEFAULT_MAP_LIMIT = 200000
+DEFAULT_SEND_LIMIT = 60000
+DEFAULT_MAP_LIMIT = 120000
 
 
 def env(name, default=None):
@@ -46,9 +46,15 @@ def resolve_auto_rounds(config_path=CONFIG_PATH):
     return _positive_integer(config_path, 'auto_rounds', 2)
 
 
-def _positive_integer(config_path, key, default):
+def _setting(config_path, key, default):
+    if not Path(config_path).exists():
+        return default
     with Path(config_path).open('rb') as stream:
-        value = tomllib.load(stream).get('agent', {}).get(key, default)
+        return tomllib.load(stream).get('agent', {}).get(key, default)
+
+
+def _positive_integer(config_path, key, default):
+    value = _setting(config_path, key, default)
     if type(value) is not int or value <= 0:
         raise ValueError(f'agent.{key} 必須是正整數')
     return value
@@ -62,8 +68,14 @@ def resolve_model(selected=None, *, config_path=CONFIG_PATH):
     environment = env('MODEL', '').strip()
     if environment:
         return environment
-    with Path(config_path).open('rb') as stream:
-        configured = tomllib.load(stream).get('agent', {}).get('model', '')
+    configured = _setting(config_path, 'model', '')
     if not isinstance(configured, str):
         raise ValueError('agent.model 必須是文字')
+    return configured.strip() or None
+
+
+def resolve_reasoning_effort(config_path=CONFIG_PATH):
+    configured = env('REASONING_EFFORT', '').strip() or _setting(config_path, 'reasoning_effort', 'medium')
+    if not isinstance(configured, str):
+        raise ValueError('agent.reasoning_effort 必須是文字')
     return configured.strip() or None
