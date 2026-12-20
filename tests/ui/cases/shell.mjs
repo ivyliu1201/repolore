@@ -141,6 +141,93 @@ function layered(project, side = '後端') {
   return project;
 }
 
+async function checkGraphWidth(page, panelWidth, scrolls = false) {
+  await expect(page.locator('#detailPanel')).toHaveCSS('width', panelWidth + 'px');
+  const dimensions = await page.locator('#detailPanel .graph').evaluate(graph => {
+    const svg = graph.querySelector('svg');
+    const style = getComputedStyle(graph);
+    return {
+      inner: graph.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      width: svg.getBoundingClientRect().width, original: svg.viewBox.baseVal.width,
+      minimum: parseFloat(getComputedStyle(svg).minWidth), overflow: graph.scrollWidth - graph.clientWidth,
+    };
+  });
+  const { inner, width, original, minimum, overflow } = dimensions;
+  expect(minimum).toBeCloseTo(original * 0.6, 1);
+  expect(inner < minimum).toBe(scrolls);
+  expect(Math.abs(width - Math.max(inner, minimum))).toBeLessThanOrEqual(2);
+  expect(overflow > 1).toBe(scrolls);
+  return original;
+}
+
+test('T34 frontend selection, responsive flow and keyboard return', async ({ page }, info) => {
+  const project = layered(await indexedProject(page));
+  const feature = project.nodes.find(n => n.name === 'Batch status');
+  const [entry, client, ...others] = Array.from({ length: 5 }, (_, i) => project.nodes.find(n => n.name === 'process_' + i));
+  const api = project.nodes.find(n => n.name === 'batch_status');
+  const spec = project.nodes.find(n => n.name === 'process_5');
+  project.edges = [entry, client, ...others, api, spec].map(node => ({ type: 'IMPLEMENTS', source: node.id, target: feature.id }));
+  project.layers[entry.path] = { side: '前端', layer: '入口' };
+  for (const node of [client, ...others]) {
+    project.layers[node.path].side = '前端';
+    project.edges.push({ type: 'CALLS', source: entry.id, target: node.id, status: 'Verified', path: entry.path, line: 1 });
+  }
+  api.type = 'API';
+  spec.type = 'Test';
+  project.edges.push({ type: 'CALLS', source: client.id, target: api.id, status: 'Verified', path: client.path, line: 1 },
+    { type: 'TESTS', source: spec.id, target: api.id });
+  await start(page, project);
+  await page.locator('.matrix [data-column="前端"] .sym').filter({ hasText: entry.name }).click();
+  const graph = page.locator('#featureFlow .graph');
+  const block = node => graph.getByRole('button', { name: node.name, exact: true });
+  const reset = page.getByRole('button', { name: '顯示完整流程' });
+  await expect(reset).toBeVisible();
+  await expect(block(entry)).toHaveAttribute('aria-pressed', 'true');
+  await expect(graph.locator('.nd')).toHaveCount(5);
+  await expect(block(api)).toHaveCount(0);
+  await expect(graph.locator('.section')).toHaveCount(0);
+  await expect(page.locator('.selection-card pre')).toContainText(entry.name);
+  const original = await checkGraphWidth(page, 520);
+  expect(original).toBeGreaterThan(520);
+  const panel = page.locator('#detailPanel');
+  await panel.screenshot({ path: info.outputPath('focused-520.png') });
+  const handle = page.getByRole('separator', { name: '調整詳情寬度' });
+  const { x, y } = await handle.boundingBox();
+  await page.mouse.move(x + 2, y + 40);
+  await page.mouse.down();
+  await page.mouse.move(page.viewportSize().width - 900, y + 40);
+  expect(await checkGraphWidth(page, 900)).toBe(original);
+  await panel.screenshot({ path: info.outputPath('focused-900.png') });
+  await page.mouse.move(page.viewportSize().width - 420, y + 40);
+  expect(await checkGraphWidth(page, 420, true)).toBe(original);
+  await page.mouse.move(page.viewportSize().width - 520, y + 40);
+  await page.mouse.up();
+  await reset.click();
+  await expect(reset).toBeHidden();
+  await expect(graph.locator('.section')).toHaveText(['前端', '後端']);
+  await expect(graph.locator('.nd')).toHaveCount(7);
+  await expect(block(entry)).toBeFocused();
+  await checkGraphWidth(page, 520);
+  await page.keyboard.press('Enter');
+  await expect(block(entry)).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(block(client)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(block(client)).toBeFocused();
+  await expect(graph.locator('.nd')).toHaveCount(3);
+  await expect(graph.locator('.section')).toHaveText(['前端', '後端']);
+  await block(api).press('Enter');
+  await expect(block(api)).toHaveAttribute('aria-pressed', 'true');
+  await expect(block(spec)).toBeVisible();
+  await expect(graph.locator('.ln.test')).toHaveCSS('stroke-dasharray', '3px, 3px');
+  await page.keyboard.press('Escape');
+  await expect(block(api)).toBeFocused();
+  await expect(graph.locator('.nd')).toHaveCount(7);
+  await expect(reset).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+});
+
 test('T18 backend layers and verified count', async ({ page }, info) => {
   const project = layered(await indexedProject(page));
   await start(page, project);
@@ -225,6 +312,15 @@ test('T18 fourteen symbols stay separate and fifteen merge by file', async ({ pa
   await expect(page.locator('.graph .ln')).toHaveCount(1);
   await page.locator('.nd[aria-label="service.py"]').click();
   await expect(page.locator('.selection-card h4').first()).toHaveText('service.py');
+  await expect(page.locator('.nd[aria-label="service.py"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.graph .ln')).toHaveCount(1);
+  await page.locator('#closeDetail').click();
+  await page.locator('.matrix .sym[data-node="sample1"]').click();
+  await expect(page.locator('.graph .nd')).toHaveCount(2);
+  await expect(page.locator('.nd[aria-label="run1"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.nd[aria-label="run0"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.nd[aria-label="service.py"]')).toBeFocused();
 });
 
 test('T18 changed files, filtered structure and incremental map update', async ({ page }) => {
@@ -275,7 +371,7 @@ test('T18 pinned full source restores node position and expands additional calle
   const project = await indexedProject(page);
   const target = project.nodes.find(n => n.name === 'caller');
   project.edges = Array.from({ length: 9 }, (_, i) => {
-    const peer = { ...target, id: 'peer' + i, name: 'source' + i };
+    const peer = { ...target, id: 'peer' + i, name: 'uninterruptedidentifierforcaller' + i };
     project.nodes.push(peer);
     return { type: 'CALLS', source: peer.id, target: target.id, path: peer.path, line: 1, status: 'Verified' };
   });
@@ -283,6 +379,7 @@ test('T18 pinned full source restores node position and expands additional calle
   await page.locator('#quickLocate').fill('caller');
   await page.locator('.locate-result').first().click();
   await expect(page.locator('.graph .nd')).toHaveCount(8);
+  expect(await checkGraphWidth(page, 520)).toBeGreaterThan(520);
   await page.locator('.graph [aria-label="+3"]').click();
   await expect(page.locator('.more-peers button')).toHaveCount(3);
   const open = page.locator('#viewSource');
@@ -395,7 +492,7 @@ test('T19 privacy distinguishes empty exclusions', async ({ page }) => {
   await expect(page.getByText('目前沒有被排除的檔案')).toBeVisible();
 });
 
-test('T23 stable feature selection, depth, layers and explicit context', async ({ page }, info) => {
+test('T23 focused feature selection, depth, layers and explicit context', async ({ page }, info) => {
   const project = layered(await indexedProject(page));
   const feature = project.nodes.find(n => n.name === 'Batch status');
   feature.name = '批次新增';
@@ -422,7 +519,7 @@ test('T23 stable feature selection, depth, layers and explicit context', async (
   await expect(first.locator('[data-column="規則"] .sym')).toHaveText(validate.name);
   await expect(page.locator('#mapPage')).not.toContainText('上限');
   const blocks = page.locator('.graph .nd');
-  const position = () => blocks.evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().toJSON()));
+  const visibleIds = () => blocks.evaluateAll(nodes => nodes.map(n => n.dataset.node).sort());
   const block = node => blocks.filter({has:page.locator('title').filter({hasText:node.name})}).first();
   for (const size of [{width:1440,height:900},{width:390,height:844}]) {
     await page.setViewportSize(size);
@@ -437,25 +534,32 @@ test('T23 stable feature selection, depth, layers and explicit context', async (
     await expect(block(validate).locator('.stripe')).toHaveCSS('fill','rgb(128, 82, 164)');
     await expect(page.locator('.graph .section')).toHaveText(['前端','後端']);
     await page.locator('#detailPanel').evaluate(el => Promise.all(el.parentElement.getAnimations().map(a => a.finished)));
-    const before = await position();
+    const before = await visibleIds();
     const order = await Promise.all([endpoint, entry, middle, validate, leaf].map(async n => (await block(n).boundingBox()).y));
     expect(order.slice(1).every((y,i) => y > order[i])).toBe(true);
     await block(middle).press('Enter');
     await expect(page.locator('.selection-card pre')).toContainText('return');
-    expect(await position()).toEqual(before);
+    expect(await visibleIds()).toEqual([entry.id, middle.id, validate.id, outside.id].sort());
+    await expect(page.locator('.graph .ln')).toHaveCount(3);
+    await expect(block(middle)).toBeFocused();
     await expect(block(middle)).toHaveAttribute('aria-pressed','true');
-    for (const peer of [entry, validate]) await expect(block(peer)).toHaveClass(/related/);
-    await expect(block(leaf)).toHaveClass(/dim/);
+    await expect(block(leaf)).toHaveCount(0);
+    await expect(page.locator('.graph .section')).toHaveCount(0);
     await expect(page.locator('.peers .external')).toHaveText(outside.name);
     await capture('selected');
     await page.locator('.peers').last().getByText(validate.name).click();
     await expect(block(validate)).toHaveAttribute('aria-pressed','true');
-    expect(await position()).toEqual(before);
+    expect(await visibleIds()).toEqual([middle.id, validate.id, leaf.id].sort());
+    await expect(page.locator('.graph .ln')).toHaveCount(2);
     await block(validate).click();
+    expect(await visibleIds()).toEqual(before);
+    await expect(block(validate)).toBeFocused();
+    await expect(block(validate)).toHaveAttribute('aria-pressed', 'false');
     await expect(page.locator('.selection-card')).toBeHidden();
     await block(middle).click();
     await page.keyboard.press('Escape');
     await expect(block(middle)).toBeFocused();
+    expect(await visibleIds()).toEqual(before);
     await expect(page.locator('.selection-card')).toBeHidden();
     await page.keyboard.press('Escape');
     await expect(page.locator('#detailPanel')).toBeHidden();
@@ -684,6 +788,9 @@ test('T25b imported test opens its file and appears on the selection card only f
   await expect(linked).toHaveText('test_service.py');
   await linked.click();
   await expect(page.locator('.selection-card h4').first()).toHaveText('test_service.py');
+  await expect(page.locator('#featureFlow .nd')).toHaveCount(1);
+  await page.getByRole('button', { name: '顯示完整流程' }).click();
+  await expect(page.locator('#featureFlow .nd')).toHaveCount(8);
   await page.locator('.graph [aria-label="process_0"]').click();
   await page.locator('.node-more > summary').click();
   await expect(page.locator('.node-more')).toContainText('未找到已連結的測試');

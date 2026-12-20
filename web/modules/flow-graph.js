@@ -4,8 +4,7 @@ import { classify } from './layers.js';
 const relations = new Set(['CALLS', 'HANDLES', 'READS', 'WRITES', 'TESTS']);
 const relationNames = { CALLS: '呼叫', HANDLES: '處理', READS: '讀取', WRITES: '寫入', TESTS: '測試', ANCHOR: '接入位置' };
 
-export function featureFlow(row, project, files) {
-  const grouped = row.implementations.size > 14;
+export function featureFlow(row, project, files, grouped = row.implementations.size > 14) {
   const items = new Map(), ids = new Map(), edges = new Map();
   for (const item of row.implementations.values()) {
     const file = grouped && files.get(item.path);
@@ -22,13 +21,51 @@ export function featureFlow(row, project, files) {
     if (edges.has(key) && edge.type === 'TESTS') continue;
     edges.set(key, { ...edge, source, target });
   }
+  return arrangeFlow([...items.values()], [...edges.values()], grouped);
+}
+
+export function focusFlow(flow, id, peers, project = null) {
+  const edges = flow.edges.filter(edge => edge.source === id || edge.target === id);
+  const related = new Set([id]);
+  const incoming = new Set(), outgoing = new Set();
+  for (const { source, target, type } of edges) {
+    related.add(source === id ? target : source);
+    if (type !== 'CALLS') continue;
+    if (source === id) outgoing.add(target);
+    if (target === id) incoming.add(source);
+  }
+  const items = new Map();
+  for (const { rows } of flow.sections) for (const row of rows.values()) {
+    for (const node of row) if (related.has(node.id)) items.set(node.id, node);
+  }
+
+  // A card can navigate to a caller or test outside the feature.
+  function include(node) {
+    if (!items.has(node.id)) items.set(node.id, project ? classify(node, project) : node);
+  }
+  if (!items.has(id)) {
+    const { self, ...selected } = peers.sections[0].rows.get('此節點')[0];
+    include(selected);
+  }
+  for (const peer of peers.incoming) {
+    include(peer);
+    if (!incoming.has(peer.id)) edges.push({ type: 'CALLS', source: peer.id, target: id });
+  }
+  for (const peer of peers.outgoing) {
+    include(peer);
+    if (!outgoing.has(peer.id) && peer.id !== id) edges.push({ type: 'CALLS', source: id, target: peer.id });
+  }
+  return arrangeFlow([...items.values()], edges, flow.grouped);
+}
+
+function arrangeFlow(items, edges, grouped) {
   const sections = [];
   for (const side of ['前端', '後端', null]) {
-    const members = [...items.values()].filter(item => (item.side || null) === side);
+    const members = items.filter(item => (item.side || null) === side);
     if (!members.length) continue;
-    sections.push({ title: side || '未指定端', rows: depthRows(members, edges.values()) });
+    sections.push({ title: side || '未指定端', rows: depthRows(members, edges) });
   }
-  return { sections, edges: [...edges.values()], grouped };
+  return { sections, edges, grouped };
 }
 
 // HANDLES is stored handler → API. Reading starts at the API.
@@ -256,7 +293,7 @@ export function renderFlow(flow, changed, select) {
 
 function drawFlow({ labels, boxes, height, paths, width, canvasWidth }, changed, select) {
   const canvas = svg('svg', { viewBox: '0 0 ' + (width || canvasWidth) + ' ' + height });
-  if (canvasWidth) canvas.style.minWidth = canvasWidth + 'px';
+  if (canvasWidth) canvas.style.minWidth = canvasWidth * 0.6 + 'px';
   const id = 'arrow-' + ++sequence;
   const marker = svg('marker', { id, markerWidth: 6, markerHeight: 6, refX: 6, refY: 3, orient: 'auto' });
   marker.append(svg('polygon', { points: '0,0 6,3 0,6', fill: '#8998a5' }));
