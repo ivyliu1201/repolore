@@ -55,10 +55,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat > "$RUNNER_TEMP/windows-install.md" <<'END'
-          ```powershell
-          irm https://github.com/ivyliu1201/repolore/releases/latest/download/install.ps1 | iex
-          ```
+          cat > "$RUNNER_TEMP/windows-install.md" <<END
+          \`\`\`powershell
+          irm https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.ps1 | iex
+          \`\`\`
 
           手動安裝：下載 ZIP，依包內 Quickstart.txt 操作。
           END

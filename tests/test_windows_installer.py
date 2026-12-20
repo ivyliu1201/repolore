@@ -42,7 +42,9 @@ def test_release_publishes_readme_installer():
     assert 'artifacts/release/RepoLore-*' in upload
     assert 'gh release create "$GITHUB_REF_NAME" release/*' in workflow
     notes = workflow.split('Publish verified assets')[1]
-    assert notes.split('```powershell')[1].split('```')[0].strip() == command
+    # Release notes name the publishing repository, so forks link to their own assets.
+    template = command.replace('ivyliu1201/repolore', '$GITHUB_REPOSITORY')
+    assert notes.split('\\`\\`\\`powershell')[1].split('\\`\\`\\`')[0].strip() == template
     assert 'Quickstart.txt' in notes and '.install.txt' not in notes
     assert command in [line.strip() for line in readme.splitlines()]
 
