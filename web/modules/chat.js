@@ -9,7 +9,7 @@ export function canContinueAnswer(entry, { chats, project }) {
     && entry.answer.commit === project.commit && entry.answer.commit === project.head;
 }
 
-export function suggestedQuestions(node, name) {
+function suggestedQuestions(node, name) {
   const questions = {
     Feature: ['什麼時候會用到這個功能？請舉一個例子。', '開始前要準備什麼？完成後怎麼知道成功了？', '什麼情況會讓結果不同？有哪些限制要留意？'],
     Symbol: [`修改 ${name} 時，哪些呼叫端與測試需要一併確認？`, `${name} 由誰呼叫，又依賴哪些方法？`, `${name} 在哪些條件下會失敗，呼叫端如何處理？`],

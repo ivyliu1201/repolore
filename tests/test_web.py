@@ -96,7 +96,7 @@ def test_unconfirmed_project_keeps_local_work_and_restores_consent(repository):
         assert local['sending_confirmed_at'] is None
         assert local['request_source_chars'] == resolve_send_limit()
         assert local['map_source_chars'] == resolve_send_limit(mode='overview')
-        history = project.dispatch(dict(action='source', path='service.py', commit=sha, start=1, end=2, history='1'))
+        history = project.read_source(dict(path='service.py', commit=sha, start=1, end=2, history='1'))
         assert history['segments'][0]['commit'] == sha
         assert local['map'] == {'status': 'missing', 'commit': None, 'changed_features': []}
         assert not local['needs_index']
@@ -109,13 +109,13 @@ def test_unconfirmed_project_keeps_local_work_and_restores_consent(repository):
             project.dispatch(dict(action='ask', question='Status?', message_id='blocked'))
         with pytest.raises(SendingNotConfirmed):
             project.dispatch(explain)
-        assert project.dispatch({'action': 'conversation'})['conversation']['messages'] == []
-        assert project.dispatch(dict(action='source', path='service.py', commit=sha))['text'] == (
+        assert project.read_conversation({})['conversation']['messages'] == []
+        assert project.read_source(dict(path='service.py', commit=sha))['text'] == (
             "def batch_status():\n    return 'ready'")
         cached = project.dispatch(dict(action='explanations', commit=sha))['answers']
         assert cached and all('sent' not in item['answer'] for item in cached)
         assert project.dispatch({**explain, 'node': cached[0]['node']})['answer'] == cached[0]['answer']
-        assert project.dispatch({'action': 'disclosures'})['disclosures']['total'] == 0
+        assert project.read_disclosures({})['disclosures']['total'] == 0
         assert backend.calls == []
         confirmed = project.dispatch(dict(action='consent', accepted=True))['project']
         assert confirmed['sending_confirmed'] is True and confirmed['sending_confirmed_at']
@@ -212,7 +212,7 @@ def test_failed_repair_records_both_attempts_and_keeps_messages_independent(repo
         assert project.conversation()['messages'] == messages
         project.dispatch({'action': 'map', 'rebuild': True})
         project.dispatch({'action': 'conversation_new'})
-        assert project.dispatch({'action': 'disclosures'})['disclosures']['total'] == 1
+        assert project.read_disclosures({})['disclosures']['total'] == 1
 
 
 @pytest.mark.parametrize('action', ['ask', 'map', 'rebuild', 'explain'])
@@ -440,10 +440,10 @@ def test_web_index_is_real_and_source_is_pinned(repository):
         assert any(n['type'] == 'Feature' for n in result['project']['nodes'])
         assert result['project']['overview']['summary'] == 'Batch status returns ready.'
         repository[2]('service.py', "def batch_status():\n    return 'not committed'\n")
-        source = project.dispatch({'action': 'source', 'commit': sha, 'path': 'service.py', 'start': 1, 'end': 2})
+        source = project.read_source({'commit': sha, 'path': 'service.py', 'start': 1, 'end': 2})
         assert "'ready'" in source['text'] and 'not committed' not in source['text']
         with pytest.raises(ValueError):
-            project.dispatch({'action': 'source', 'commit': sha, 'path': '../secret', 'start': 1, 'end': 2})
+            project.read_source({'commit': sha, 'path': '../secret', 'start': 1, 'end': 2})
     finally:
         project.close()
 

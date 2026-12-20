@@ -23,8 +23,7 @@ def toml_value(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-
-def runtime_config(tools, cwd):
+def runtime_config(tools):
     """Per-process restrictions; never edit the user's Codex configuration."""
     return {
         "features.shell_tool": False,

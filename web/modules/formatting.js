@@ -16,7 +16,7 @@ export function renderWarnings(container, answer, feature) {
   }
 }
 
-export function renderRisks(container, answer, claims, sectionClass, heading = 'h3') {
+function renderRisks(container, answer, claims, sectionClass, heading = 'h3') {
   const unresolved = claims.filter(claim => claim.status === 'Unresolved').map(claim => claim.text);
   const risks = new Set([...(answer?.risks || []), ...unresolved]);
   if (!risks.size) return;
@@ -68,8 +68,8 @@ export function markdown(container, value, firstLine = 1) {
     }
   }
 }
-export function uniqueEvidence(items) { return [...new Map(items.map(item => [[item.path, item.start, item.end].join(':'), item])).values()]; }
-export function readingClaims(answer) {
+function uniqueEvidence(items) { return [...new Map(items.map(item => [[item.path, item.start, item.end].join(':'), item])).values()]; }
+function readingClaims(answer) {
   const grouped = new Map();
   const annotated = answer?.reading?.claims || [];
   const covered = new Set(annotated.map(claim => JSON.stringify([claim.text, claim.status])));
@@ -82,11 +82,11 @@ export function readingClaims(answer) {
   }
   return [...grouped.values()];
 }
-export function flowText(text) { return text.replace(/^流程／/, '').replace(/^\s*[0-9０-９]+(?:[.．](?![0-9０-９])|[、)）])\s*/, ''); }
-export function summaryStatements(summary = '') {
+function flowText(text) { return text.replace(/^流程／/, '').replace(/^\s*[0-9０-９]+(?:[.．](?![0-9０-９])|[、)）])\s*/, ''); }
+function summaryStatements(summary = '') {
   return new Set([summary.trim(), ...summary.split(/\n|(?<=[。！？])\s*/u).map(line => line.trim())]);
 }
-export function claimLabel(claim) {
+function claimLabel(claim) {
   const kinds = { code: '程式依據', mixed: '程式與文件依據', document: '文件依據', inferred: '推論', unresolved: '待確認' };
   return kinds[claim.kind] || (claim.status === 'Unresolved' ? '待確認' : claim.status === 'Inferred' ? '推論' :
     /文件|設定/.test(claim.label || '') ? '文件依據' : /程式|靜態/.test(claim.label || '') ? '程式依據' :
@@ -149,7 +149,7 @@ export function sentSummary({ items = [], chars, rounds = 1 }) {
   return rounds >= 2 ? count + ' · 共 ' + rounds + ' 輪' : count;
 }
 
-export function sentList(receipt, commit, limit, selectReference, prefix = '') {
+function sentList(receipt, commit, limit, selectReference, prefix = '') {
   const { items = [], chars, rounds = 1 } = receipt;
   const sent = textElement('details', '', 'sent-list');
   const header = textElement('summary', prefix + sentSummary(receipt));

@@ -93,7 +93,7 @@ class CodexBackend:
             self.close()
             try:
                 for attempt in range(2):
-                    config = runtime_config(tools, self.cwd)
+                    config = runtime_config(tools)
                     config["mcp_servers"].update({name: {"enabled": False} for name in self.disabled_servers})
                     overrides = tuple(key + "=" + toml_value(value) for key, value in config.items())
                     # Never detach a client between assigning it and starting

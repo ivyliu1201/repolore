@@ -119,7 +119,7 @@ function route(a, b, index, width) {
   return 'M' + a.x + ' ' + start + 'C' + a.x + ' ' + middle + ' ' + b.x + ' ' + middle + ' ' + b.x + ' ' + end;
 }
 
-export function layoutFlow({ sections, edges }, sizes = new Map()) {
+function layoutFlow({ sections, edges }, sizes = new Map()) {
   const labels = [], boxes = new Map();
   let y = 14, canvasWidth = 420;
   for (const { rows } of sections) {

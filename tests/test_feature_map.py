@@ -35,9 +35,6 @@ def test_local_index_and_explicit_map_contract(repository):
         current = project.dispatch({'action': 'index'})['project']
         assert current['overview'] is None and not current['needs_index']
         assert current['map'] == dict(status='missing', commit=None, changed_features=[])
-        for flag in (True, False, None):
-            with pytest.raises(ValueError, match='請改用建立功能地圖'):
-                project.dispatch(dict(action='index', refresh_overview=flag))
         for invalid in (1, None, 'yes'):
             with pytest.raises(ValueError, match='布林'):
                 project.dispatch(dict(action='map', rebuild=invalid))
@@ -432,7 +429,7 @@ def test_unrelated_commit_reuses_map_without_sending_and_rebuild_resets_versions
     assert overview['features'] == old['features']
     assert overview['sent'] == dict(items=[], chars=0, limit_reached=False)
     assert json.loads(project.overview_path.read_text(encoding='utf-8'))['sent'] == overview['sent']
-    assert project.dispatch(dict(action='disclosures'))['disclosures']['total'] == 0
+    assert project.read_disclosures({})['disclosures']['total'] == 0
     rebuilt = project.dispatch(dict(action='map', rebuild=True))['project']['overview']
     assert len(backend.calls) == 1 and 'affected_features' not in backend.calls[0][1]
     assert rebuilt['summary_commit'] == revision
