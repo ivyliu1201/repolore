@@ -33,8 +33,9 @@ def test_only_product_modules_are_served():
             with urlopen(base + '/modules/' + module + '.js') as response:
                 assert response.headers['Content-Type'].startswith('text/javascript')
                 assert 'export ' in response.read().decode('utf-8')
-        for path in ('/modules/', '/modules/../app.js', '/modules/%2e%2e/spec.md', '/modules/unknown.js',
-                     '/modules/graph.js', '/modules/details.js', '/modules/preparation.js', '/spec.md', '/app/workspace/http.py'):
+        for path in ('/modules/', '/modules/../app.js', '/modules/%2e%2e/docs/spec.md', '/modules/unknown.js',
+                     '/modules/graph.js', '/modules/details.js', '/modules/preparation.js',
+                     '/docs/spec.md', '/app/workspace/http.py'):
             with pytest.raises(HTTPError) as error:
                 urlopen(base + path)
             assert error.value.code == 404

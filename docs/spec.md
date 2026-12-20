@@ -28,7 +28,7 @@
   - **Unresolved**：證據不足。
 - **本機優先**：能由程式確定的事（結構、關係、搜尋、來源、歷史）都在本機完成，不呼叫模型。
 - **單一 Agent**：使用官方 Python Codex SDK，透過本機 stdio MCP 呼叫有界、唯讀的工具。
-- **沿用成熟工具**：解析器、ripgrep、Git、SQLite FTS5，以及 SDK 的 thread 機制。按責任拆分模組，模組責任見[架構文件](docs/architecture.md)。
+- **沿用成熟工具**：解析器、ripgrep、Git、SQLite FTS5，以及 SDK 的 thread 機制。按責任拆分模組，模組責任見[架構文件](architecture.md)。
 
 ## 3. 隱私邊界
 
@@ -327,7 +327,7 @@
 ### 8.1 模型選擇
 
 - 範圍：目前 Codex 執行環境提供的模型，不加入其他供應商或任意端點。
-- 優先序：本次前端選擇 → `REPOLORE_MODEL` → `config/agent.toml` 的 `[agent].model` → Codex 預設。
+- 優先序：本次前端選擇 → `REPOLORE_MODEL` → `app/config/agent.toml` 的 `[agent].model` → Codex 預設。
 - 推理程度：選項取自實際模型清單的支援資料，保留「預設」。資料不足時只提供預設。後端驗證所選模型與程度，不接受 SDK 原始 config。
 - 生效：每個模型請求帶入當時的設定；執行中的請求不受改選影響。
 - 快取與已存答案保存生成時的模型與程度，重用時不改標。
@@ -360,7 +360,7 @@
 - MCP：不因工具標註 readOnlyHint 就視為安全；仍驗證路徑、快照、commit、行號與輸出上限，不執行目標程式。
 - Git：由受控程式讀取提交樹、blob 與歷史；`.git` 不當作內容來源交給模型。不沿符號連結讀取專案範圍以外的檔案。
 - 必要寫入：只寫產品資料區（索引、功能地圖、說明、對話、送出紀錄、專案設定）。SDK 自行管理認證與 thread，產品不讀取、複製或輸出憑證。
-- Docker：一般使用者、唯讀根檔案系統、`/repository` 獨立唯讀 bind mount。worker 啟動後先比對主機與映像內 `app/`、`prompts/`、`config/` 的指紋，不同就關閉容器並提示重建。
+- Docker：一般使用者、唯讀根檔案系統、`/repository` 獨立唯讀 bind mount。worker 啟動後先比對主機與映像內 `app/` 的指紋（含 `app/prompts/` 與 `app/config/`），不同就關閉容器並提示重建。
 - 原生版：依賴 SDK 沙盒與受控工具，不宣稱有 Docker 的掛載隔離，不修改 Windows 全機安全政策。
 - 事後檢查：違規結果拒收，但事後拒收不是主要防線。
 
@@ -425,6 +425,6 @@
 | 層級 | 內容 |
 | --- | --- |
 | pytest | 掃描與排除、解析建圖、SQLite、工具與送出紀錄、git 歷史工具、增量失效、地圖更新、回答驗證與安全例外。使用已知正確符號、依賴與答案的 Python、Java／Spring、JavaScript／TypeScript／Vue 測試專案，包含動態與無法解析的關係。 |
-| Playwright | 依 §7.2 驗證前端行為，案例見 [`tests/ui/cases/`](tests/ui/cases/)。 |
+| Playwright | 依 §7.2 驗證前端行為，案例見 [`tests/ui/cases/`](../tests/ui/cases/)。 |
 | 成品 | Windows ZIP 建置與 `packaging/windows/check.py`。 |
-| 真實模型 | 會使用額度，執行前先徵得使用者同意。替身、受控故障與真實模型的結果分開記錄於[驗證紀錄](docs/verification.md)。 |
+| 真實模型 | 會使用額度，執行前先徵得使用者同意。替身、受控故障與真實模型的結果分開記錄於[驗證紀錄](verification.md)。 |

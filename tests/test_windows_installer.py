@@ -30,6 +30,14 @@ def test_release_artifact_name(monkeypatch):
     assert build['ARTIFACT'].name == 'RepoLore-0.2.0-windows-x64.zip'
 
 
+def test_release_includes_application_resources(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(COMMAND_GENERATOR.parent))
+    build = runpy.run_path(str(COMMAND_GENERATOR.with_name('build.py')))
+    build['add_application'](tmp_path)
+    for name in ('app/prompts/system.md', 'app/prompts/tasks/overview-web.md', 'app/config/agent.toml'):
+        assert (tmp_path / name).read_bytes() == (build['ROOT'] / name).read_bytes()
+
+
 @pytest.fixture
 def release(tmp_path):
     """A real Python executable, with an inert desktop module in place of login and UI."""

@@ -12,7 +12,7 @@ from app.web_bridge import DockerProject
 
 
 def test_source_fingerprint_includes_paths_and_bytes_but_not_python_cache(tmp_path):
-    files = ['app/sub/module.py', 'prompts/說明.md', 'config/agent.toml']
+    files = ['app/sub/module.py', 'app/prompts/tasks/說明.md', 'app/config/agent.toml']
     left, right = tmp_path / 'left', tmp_path / 'right'
     for root, order in [(left, files), (right, reversed(files))]:
         for name in order:

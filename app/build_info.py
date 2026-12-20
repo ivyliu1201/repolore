@@ -9,11 +9,10 @@ ROOT = Path(__file__).resolve().parent.parent
 def source_fingerprint(root):
     root = Path(root)
     names = []
-    for folder in ('app', 'prompts', 'config'):
-        for path in (root / folder).rglob('*'):
-            relative = path.relative_to(root)
-            if '__pycache__' not in relative.parts and not path.name.endswith('.pyc') and path.is_file():
-                names.append(relative.as_posix())
+    for path in (root / 'app').rglob('*'):
+        relative = path.relative_to(root)
+        if '__pycache__' not in relative.parts and not path.name.endswith('.pyc') and path.is_file():
+            names.append(relative.as_posix())
     digest = hashlib.sha256()
     for name in sorted(names):
         # Frame both fields so moving bytes between a path and its contents changes the digest.

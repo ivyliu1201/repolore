@@ -100,7 +100,7 @@ flowchart LR
 
 [驗證紀錄](docs/verification.md)列出各版本的 Windows 安裝、模型問答與資料保存驗收結果。
 
-要從原始碼執行、打包或重跑測試，請從開發指南開始。[開發指南](docs/development.md) · [架構與模組責任](docs/architecture.md) · [產品規格](spec.md)
+要從原始碼執行、打包或重跑測試，請從開發指南開始。[開發指南](docs/development.md) · [架構與模組責任](docs/architecture.md) · [產品規格](docs/spec.md)
 
 ## 開源授權
 

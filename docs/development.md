@@ -30,13 +30,13 @@ py -3.13 -m venv .venv
 | 工作 | 命令與條件 |
 | --- | --- |
 | 開發 Windows 桌面流程 | `.\.venv\Scripts\python.exe -m app.desktop`。使用本機 Codex CLI、Git 與 ripgrep。打包後的桌面捷徑需用成品驗收。 |
-| CLI | `.\.venv\Scripts\python.exe -m app.main <指令> C:\code\my-project`。指令為 `index`、`map`、`ask`、`chat`、`status`，行為見[規格 §7.1](../spec.md#71-入口)。目標須至少有一個 commit；`status` 需先有索引。 |
+| CLI | `.\.venv\Scripts\python.exe -m app.main <指令> C:\code\my-project`。指令為 `index`、`map`、`ask`、`chat`、`status`，行為見[規格 §7.1](spec.md#71-入口)。目標須至少有一個 commit；`status` 需先有索引。 |
 | CLI 送出類指令 | `map`、`ask`、`chat` 會送出程式碼片段，專案須先同意送出：第一次加 `--accept-sending`，確認結果保存在該專案的資料庫。`ask` 在專案路徑後接引號包住的問題；`chat` 輸入 `/exit` 結束；`map --rebuild` 重建完整功能地圖。`--database` 可指定目標專案外的 SQLite 檔。 |
 | 開發 Docker 網頁流程 | 完成下方的容器登入後，執行 `.\.venv\Scripts\python.exe -m app.web --port 8766`，開啟終端機顯示的本機位址。 |
 
 - `REPOLORE_DATA_DIR` 可指定目標專案外的分析資料目錄，預設位置見 [README 的資料與隱私](../README.md#資料與隱私)。
-- `REPOLORE_MODEL` 用於指定模型，選擇優先序見[規格 §8.1](../spec.md#81-模型選擇)。環境變數範例見 [.env.example](../.env.example)。
-- `config/agent.toml` 的 `[agent]` 下，`request_source_chars` 設定問答與說明上限，`map_source_chars` 設定地圖與介紹更新上限。`auto_rounds` 設定含首輪的自動輪數上限，預設 2，設為 1 時只跑首輪。三者均須為正整數，額度與計算方式見[規格 §3.5](../spec.md#35-送出量限制)。
+- `REPOLORE_MODEL` 用於指定模型，選擇優先序見[規格 §8.1](spec.md#81-模型選擇)。環境變數範例見 [.env.example](../.env.example)。
+- `app/config/agent.toml` 的 `[agent]` 下，`request_source_chars` 設定問答與說明上限，`map_source_chars` 設定地圖與介紹更新上限。`auto_rounds` 設定含首輪的自動輪數上限，預設 2，設為 1 時只跑首輪。三者均須為正整數，額度與計算方式見[規格 §3.5](spec.md#35-送出量限制)。
 
 ## Docker 建置與登入
 
@@ -50,7 +50,7 @@ docker run --rm --mount type=volume,source=repolore-codex,target=/home/agent/.co
 
 依 Codex 顯示的網址與裝置代碼完成授權。若裝置登入受限，確認帳號或工作區的裝置代碼登入設定。[官方登入說明](https://learn.chatgpt.com/docs/auth?surface=cli)
 
-改動 `app/` 程式、`prompts/` 指令或 `config/` 設定後須重建映像，否則開啟專案時會顯示「Docker 映像與目前程式不一致，請在專案根目錄執行 `docker build -t repolore:local .` 後重新選擇專案」。主機 HTTP 程式改動需要重啟服務。前端靜態檔更新後重新整理網頁即可。
+改動 `app/` 程式、`app/prompts/` 指令或 `app/config/` 設定後須重建映像，否則開啟專案時會顯示「Docker 映像與目前程式不一致，請在專案根目錄執行 `docker build -t repolore:local .` 後重新選擇專案」。主機 HTTP 程式改動需要重啟服務。前端靜態檔更新後重新整理網頁即可。
 
 直接在容器測試 CLI 時，將來源以唯讀模式掛載，並為每個目標專案選擇獨立的資料卷。若目標是 Git worktree，外部 Git 物件目錄也必須能由容器存取。
 
@@ -119,4 +119,4 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8767/__fixture/stop
 - **ripgrep**　主機 PATH 沒有 `rg` 時，可把本機的 `artifacts\tools`（內含 `rg.exe`）加進 PATH 再跑測試。
 - **pytest 暫存目錄**　系統共用的 pytest 暫存目錄可能拒絕存取；加 `--basetemp` 指向新建的獨立目錄，跑完刪除。
 - **成品驗收順序**　先 `packaging/windows/build.py` 再 `packaging/windows/check.py`，不要和 Playwright 同時跑。完整 Playwright、ZIP 建置都耗時，放背景執行。
-- **git worktree**　task worktree 放在 `C:\ivy\code\agent-worktrees\<編號-名稱>`，`.venv` 以 junction 指向主資料夾的虛擬環境。移除 worktree 前先讓 PowerShell 離開該目錄，並只刪 junction，不要刪到主資料夾的 `.venv`。
+- **git worktree**　task worktree 放在 `..\agent-worktrees\<編號-名稱>`，`.venv` 以 junction 指向主資料夾的虛擬環境。移除 worktree 前先讓 PowerShell 離開該目錄，並只刪 junction，不要刪到主資料夾的 `.venv`。

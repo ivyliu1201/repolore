@@ -4,7 +4,7 @@ from pathlib import Path
 import tomllib
 
 
-CONFIG_PATH = Path(__file__).resolve().parent.parent / 'config/agent.toml'
+CONFIG_PATH = Path(__file__).resolve().parent / 'config/agent.toml'
 DEFAULT_SEND_LIMIT = 120000
 DEFAULT_MAP_LIMIT = 200000
 
