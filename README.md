@@ -26,6 +26,31 @@
 - **追蹤實作**　從分層表找到負責的函式，沿著上下游圖追查呼叫關係。可解析 Python、Java／Spring 與 JavaScript／TypeScript／Vue。
 - **評估修改**　問「如果改掉這個條件，哪些地方會受影響？」從回答的引用打開原始碼，核對影響範圍與仍待確認的地方。
 
+## 運作方式
+
+```mermaid
+flowchart LR
+    repo[("你的 Git 專案<br/>已提交的 commit")]
+    subgraph local["你的電腦（不送出）"]
+        index["本機索引<br/>解析符號、呼叫關係、分層"]
+        ui["瀏覽器畫面<br/>功能地圖・詳情・問答"]
+        tools["唯讀查詢工具<br/>固定 commit・排除清單・送出上限"]
+        check["驗證引用<br/>行號必須實際讀過"]
+        log[("送出紀錄<br/>只記位置與字元數")]
+    end
+    model["Codex<br/>你的帳號與額度"]
+
+    repo --> index --> ui
+    ui -- "建立地圖／提問" --> model
+    model -- "要讀哪一段" --> tools
+    tools -- "只回傳需要的片段" --> model
+    tools --> log
+    model -- "結構化回答" --> check --> ui
+```
+
+- 索引、瀏覽與閱讀原始碼都在你的電腦上完成。只有建立地圖、提問或產生說明時，模型才會透過唯讀工具讀取需要的片段。
+- 回答裡的每個引用，都必須是模型在同一個 commit 實際讀過的行號，否則不會標成已確認。
+
 ## 安裝 Windows x64 版
 
 準備瀏覽器與可使用 Codex 的帳號。可先檢視[安裝腳本原始碼](packaging/windows/install.ps1)與[安裝條件、檔案校驗及失敗處理](docs/spec.md#11-windows-x64-可攜版)。
