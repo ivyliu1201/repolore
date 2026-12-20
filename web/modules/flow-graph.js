@@ -126,33 +126,20 @@ export function neighborhood(node, project, nodes) {
   return { sections: [{ rows }], edges, incoming: [...incoming.values()], outgoing: [...outgoing.values()], tests: [...tests.values()] };
 }
 
-function route(a, b, index, width) {
-  const bottom = a.y + a.height, peerBottom = b.y + b.height;
-  if (a.node.rank != null && (a.y === b.y || Math.abs(a.y - b.y) > 60)) {
-    if (a.y === b.y) {
-      const offset = a === b ? a.half / 2 : 0;
-      return 'M' + (a.x - offset) + ' ' + a.y + 'v-10H' + (b.x + offset) + 'V' + b.y;
-    }
-    const down = b.y > a.y;
-    const end = down ? b.y : peerBottom, gap = down ? 9 : -9;
-    return 'M' + a.x + ' ' + (down ? bottom : a.y) + 'v' + gap + 'H4V' + (end - gap) + 'H' + b.x + 'V' + end;
-  }
+// Connect boxes directly. Lines are drawn under the boxes, so a curve never
+// detours around the canvas edge.
+function route(a, b) {
   if (a === b) return 'M' + (a.x + 24) + ' ' + a.y + 'c25 -20 30 4 18 0';
   if (a.y === b.y) {
-    const d = Math.sign(b.x - a.x);
-    return 'M' + (a.x + d * a.half) + ' ' + (a.y + a.height / 2) + 'h' + (d * 18);
+    const d = Math.sign(b.x - a.x) || 1;
+    const from = a.x + d * a.half, to = b.x - d * b.half;
+    // Neighbours share a short horizontal link; farther boxes use a low arc above the row.
+    if (Math.abs(to - from) <= 16) return 'M' + from + ' ' + (a.y + a.height / 2) + 'H' + to;
+    return 'M' + a.x + ' ' + a.y + 'C' + a.x + ' ' + (a.y - 18) + ' ' + b.x + ' ' + (b.y - 18) + ' ' + b.x + ' ' + b.y;
   }
   const down = b.y > a.y;
-  const start = down ? bottom : a.y, end = down ? b.y : peerBottom;
+  const start = down ? a.y + a.height : a.y, end = down ? b.y : b.y + b.height;
   const middle = (start + end) / 2;
-  if (Math.abs(a.y - b.y) > 80) {
-    const lane = index % 4;
-    const gap = (down ? 1 : -1) * (8 + lane * 2);
-    const left = a.x + b.x < width + 54 || (a.x + b.x === width + 54 && !down);
-    const gutter = left ? 59 - lane * 4 : width - 12 + lane * 3;
-    const offset = (left ? -1 : 1) * (42 + 7 * lane);
-    return 'M' + (a.x + offset) + ' ' + start + 'v' + gap + 'H' + gutter + 'V' + (end - gap) + 'H' + (b.x + offset) + 'V' + end;
-  }
   return 'M' + a.x + ' ' + start + 'C' + a.x + ' ' + middle + ' ' + b.x + ' ' + middle + ' ' + b.x + ' ' + end;
 }
 
@@ -194,7 +181,7 @@ function layoutFlow({ sections, edges }, sizes = new Map()) {
     }
   }
   return { labels, boxes: [...boxes.values()], canvasWidth, height: y - 8,
-    paths: edges.map((edge, index) => ({ ...edge, d: route(boxes.get(edge.source), boxes.get(edge.target), index, canvasWidth) })) };
+    paths: edges.map(edge => ({ ...edge, d: route(boxes.get(edge.source), boxes.get(edge.target)) })) };
 }
 
 export function layoutImpact({ columns, nodes, edges }, width) {
