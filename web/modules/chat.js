@@ -4,6 +4,17 @@ import { effortLabel, modelSelection } from './models.js';
 
 export const STOPPED_MESSAGE = '已停止，可重試';
 
+export function questionControls({ busy, switching, project, action, queued }) {
+  if (switching || !project?.commit || action === 'open') {
+    return { canSend: false, hint: '專案開啟中，完成後即可提問。' };
+  }
+  if (!busy) return { canSend: true, hint: '' };
+  if (queued) return { canSend: false, hint: '已有一題等待中，完成後才能再問。' };
+  const label = { map: '建立功能地圖', index: '索引', explain: '產生說明' }[action];
+  return label ? { canSend: true, hint: `正在${label}。現在送出的問題會在完成後自動回答。` }
+    : { canSend: false, hint: '' };
+}
+
 export function canContinueAnswer(entry, { chats, project }) {
   return entry === chats.at(-1) && entry.status === 'complete' && canReadMore(entry.answer?.sent, project.auto_rounds)
     && entry.answer.commit === project.commit && entry.answer.commit === project.head;
@@ -23,6 +34,9 @@ function suggestedQuestions(node, name) {
 }
 
 export function createChat({ state, api, runBusy, runModelWork, showStop, applyProject, notify, titleOf, renderAnswer }) {
+  const hint = textElement('div', '', 'question-work-hint');
+  hint.setAttribute('role', 'status');
+  $('#questionForm').before(hint);
   const jump = actionButton('閱讀新答案開頭', () => {
     const entry = state.chats.find(item => item.id === jump.dataset.message);
     if (entry) focusAnswer(entry);
@@ -53,7 +67,7 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
         content.textContent = '繼續查證中，等待讀取進度';
         return;
       }
-      content.textContent = state.remoteWork?.queued ? (state.remoteWork.action === 'map' ? '問題已送出，等待功能地圖完成' : '問題已送出，等待目前分析完成') : '問題已送出，等待查證進度回報';
+      content.textContent = state.queued ? (state.action === 'map' ? '問題已送出，等待功能地圖完成' : '問題已送出，等待目前分析完成') : '問題已送出，等待查證進度回報';
       return;
     }
     const stage = progressLabel(progress);
@@ -101,13 +115,20 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
     renderQuestionStatus();
   }
 
-  async function loadConversation() {
+  async function loadConversation(recoveringAnswer = false) {
     try {
       const result = await api('/api/conversation');
+      // A question submitted while reconnecting owns its pending message until it settles.
+      if (state.queuedAnswer && !recoveringAnswer) {
+        const epoch = state.navigationEpoch;
+        await state.queuedAnswer;
+        if (epoch !== state.navigationEpoch) throw new DOMException('操作已取消', 'AbortError');
+        return loadConversation();
+      }
       const pending = state.chats.find(entry => entry.status === 'pending');
       state.remoteWork = result.work;
       restoreConversation(result.conversation);
-      showStop(result.work?.action);
+      showStop(result.work?.action || (state.action === 'open' ? 'open' : null), result.work?.queued);
       if (pending && state.chats.some(entry => entry.id === pending.id && entry.status === 'complete') && state.screen !== 'question') {
         state.unread = true; $('#answerNotification').hidden = false; renderQuestionStatus();
       }
@@ -122,9 +143,9 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
     }
   }
 
-  async function resumeConversation() {
+  async function resumeConversation(recoveringAnswer = false) {
     const epoch = state.navigationEpoch;
-    let conversation = await loadConversation();
+    let conversation = await loadConversation(recoveringAnswer);
     while (epoch === state.navigationEpoch && state.remoteWork?.alive && (state.remoteWork.action || state.remoteWork.queued)) {
       const { action, queued } = state.remoteWork;
       if (action === 'map' && conversation.map_progress) notify(mapProgressMessage(conversation.map_progress));
@@ -132,7 +153,7 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
       else notify(['ask', 'ask_continue'].includes(action) ? '已接回進行中的回答' : '已接回進行中的專案分析');
       await new Promise(resolve => setTimeout(resolve, 1500));
       if (epoch !== state.navigationEpoch) return conversation;
-      conversation = await loadConversation();
+      conversation = await loadConversation(recoveringAnswer);
     }
     if (epoch === state.navigationEpoch) {
       const result = await api('/api/project');
@@ -256,6 +277,7 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
     input.style.overflowY = input.scrollHeight + 2 > maximum ? 'auto' : 'hidden';
   }
   function requestAnswer(entry, continuing = false, trigger) {
+    if (state.busy && entry.status) return;
     return runModelWork(continuing ? 'ask_continue' : 'ask', continuing ? '繼續查證中' : '分析中', async () => {
       const epoch = state.navigationEpoch;
       const isNew = !entry.status;
@@ -277,8 +299,9 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
           const result = await api('/api/conversation');
           if (stopped || epoch !== state.navigationEpoch) return;
           const message = result.conversation.messages.find(item => item.id === entry.id);
-          entry.progress = message?.progress; state.remoteWork = result.work; updatePending(entry);
-          if (result.work?.action) showStop(result.work.action);
+          entry.progress = message?.progress; state.remoteWork = result.work;
+          if (result.work?.action) showStop(result.work.action, result.work.queued);
+          else updatePending(entry);
         } catch { /* Keep the question running; missing progress is not a failed answer. */ }
         if (!stopped && epoch === state.navigationEpoch) pollTimer = setTimeout(poll, 1500);
       };
@@ -287,7 +310,7 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
         const request = { ...modelSelection(state), message_id: entry.id };
         const result = continuing ? await api('/api/ask/continue', request)
           : await api('/api/ask', { ...request, question: entry.question, node: entry.node });
-        if (result.status === 'pending') { await resumeConversation(); return; }
+        if (result.status === 'pending') { await resumeConversation(true); return; }
         const conversation = $('#conversation'); atBottom = conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 64;
         entry.id = result.message_id; entry.answer = result.answer; entry.model = result.model; entry.reasoningEffort = result.reasoning_effort; entry.status = 'complete';
         const scroll = conversation.scrollTop;
@@ -307,7 +330,7 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
             // unrelated history from a response that never acknowledged it.
             if (saved.conversation.messages.some(item => item.id === entry.id)) {
               restoreConversation(saved.conversation); state.remoteWork = saved.work;
-              if (saved.work?.alive && (saved.work.action || saved.work.queued)) await resumeConversation();
+              if (saved.work?.alive && (saved.work.action || saved.work.queued)) await resumeConversation(true);
               const savedEntry = state.chats.find(item => item.id === entry.id);
               if (savedEntry?.status === 'complete' && (!continuing ||
                   (savedEntry.answer.sent?.rounds || 1) > (entry.answer.sent?.rounds || 1))) return;
@@ -337,9 +360,14 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
   }
 
   function renderQuestionStatus() {
+    const controls = questionControls(state);
+    $('.send-button').disabled = !controls.canSend;
+    if (hint.textContent !== controls.hint) hint.textContent = controls.hint;
+    const pending = state.chats.find(entry => entry.status === 'pending');
+    if (pending) updatePending(pending);
     const failed = state.chats.findLast(entry => entry.status === 'failed');
     let status = '';
-    if (state.chats.some(entry => entry.status === 'pending')) status = '分析中';
+    if (pending) status = '分析中';
     else if (state.unread) status = '未讀';
     else if (failed) status = failed.error === STOPPED_MESSAGE ? '已停止' : '回答失敗';
     else if (state.chats.some(entry => entry.status === 'interrupted')) status = '回答中斷';

@@ -1,6 +1,108 @@
 import { test, expect } from '../runtime.mjs';
 import { projectAction, mockNodeExplanations, selectModel, indexedProject } from '../helpers.mjs';
 
+test('T33 one queued question runs after the map without losing the next draft', async ({ page }, info) => {
+  await indexedProject(page);
+  await page.goto('/');
+  const send = page.locator('.send-button'), input = page.locator('#questionInput');
+  const hint = page.locator('.question-work-hint');
+  const work = async () => (await (await page.request.get('/api/conversation')).json()).work;
+  let requests = 0;
+  page.on('request', request => { if (request.url().endsWith('/api/ask')) requests++; });
+  await expect(page.locator('#mapButton')).toBeEnabled();
+  await page.request.post('/__fixture/pause-map');
+  try {
+    await page.locator('#mapButton').click();
+    await page.locator('[data-screen="question"]').click();
+    await expect(hint).toHaveText('正在建立功能地圖。現在送出的問題會在完成後自動回答。');
+    await expect(send).toBeEnabled();
+    await input.fill('查證進度：批次狀態如何取得？');
+    await page.screenshot({ path: info.outputPath('map.png') });
+    // Hold the POST until both map and question polling have seen an empty server queue.
+    let submit;
+    const inTransit = new Promise(resolve => submit = resolve);
+    await page.route('**/api/ask', async route => { await inTransit; await route.continue(); });
+    try {
+      await send.click();
+      await page.waitForResponse('**/api/conversation');
+      await page.waitForResponse('**/api/conversation');
+      await expect(send).toBeDisabled();
+      await expect(hint).toContainText('已有一題等待中');
+    } finally { submit(); }
+    await expect.poll(work).toMatchObject({ action: 'map', queued: true });
+    await expect(page.locator('.pending-answer')).toContainText('問題已送出，等待功能地圖完成');
+    await expect(hint).toHaveText('已有一題等待中，完成後才能再問。');
+    await expect(send).toBeVisible();
+    await expect(send).toBeDisabled();
+    await expect(page.locator('#statusLine .stop-model')).toBeVisible();
+    await input.fill('下一題草稿');
+    await input.press('Enter');
+    await page.screenshot({ path: info.outputPath('queued.png') });
+  } finally { await page.request.post('/__fixture/resume-map'); }
+  await expect(page.locator('#questionForm .stop-model')).toBeVisible({ timeout: 15000 });
+  await expect(hint).toBeEmpty();
+  await expect(send).toBeHidden();
+  await expect(page.locator('#indexButton')).toBeDisabled();
+  await page.screenshot({ path: info.outputPath('answering.png') });
+  await expect(page.locator('.answer-summary')).toContainText('Batch status returns ready.', { timeout: 15000 });
+  await expect(send).toBeEnabled();
+  await expect(input).toHaveValue('下一題草稿');
+  await expect(hint).toBeEmpty();
+  await expect(page.locator('.user-question')).toHaveCount(1);
+  expect(requests).toBe(1);
+  await page.screenshot({ path: info.outputPath('idle.png') });
+
+  let release;
+  const gate = new Promise(resolve => release = resolve);
+  await page.route('**/api/index', async route => { await gate; await route.continue(); });
+  const last = page.locator('.agent-answer').last();
+  const top = (await last.boundingBox()).y, height = (await page.locator('.composer').boundingBox()).height;
+  try {
+    await projectAction(page, '#indexButton');
+    await expect(hint).toContainText('正在索引');
+    await expect(send).toBeEnabled();
+    expect((await last.boundingBox()).y).toBe(top);
+    expect((await page.locator('.composer').boundingBox()).height).toBe(height);
+  } finally { release(); }
+  await expect(page.locator('#indexButton')).toBeEnabled();
+  await expect(hint).toBeEmpty();
+  expect((await last.boundingBox()).y).toBe(top);
+});
+
+test('T33 first question during indexing waits for consent and keeps the edited draft', async ({ page }) => {
+  const indexed = await indexedProject(page);
+  const project = { ...indexed, sending_confirmed: false, needs_index: true };
+  const requests = [];
+  let release;
+  const gate = new Promise(resolve => release = resolve);
+  await page.route('**/api/project', route => route.fulfill({ json: { project } }));
+  await page.route('**/api/index', async route => {
+    await gate;
+    await route.fulfill({ json: { project: { ...project, needs_index: false } } });
+  });
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (['/api/consent', '/api/ask'].includes(path)) requests.push(path);
+  });
+  await page.goto('/');
+  const input = page.locator('#questionInput');
+  try {
+    await page.locator('[data-screen="question"]').click();
+    await expect(page.locator('.question-work-hint')).toContainText('正在索引');
+    await input.fill('索引後的第一題');
+    await input.press('Enter');
+    await page.getByText('確認並送出問題').click();
+    await expect(page.locator('.question-work-hint')).toContainText('已有一題等待中');
+    await input.fill('另一題');
+    await input.press('Enter');
+    expect(requests).toEqual([]);
+  } finally { release(); }
+  await expect(page.locator('.answer-summary')).toContainText('Batch status returns ready.', { timeout: 15000 });
+  await expect(page.locator('.user-question')).toContainText('索引後的第一題');
+  await expect(input).toHaveValue('另一題');
+  expect(requests).toEqual(['/api/consent', '/api/ask']);
+});
+
 test('T20 stop after reading keeps disclosures and retries the same message', async ({ page }, info) => {
   await indexedProject(page);
   await page.goto('/');
@@ -177,6 +279,9 @@ test('A01 A03 busy reload reconnects history once and preserves editable draft',
   await expect(page.locator('.agent-answer').last()).not.toContainText(cachedSummary);
   await expect(page.locator('#questionInput')).toHaveValue('下一題草稿');
   await expect(page.locator('.send-button')).toBeDisabled();
+  await expect(page.locator('.send-button')).toBeHidden();
+  await expect(page.locator('#questionForm .stop-model')).toBeVisible();
+  await expect(page.locator('.question-work-hint')).toBeEmpty();
   await expect(page.locator('.pending-answer')).toHaveCount(0, { timeout: 20000 });
   await expect(page.locator('.user-question')).toHaveCount(2);
   await expect(page.locator('.agent-answer .answer-summary')).toHaveCount(2);
@@ -508,6 +613,8 @@ for (const action of ['explain', 'map']) test(`B04 B05 queued question follows r
   await input.press('Enter');
   try {
     await expect(page.locator('.pending-answer')).toContainText(action === 'map' ? '等待功能地圖完成' : '等待目前分析完成');
+    await expect(page.locator('.question-work-hint')).toContainText('已有一題等待中');
+    await expect(page.locator('.send-button')).toBeDisabled();
     queued = false;
     await expect(page.locator('.pending-answer')).toContainText('等待查證進度回報');
   } finally { release(); }
@@ -794,6 +901,7 @@ test('T24 only the latest answer can be continued, stopped and retried in place'
   await next.click();
   const pending = latest.locator('.pending-answer');
   await expect(pending.locator('.answer-elapsed')).toBeVisible();
+  await expect(page.locator('.question-work-hint')).toBeEmpty();
   await expect(latest.locator('.answer-summary')).toHaveText(limited.summary);
   await pending.getByRole('button', { name: '停止' }).click();
   await expect(latest.locator('.continue-error')).toContainText('繼續查證已停止，可重試');
