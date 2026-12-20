@@ -3,7 +3,7 @@ import { projectAction, mockNodeExplanations, indexedProject } from '../helpers.
 
 for (const stage of ['index', 'map', 'explanations', 'ask']) {
   for (const action of ['leave', 'select']) {
-    test(`R13 ${action} remains available during ${stage} and discards delayed results`, async ({ page }) => {
+    test(`R13 ${action} remains available during ${stage} and discards delayed results`, async ({ page }, info) => {
       const project = await indexedProject(page), errors = [];
       page.on('pageerror', error => errors.push(error.message));
       let blocked, release, calls = 0;
@@ -43,7 +43,10 @@ for (const stage of ['index', 'map', 'explanations', 'ask']) {
         await expect(page.locator('#statusLine')).toHaveClass(/busy/);
         await expect(page.locator('#folderButton')).toBeEnabled();
         await expect(page.locator('#questionInput')).toBeEnabled();
+        await page.locator('[data-screen="question"]').click();
+        await expect(page.locator('.question-work-hint')).toHaveText('專案開啟中，完成後即可提問。');
         await expect(page.locator('.send-button')).toBeDisabled();
+        if (stage === 'map') await page.screenshot({ path: info.outputPath('opening.png') });
         await projectAction(page, '#leaveButton');
         await expect(page.locator('#emptyPage')).toBeVisible();
         finishLoad();

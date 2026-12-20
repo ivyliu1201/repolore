@@ -13,6 +13,10 @@ from app.workspace.project import WebProject
 from tests.support.fake_backend import Backend
 
 
+map_released = threading.Event()
+map_released.set()
+
+
 class UIBackend(Backend):
     def list_models(self):
         return [{'id': 'synthetic-a', 'name': '測試模型 A', 'default': True,
@@ -21,6 +25,8 @@ class UIBackend(Backend):
                  'supported_reasoning_efforts': ['medium', 'high'], 'default_reasoning_effort': 'medium'}]
 
     def run(self, mode, question, tools, model=None, reasoning_effort=None):
+        if mode == 'overview':
+            map_released.wait(30)
         self.model = model or 'synthetic-a'
         self.reasoning_effort = reasoning_effort
         if mode == 'chat' and '重整等待' in question:
@@ -104,6 +110,12 @@ def main():
                 if self.path == '/__fixture/unmapped':
                     workspace.execute({'action': 'leave'})
                     self.send_json(200, workspace.open_project(unmapped))
+                elif self.path == '/__fixture/pause-map':
+                    map_released.clear()
+                    self.send_json(200, {})
+                elif self.path == '/__fixture/resume-map':
+                    map_released.set()
+                    self.send_json(200, {})
                 elif self.path == '/__fixture/stop':
                     self.send_json(200, {'stopping': True})
                     threading.Thread(target=server.shutdown, daemon=True).start()

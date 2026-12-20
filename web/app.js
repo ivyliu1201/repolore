@@ -9,7 +9,7 @@ import { confirmSending } from './modules/consent.js';
 import { answerMethods, answerImpact, evidenceNode } from './modules/graph-data.js';
 import { createDetails } from './modules/detail-panel.js';
 import { createSource } from './modules/source.js';
-import { createChat, STOPPED_MESSAGE } from './modules/chat.js';
+import { createChat, questionControls, STOPPED_MESSAGE } from './modules/chat.js';
 import { createModels, modelSelection } from './modules/models.js';
 
 const state = {
@@ -33,7 +33,7 @@ const applyProject = createProject({ state, resetModels, cancelPending, locateNo
 const { renderDetails, loadExplanations, clearSelection } = createDetails({ state, api, runModelWork, notify, titleOf, select,
   ask: openQuestion, loadNodeSource, loadSource, renderAnswer, evidenceButton });
 const { renderContext, renderConversation, resizeInput, requestAnswer, renderQuestionStatus, loadConversation, resumeConversation, newConversation } = createChat({ state, api,
-  runBusy, runModelWork, showStop, applyProject, notify, titleOf, renderAnswer: chatRenderer.renderAnswer });
+  runBusy, runModelWork, showStop: setAction, applyProject, notify, titleOf, renderAnswer: chatRenderer.renderAnswer });
 const loadPrivacy = createPrivacy({ state, api, runBusy, applyProject, loadExplanations, loadConversation, notify });
 
 function renderProject() {
@@ -128,12 +128,17 @@ function notify(text, error = false) {
   $('#statusMessage').textContent = text;
   if (text && !error && !state.busy) dismissStatus = setTimeout(() => line.hidden = true, 4000);
 }
-function showStop(action) {
+function setAction(action, queued = false) {
+  const answering = action === 'ask' || action === 'ask_continue';
+  state.action = action;
+  // A poll may reach the server before the submitted question does.
+  state.queued = !answering && Boolean(queued || state.queuedAnswer || state.afterBusy);
+  renderQuestionStatus();
   let parent = null;
   if (action === 'ask_continue') parent = $('.pending-answer');
   else if (action === 'ask') parent = $('#questionForm');
   else if (action === 'map' || action === 'explain') parent = $('#statusLine');
-  $('.send-button').hidden = ['ask', 'ask_continue'].includes(action);
+  $('.send-button').hidden = answering;
   const previous = $('.stop-model');
   if (previous && previous.parentElement === parent) return;
   previous?.remove();
@@ -162,7 +167,7 @@ function setBusy(busy) {
     }
   }
   state.busy = busy; $('#statusLine').classList.toggle('busy', busy);
-  if (!busy || state.switching) showStop(null);
+  if (!busy || state.switching) setAction(null);
   for (const button of $$('#folderButton,#leaveButton,#projectSwitchButton')) button.disabled = state.switching;
   for (const button of $$('#indexButton,.check-index,#mapButton,#newConversation,.agent-answer .continue-reading')) button.disabled = busy;
   const more = $('#mapPage .continue-reading');
@@ -172,7 +177,7 @@ function setBusy(busy) {
   }
   for (const button of $$('.flow-refresh,.exclusions button,#privacyPage .link')) button.disabled = busy;
   const unavailable = busy || !state.project?.commit;
-  for (const button of $$('.send-button,.retry-answer')) button.disabled = unavailable;
+  for (const button of $$('.retry-answer')) button.disabled = unavailable;
   for (const button of $$('#nextSource,#viewSource,.evidence-button,.source-row')) button.disabled = state.switching || state.sourceBusy;
   $('#questionInput').disabled = !state.project?.commit || state.switching;
   renderQuestionStatus();
@@ -184,6 +189,12 @@ async function runSource(message, work) {
   try { await work(); } catch (error) { if (epoch === state.navigationEpoch && error.name !== 'AbortError') notify(error.message, true); }
   finally { if (epoch === state.navigationEpoch) { state.sourceBusy = false; setBusy(state.busy); } }
 }
+async function finishQueuedAnswer() {
+  setAction('ask');
+  notify('分析中');
+  await state.queuedAnswer;
+}
+
 async function runBusy(message, work) {
   if (state.busy) return;
   const started = performance.now(), current = ++operation;
@@ -195,32 +206,64 @@ async function runBusy(message, work) {
   state.workMessage = message;
   setBusy(true); notify(message); tick(); timer = setInterval(tick, 250);
   const workTimer = timer;
-  try { await work(); } catch (error) { if (current === operation && error.name !== 'AbortError') notify(error.message, error.message !== STOPPED_MESSAGE); }
-  finally { clearInterval(workTimer); if (current === operation) { tick(); setBusy(false); } }
+  try { await work(); }
+  catch (error) {
+    if (current === operation && error.name !== 'AbortError') notify(error.message, error.message !== STOPPED_MESSAGE);
+  }
+  finally {
+    if (current === operation && state.queuedAnswer) await finishQueuedAnswer();
+    clearInterval(workTimer);
+    if (current === operation) {
+      const next = state.afterBusy;
+      state.afterBusy = null;
+      tick(); setBusy(false);
+      if (next) await next();
+    }
+  }
 }
 
 async function runModelWork(action, message, work, trigger = $('.send-button')) {
-  if (state.busy || !state.project || $('dialog[open]')) return;
+  if (!state.project || $('dialog[open]')) return;
+  if (action === 'ask' ? !questionControls(state).canSend : state.busy) return;
+  const current = operation;
+  const epoch = state.navigationEpoch;
   const needsConsent = !state.project.sending_confirmed;
   if (needsConsent && !await confirmSending(state.project, trigger)) {
     notify('已取消送出，本機功能仍可使用');
     return;
   }
-  return runBusy(message, async () => {
+  if (epoch !== state.navigationEpoch || current !== operation) return;
+  const start = () => runBusy(message, async () => {
     if (needsConsent) {
       const { project } = await api('/api/consent', { accepted: true });
       applyProject(project);
     }
     const pending = work();
-    showStop(action);
+    setAction(action);
     await pending;
   });
+  if (!state.busy) return start();
+  setAction(state.action, true);
+  // Consent requires the exclusive session lock. Only /api/ask can queue on the server.
+  if (needsConsent) {
+    state.afterBusy = start;
+    return;
+  }
+  state.queuedAnswer = work().catch(error => {
+    if (epoch === state.navigationEpoch && error.name !== 'AbortError') notify(error.message, error.message !== STOPPED_MESSAGE);
+  }).finally(() => {
+    if (epoch !== state.navigationEpoch) return;
+    state.queuedAnswer = null;
+    if (state.queued) setAction(state.action);
+  });
+  return state.queuedAnswer;
 }
 
 async function changeProject(action) {
   if (state.switching) return;
   const epoch = ++state.navigationEpoch;
   operation++; clearInterval(timer); cancelPending();
+  state.queuedAnswer = state.afterBusy = null;
   state.busy = false; state.sourceBusy = false; state.switching = true;
   try {
     await runBusy(action === 'leave' ? '停止分析並返回專案選擇中' : state.project ? '停止分析並選擇資料夾中' : '開啟專案中', async () => {
@@ -234,7 +277,7 @@ async function changeProject(action) {
         throw error;
       }
       if ('project' in result) applyProject(result.project);
-      state.switching = false; setBusy(true);
+      state.switching = false; setAction('open'); setBusy(true);
       if (action === 'leave') { notify('已返回專案選擇'); return; }
       if (result.cancelled) {
         if (state.project) {
@@ -255,10 +298,26 @@ async function changeProject(action) {
 }
 
 async function indexProject(retryParser = false) {
+  setAction('index');
   notify('正在建立本機索引');
   const result = await api('/api/index', { retry_parser: retryParser });
-  applyProject(result.project);
-  notify('本機索引已完成，可以開始問答');
+  await publishAnalysis(result.project, '本機索引已完成，可以開始問答');
+}
+
+async function publishAnalysis(project, message) {
+  if (!state.queuedAnswer) {
+    setAction(null);
+    applyProject(project);
+    notify(message);
+    return;
+  }
+  // A commit change aborts outstanding requests. Explanation reads also need
+  // the session lock held by the queued answer.
+  const previous = state.project, epoch = state.navigationEpoch;
+  if (project.commit === previous.commit) applyProject(project);
+  await finishQueuedAnswer();
+  if (epoch !== state.navigationEpoch) throw new DOMException('操作已取消', 'AbortError');
+  if (state.project === previous) applyProject(project);
 }
 
 function openQuestion(id) {
@@ -268,6 +327,7 @@ function openQuestion(id) {
   $('#questionInput').focus();
 }
 async function restoreProject() {
+  setAction('open');
   const conversation = await resumeConversation();
   if (state.remoteWork?.alive === false) { notify('後端已停止；請重新選取專案後重試', true); return; }
   await loadModels(conversation.model, conversation.reasoning_effort);
@@ -310,17 +370,15 @@ function buildMap(continuing = false, trigger = $('#mapButton')) {
     let result;
     try { result = await api('/api/map', { ...modelSelection(state), ...options }); }
     finally { finished = true; clearInterval(timer); }
-    showStop(null);
-    applyProject(result.project);
+    await publishAnalysis(result.project, '功能地圖已更新');
     await loadExplanations();
-    notify('功能地圖已更新');
   }, trigger);
 }
 for (const button of $$('[data-screen]')) button.addEventListener('click', () => {
   showScreen(button.dataset.screen);
 });
 $('#questionForm').addEventListener('submit', event => {
-  event.preventDefault(); const question = $('#questionInput').value.trim(); if (!question || state.busy || composing) return;
+  event.preventDefault(); const question = $('#questionInput').value.trim(); if (!question || composing) return;
   requestAnswer({ id: crypto.randomUUID(), question, node: state.context });
 });
 let composing = false;
