@@ -33,12 +33,12 @@ py -3.13 tests/live/windows_release.py $repoloreZip --codex $repoloreCodex
 
 ### 0.3.0 整合（2026-12-20）
 
-Windows x64、Python 3.13.13、Node.js 24.15.0、Playwright 與 Chromium，對應 main `ff9fb18` 加上版號 0.3.0。使用合成 Git 專案、受控選檔器與模型替身，執行方式見[開發指南](development.md#重跑測試)。
+Windows x64、Python 3.13.13、Node.js 24.15.0、Playwright 與 Chromium，對應 main `8a6044f`（含 T29～T34）。使用合成 Git 專案、受控選檔器與模型替身，執行方式見[開發指南](development.md#重跑測試)。
 
 - 完整 pytest 通過 510／510。
-- 前端單元測試 `node --test tests/ui/*.test.mjs` 通過 9／9。
-- 完整 Playwright 105 項：首跑 103 通過、2 失敗。`P01 U01` 單獨重跑通過，判定為整套負載下的偶發逾時；`T30 analysis scope` 為整合時的補讀按鈕回歸，修正後相關 7 項重跑通過。
-- 本機建置 `RepoLore-0.3.0-windows-x64.zip`，SHA-256 `3f877a6656560fce4c27b26983bdcf6d3bdd30250fbca21eb9dd98c821196a86`，同時產出 `install.ps1`。`packaging/windows/check.py` 驗證解壓後的內附 Python、Git、ripgrep、SDK 載入與三種語言索引。
+- 前端單元測試 `node --test tests/ui/*.test.mjs` 通過 16／16。
+- 完整 Playwright 通過 108／108，未跳過；`S03` 首次失敗後由設定的重試通過。
+- 本機建置 `RepoLore-0.3.0-windows-x64.zip`，SHA-256 `a84bb325346a7ee7027af9a56002150a4f5b5eb767f2a1fcfdab117869704bb9`，同時產出 `install.ps1`。`packaging/windows/check.py` 驗證解壓後的內附 Python、Git、ripgrep、SDK 載入與三種語言索引。
 - 一行安裝指令以本機 HTTP 在 Windows PowerShell 5.1 執行 `irm | iex` 安裝成功；GitHub `latest/download` 網址待發行後驗證。
 - 未執行真實模型、token 用量實測、原生選檔對話框與中文輸入法的實機驗收。
 
