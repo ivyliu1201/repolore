@@ -31,138 +31,16 @@ py -3.13 tests/live/windows_release.py $repoloreZip --codex $repoloreCodex
 
 ## 閱讀、來源與問答
 
-### T21 地圖送出清單與驗收腳本（2026-12-18）
+### 0.2.0 整合（2026-12-20）
 
-Windows、Python 3.13.13、pytest 9.2.0、Node.js 24.15.0、Playwright 1.61.0 與 Chromium。使用合成 Git 專案、受控選檔器與模型替身，執行方式見[開發指南](development.md#重跑測試)。
+Windows x64、Python 3.13.13、pytest 9.2.0、Node.js 24.15.0、Playwright 1.61.0 與 Chromium，對應 main `d745a96`。使用合成 Git 專案、受控選檔器與模型替身，執行方式見[開發指南](development.md#重跑測試)。
 
-- 完整 pytest 通過 343／343，涵蓋重新開啟、增量更新與只換 commit 時保存的送出紀錄。
-- 完整 Playwright 通過 90／90，未跳過或重試。重新整理時測試服務曾記錄 `WinError 10053`，接回問題與長回答定位均通過。
-- 在 1440 與 390 像素寬度檢視地圖狀態卡。展開後可查看上限標示、用量長條與來源，地圖落後目前版本時仍開啟地圖版本的片段。
-- [獨立腳本](development.md#獨立瀏覽器驗收)在本機 8768 埠重跑通過。工作區驗證兩種桌面尺寸，原生腳本執行 `--layout`、`--usage`。產品旅程在合成專案加入 `confirmUpload`，執行 `batch` 第 0、5 題，涵蓋等待時閱讀來源、重整接回、修改位置與重開專案。
-- 未執行 ZIP、真實專案與模型、原生選檔對話框或中文輸入法驗收。
-
-### T20 停止模型工作（2026-12-18）
-
-在 Windows 用 Python 3.13.13、Playwright 1.61.0、Chromium、合成 Git 專案與模型替身重驗合併版本 `623bfdf`。完整 pytest 通過 342／342。
-
-Playwright 在獨立副本以無頭模式、`slowMo: 0` 執行 88 項，通過 85 項。停止說明、重開說明快取與實際視窗縮放 3 項改用原設定（有視窗、`slowMo: 700`）重跑，通過 3／3。
-
-### T19 問答與修改規劃（2026-12-18）
-
-使用 Windows、Chromium、合成 Git 專案與模型替身。執行方式見[開發指南](development.md)。本輪不含 ZIP 與真實模型。
-
-- 完整 pytest 通過 333／333。
-- 完整 Playwright 通過 85／85，未跳過或重試。重新整理頁面時測試伺服器曾記錄 `WinError 10053`，接回問題與長回答定位案例均通過。
-- 1440×900 與 1280×800 下，問答頁開關詳情面板均無水平捲軸。從完整檔案返回後保留對話捲動位置，關閉詳情後鍵盤焦點可回到圖上節點。另檢視 390px 的修改位置卡，以及桌面版等待進度與隱私頁長條圖。
-
-Playwright 由 77 項增至 85 項，新增 8 項、修改 8 項，未刪除案例。
-
-<details>
-<summary>新增 8 項</summary>
-
-1. `T19 candidates use the cited declaration range and its indexed node type`
-2. `T19 impact limits direct callers and routes only supported relations across layers`
-3. `T19 plan groups positions, opens anchors and returns to the same conversation position`
-4. `T19 optional-only plan omits empty cards and columns`
-5. `T19 model markup in reasons and proposed paths stays inert`
-6. `T19 ordinary answer preserves evidence and links the collapsed disclosure list`
-7. `T19 progress shows only observed stages, locations and actual counts`
-8. `T19 privacy scales file counts and distinguishes empty exclusions`
-
-</details>
-
-<details>
-<summary>修改 8 項</summary>
-
-| 案例 | 驗證重點 |
-| --- | --- |
-| A12 A13 | 從個別回答的修改位置卡開啟詳情，歷史版本不套用目前圖譜。 |
-| U04 | 「做法與順序」保留連續編號與子項目。 |
-| D08 D12 D13 | 送出後仍可在問題上方看到節點脈絡。 |
-| T05 R16 | 修改位置卡列出程式、測試、文件與新增項目，保留共用引用及窄螢幕排列。 |
-| T07 R14 R15 R19 | 一般回答的證據預覽提供「在詳情查看來源」入口。 |
-| R01 R02 | 修正後的候選以修改位置卡呈現。 |
-| R04 R06 | 桌面與窄螢幕可查閱 12 個修改位置，從詳情開啟完整檔案後可返回原卡片。 |
-| T18 隱私彙總 | 分開檢查目錄長條與送出次數前十名的檔案長條。 |
-
-</details>
-
-### T18 功能地圖與專案框架（2026-12-18）
-
-使用 Windows、Chromium、合成 Git 專案與模型替身。執行方式見[開發指南](development.md)。本輪不含 ZIP 與真實模型。
-
-- 完整 pytest 通過 332／332。跨 commit 重新查證的說明保留生成版本，一般快取維持既有回傳欄位。
-- 完整 Playwright 通過 77／77，未跳過或重試。前一輪在第 76 項因 Chromium 載入 `map-view.js` 回報 `ERR_NO_BUFFER_SPACE` 而中止該案例，重跑全套通過。
-- 1440×900 與 1280×800 展開兩側面板時頁面沒有水平捲軸，收合後主畫面回復原寬。另檢視 390px 的選擇資料夾、模型選單與問答畫面。
-
-Playwright 由 110 項調整為 77 項。保留或改寫 67 項，包含全數問答案例。舊版 P20 移除技術徽章斷言，由 `P20 mismatched excerpt stays unreadable and technology versions remain distinct` 改名為 `P20 mismatched excerpt stays unreadable`，不重複計入增刪。
-
-<details>
-<summary>新增 10 項</summary>
-
-1. `T18 backend layers and verified count`
-2. `T18 frontend columns and unclassified implementations`
-3. `T18 mixed flow, typed edges, compact selection and node context`
-4. `T18 fourteen symbols stay separate and fifteen merge by file`
-5. `T18 changed files, filtered structure and incremental map update`
-6. `T18 panels release space and Escape closes details at desktop sizes`
-7. `T18 pinned full source restores node position and expands additional callers`
-8. `T18 consent gates explanation and preserves cached generation metadata`
-9. `T18 privacy aggregates disclosures, saves all patterns and confirms clearing`
-10. `T18 filenames and model markup remain inert text`
-
-</details>
-
-<details>
-<summary>刪除 43 項舊版面案例</summary>
-
-舊版功能卡、摺疊介紹、分組與縮放畫布、說明對話框已移除。仍適用的操作由分層表、雙面板、快取、問答及來源閱讀案例驗證。參數化案例依實際執行次數計算。
-
-1. `U02 repeated feature introduction appears once before and after explanation loading`
-2. `U01 U02 mixed cache readiness and inline flow refresh recover after failure`
-3. `Graph projection preserves hidden implementations and separates unverified edges without DOM`
-4. `Graph groups identify actual declarations and explain verified relation direction without duplicating nodes`
-5. `A supported flow reveals secondary functions inside the same declaration group`
-6. `UX19 a busy method stays compact and its distinct call targets remain reachable`
-7. `A08 A13 orphan lookup stays reachable and ambiguous symbols fall back to file`
-8. `P18 explicit supported flow leads to implementation without inventing graph edges`
-9. `D06 D07 D10 direct feature expansion keeps evidence-backed edges and supplementary relations`
-10. `UX02 UX03 dense relationships collapse and preserve readable nodes`
-11. `S01 S02 S03 S04 progressive graph and explanation dialog`
-12. `U02 S08 grouped core relations preserve all supplementary evidence`
-13. `P23 deep narrow map switches to a bounded chat without carrying page scroll`
-14. `U03 dialog close and ask controls remain aligned for long titles at supported sizes`
-15. `S04 narrow dialog stays reachable and graph can be dragged`
-16. `T07 R01 R02 dense maps, relations and responsive geometry`
-17. `M01 selecting a feature starts at its purpose and flow instead of skipping to the graph`
-18. `M02 catalog and graph remain accessible on desktop and phone with readable source roundtrip`
-19. `a feature awaiting plain-language copy leads with its catalog purpose and retains the full original`
-20. `PM10 feature reading has one catalog entry, visible limits and contextual question`
-21. `PM15 legacy structured summary keeps one flow in the feature reader`
-22. `feature reading separates legacy technical sections from purpose and visible limits`
-23. `a missing purpose falls back to the catalog while preserving a cached limit and its source`
-24. `PM16 narrow feature reading expands implementation graph only when requested`
-25. `PM11 initial indexing does not present an empty graph or failure warning`
-26. `PM-G06 method purpose is readable before opening from graph and search`
-27. `PM-G01 legacy feature offers a readable next step without promising a flow`
-28. `PM-G02 explicitly requested feature gains flow guidance and truthful card labels when evidence arrives`
-29. `PM-G03 cached explanation without flow evidence states its limit without inventing steps`
-30. `PM-G04 flow refresh retains reading focus on the map`
-31. `PM-G04 flow refresh retains reading focus through explanation and source`
-32. `Q03 legacy flow appears once while supporting evidence and full source remain reachable`
-33. `Q04 Q05 mobile feature-first reading keeps graph and current analysis state accessible`
-34. `R01 feature has one reading surface with sources and refresh`
-35. `R06 common toolbar actions have named icons`
-36. `P17 product overview keeps purpose visible while detail and technology start collapsed`
-37. `UX01 compact first viewport and meaningful overview edges`
-38. `T02 R03 two pages, integrated overview and evidence-backed badges`
-39. `U01 S06 S07 S09 collapsible overview, left navigation and zoom scale`
-40. `R05 relation grouping retains every symbol and distinct evidence`
-41. `R05 duplicate import rows expand symbol differences without changing the graph`
-42. `D01 D02 D05 D10 plus opens a wide dialog without losing the extended map or source position`
-43. `D03 D04 D11 long explanations keep flow, limits and exact source references readable`
-
-</details>
+- 完整 pytest 通過 472／472，含 15 組跨生態系分層 fixture。
+- 前端單元測試 `node --test tests/ui/*.test.mjs` 通過 7／7。
+- 完整 Playwright 通過 100／100，未跳過或重試，只驗桌面網頁版。
+- 本機建置 `RepoLore-0.2.0-windows-x64.zip`，SHA-256 `12c2d090b2e7eaa103781852b2c63873dedef3c9f5d56cbde675daf9c4f74beb`。`packaging/windows/check.py` 驗證解壓後的內附 Python、Git、ripgrep、SDK 載入與三種語言索引。
+- 另以使用者授權的真實專案資料副本（不呼叫模型）檢視地圖、詳情與問答版面，並在 7 個本機專案比對本機分層的前後端歸屬。
+- 未執行真實模型、原生選檔對話框、中文輸入法與 0.1.0 升級搬移的實機驗收。
 
 ### 舊版閱讀與問答（2026-11）
 
