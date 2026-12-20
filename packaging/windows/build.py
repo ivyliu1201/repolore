@@ -129,7 +129,7 @@ def main():
     preview = os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
     command = write_install_command(artifact, checksum, version, os.getenv("GITHUB_REPOSITORY"),
                                     from_current_directory=preview)
-    print(f"{artifact}\nSHA256 {checksum}\nPowerShell: {command}")
+    print(f"{artifact}\nSHA256 {checksum}\nPowerShell: {artifact.with_name('install.ps1')}\n{command}")
 
 
 if __name__ == "__main__":

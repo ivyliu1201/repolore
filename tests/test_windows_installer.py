@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 import sysconfig
@@ -18,7 +19,9 @@ import pytest
 
 
 pytestmark = pytest.mark.skipif(sys.platform != 'win32', reason='Windows PowerShell installer')
-COMMAND_GENERATOR = Path(__file__).resolve().parents[1] / 'packaging/windows/install_command.py'
+ROOT = Path(__file__).resolve().parents[1]
+COMMAND_GENERATOR = ROOT / 'packaging/windows/install_command.py'
+render = runpy.run_path(str(COMMAND_GENERATOR))['write_install_command']
 LICENSE_PATH = ('runtime/Lib/site-packages/pywin32-312.dist-info/licenses/'
                 'com/win32comext/mapi/src/MAPIStubLibrary/LICENSE')
 
@@ -28,6 +31,22 @@ def test_release_artifact_name(monkeypatch):
     build = runpy.run_path(str(COMMAND_GENERATOR.with_name('build.py')))
     assert build['PROJECT']['name'] == 'repolore'
     assert build['ARTIFACT'].name == 'RepoLore-0.2.0-windows-x64.zip'
+
+
+def test_release_publishes_readme_installer():
+    workflow = (ROOT / '.github/workflows/windows-release.yml').read_text(encoding='utf-8')
+    readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+    command = 'irm https://github.com/ivyliu1201/repolore/releases/latest/download/install.ps1 | iex'
+    upload = workflow.split('actions/upload-artifact@')[1].split('if-no-files-found')[0]
+    assert 'artifacts/release/install.ps1' in upload
+    assert 'artifacts/release/RepoLore-*' in upload
+    assert 'gh release create "$GITHUB_REF_NAME" release/*' in workflow
+    notes = workflow.split('Publish verified assets')[1]
+    # Release notes name the publishing repository, so forks link to their own assets.
+    template = command.replace('ivyliu1201/repolore', '$GITHUB_REPOSITORY')
+    assert notes.split('\\`\\`\\`powershell')[1].split('\\`\\`\\`')[0].strip() == template
+    assert 'Quickstart.txt' in notes and '.install.txt' not in notes
+    assert command in [line.strip() for line in readme.splitlines()]
 
 
 def test_release_includes_application_resources(tmp_path, monkeypatch):
@@ -41,6 +60,9 @@ def test_release_includes_application_resources(tmp_path, monkeypatch):
 @pytest.fixture
 def release(tmp_path):
     """A real Python executable, with an inert desktop module in place of login and UI."""
+    tools = tmp_path / 'tools'
+    tools.mkdir()
+    (tools / 'codex.cmd').write_text('@if "%1"=="--version" exit /b 0\n@exit /b 1\n', encoding='ascii')
     assets = tmp_path / 'assets'
     assets.mkdir()
     package = assets / 'RepoLore-test-windows-x64.zip'
@@ -86,11 +108,16 @@ def install(local, launch_record, url, digest):
     return run_paste(generate(url, digest), local, launch_record, local.parent)
 
 
-def run_paste(block, local, launch_record, cwd):
+def run_paste(block, local, launch_record, cwd, *, answer=None, shell='powershell.exe'):
     # Run the exact Release command as if pasted, under the user's execution policy.
     command = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n" + block
-    env = {**os.environ, 'LOCALAPPDATA': str(local), 'REPOLORE_TEST_LAUNCH': str(launch_record)}
-    return subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command],
+    tools = local.parent / 'tools'
+    system = Path(os.environ['SystemRoot']) / 'System32'
+    env = {**os.environ, 'LOCALAPPDATA': str(local), 'REPOLORE_TEST_LAUNCH': str(launch_record),
+           'PATH': os.pathsep.join(map(str, [tools, system]))}
+    flags = ['-NonInteractive'] if answer is None else []
+    return subprocess.run([shell, '-NoProfile', *flags, '-Command', command],
+                          input='' if answer is None else answer + '\n',
                           env=env, cwd=cwd, capture_output=True, timeout=90,
                           encoding='utf-8', errors='replace')
 
@@ -106,9 +133,100 @@ def assert_launched(result, launch_record, local):
     return root
 
 
+def test_release_script_pins_package_and_checksum(release):
+    package, digest = release
+    with pytest.raises(ValueError, match='owner/repository'):
+        render(package, digest, 'test', 'bad/repo/extra')
+    command = render(package, digest, 'test', 'fixture/repository')
+    script = package.with_name('install.ps1').read_bytes()
+    assert script.startswith(b'\xef\xbb\xbf')
+    assert script == command.read_bytes()
+    assert f'https://github.com/fixture/repository/releases/download/vtest/{package.name}'.encode() in script
+    assert digest.encode() in script
+    assert b'param(' not in script and b'$PSScriptRoot' not in script
+
+
+def test_check_rejects_missing_or_stale_installer(release):
+    package, digest = release
+    package.with_suffix('.zip.sha256').write_text(digest, encoding='ascii')
+    check = runpy.run_path(str(COMMAND_GENERATOR.with_name('check.py')))['check']
+    with pytest.raises(FileNotFoundError, match='install.ps1'):
+        check(package)
+    render(package, '0' * 64, 'test', None)
+    with pytest.raises(ValueError, match='install.ps1 checksum'):
+        check(package)
+    render(package, digest, 'test', None)
+    script = package.with_name('install.ps1')
+    script.write_bytes(script.read_bytes().removeprefix(b'\xef\xbb\xbf'))
+    with pytest.raises(ValueError, match='UTF-8 BOM'):
+        check(package)
+
+
+def test_local_script_runs_via_invoke_expression(tmp_path, release):
+    package, digest = release
+    render(package, digest, 'test', None)
+    assert package.as_uri() in package.with_name('install.ps1').read_text(encoding='utf-8-sig')
+    local = tmp_path / 'Local'
+    record = tmp_path / 'launch.json'
+    result = run_paste('Get-Content -Raw install.ps1 | Invoke-Expression', local, record, package.parent)
+    root = assert_launched(result, record, local)
+    assert (root / '.installed-sha256').read_text() == digest
+
+
+@pytest.mark.parametrize('shell', ['powershell.exe', 'pwsh.exe'] if shutil.which('pwsh.exe') else ['powershell.exe'])
+def test_one_line_install_from_local_release_server(tmp_path, release, shell):
+    package, digest = release
+    render(package, digest, 'test', None)
+    local = tmp_path / 'Local'
+    record = tmp_path / 'launch.json'
+    with serve(package.parent) as server:
+        command = f'irm {server}/install.ps1 | iex'
+        assert_launched(run_paste(command, local, record, tmp_path, shell=shell), record, local)
+        record.unlink()
+        render(package, 'f' * 64, 'test', None)
+        result = run_paste(command, local, record, tmp_path, shell=shell)
+    assert result.returncode != 0
+    assert 'SHA-256 不符' in result.stdout + result.stderr
+    assert not record.exists()
+    assert (local / 'RepoLore' / digest[:16] / '.installed-sha256').read_text() == digest
+
+
+@pytest.mark.parametrize('npm,answer', [
+    ('missing', None), ('available', 'N'), ('available', 'yes'), ('available', None),
+    ('failed', 'Y'), ('broken-cli', 'Y'), ('available', 'Y'),
+])
+def test_missing_codex_requires_consent_and_working_cli(tmp_path, release, npm, answer):
+    package, digest = release
+    render(package, digest, 'test', None)
+    local = tmp_path / 'Local'
+    record = tmp_path / 'launch.json'
+    tools = tmp_path / 'tools'
+    (tools / 'codex.cmd').unlink()
+    log = tools / 'npm-args.txt'
+    if npm != 'missing':
+        (tools / 'npm.cmd').write_text(
+            '@echo %*>"%~dp0npm-args.txt"\n'
+            f'@>"%~dp0codex.cmd" echo @exit /b {int(npm == "broken-cli")}\n'
+            f'@exit /b {int(npm == "failed")}\n', encoding='ascii')
+    result = run_paste('Get-Content -Raw install.ps1 | Invoke-Expression', local, record,
+                       package.parent, answer=answer)
+    if answer == 'Y':
+        assert log.read_text().strip() == 'install -g @openai/codex'
+        if npm == 'available':
+            assert_launched(result, record, local)
+            return
+    else:
+        assert not log.exists()
+    assert result.returncode != 0, result.stdout + result.stderr
+    diagnostic = result.stdout + result.stderr
+    assert 'https://nodejs.org/en/download' in diagnostic
+    assert 'https://developers.openai.com/codex/cli/' in diagnostic
+    assert 'FullyQualifiedErrorId' not in diagnostic
+    assert not local.exists() and not record.exists()
+
+
 def test_manual_build_can_be_moved_and_installed_before_release(tmp_path, release):
     package, digest = release
-    render = runpy.run_path(str(COMMAND_GENERATOR))['write_install_command']
     script = render(package, digest, 'test', 'fixture/repository', from_current_directory=True)
     downloaded = tmp_path / '下載測試包'
     package.parent.rename(downloaded)

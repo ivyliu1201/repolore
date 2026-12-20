@@ -10,11 +10,12 @@
 py -3.13 packaging/windows/build.py
 ```
 
-成功後，`artifacts/release/` 內會有發行 ZIP、`.zip.sha256` 與 `.install.txt`。本機建置的指令記錄 ZIP 的絕對路徑，請保留 ZIP 的位置，開啟文字檔，複製全文貼到 Windows PowerShell。若要把成品搬到另一台電腦，可直接帶 ZIP，依包內 `Quickstart.txt` 啟動。
+建置會在 `artifacts/release/` 產生 ZIP、`.zip.sha256`、`install.ps1` 與同內容的 `.install.txt`。兩份安裝腳本均使用 UTF-8 BOM，內嵌 ZIP 的 SHA-256。本機建置使用 ZIP 的絕對檔案 URI，請保留 ZIP 的位置，將 `.install.txt` 全文貼到 PowerShell。若要搬到另一台電腦，可只帶 ZIP，依包內 `Quickstart.txt` 啟動。
 
-發版前確認 `pyproject.toml` 的版號與要建立的 Git 標籤一致。
+[Windows 發行流程](../.github/workflows/windows-release.yml)會核對安裝腳本與 ZIP 的雜湊、驗證解壓後的成品並執行安裝器測試。
 
-手動執行 GitHub Actions 時，下載 `windows-x64` artifact 並解開外層封存檔，在內層 ZIP 所在目錄開啟 PowerShell 再貼上指令。標籤發行則使用 GitHub Release 資產網址。建置、解壓驗證及安裝器測試都在發行流程內。[Windows 發行流程](../.github/workflows/windows-release.yml)
+- 手動執行 GitHub Actions 時，下載 `windows-x64` artifact 並解開外層封存檔，在內層 ZIP 所在目錄開啟 PowerShell，再貼上 `.install.txt` 全文。腳本從目前目錄讀取 ZIP。
+- 標籤發行時，Git 標籤須為 `v<pyproject.toml 版號>`。發行頁的一行指令從 `releases/latest/download/install.ps1` 取得腳本，腳本內的 ZIP 網址固定指向該次發行的標籤。
 
 ## 建立開發環境
 

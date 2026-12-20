@@ -13,6 +13,11 @@ def check(artifact):
         checksum = hashlib.file_digest(stream, "sha256").hexdigest()
     if checksum != artifact.with_suffix(".zip.sha256").read_text().split()[0]:
         raise ValueError("ZIP checksum mismatch")
+    installer = artifact.with_name("install.ps1").read_text(encoding="utf-8")
+    if not installer.startswith("\ufeff"):
+        raise ValueError("install.ps1 requires a UTF-8 BOM")
+    if f"$Sha256 = '{checksum}'" not in installer.splitlines():
+        raise ValueError("install.ps1 checksum mismatch")
     with tempfile.TemporaryDirectory(prefix="RepoLore ") as directory:
         temporary = Path(directory)
         root = temporary / "RepoLore"

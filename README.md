@@ -49,22 +49,25 @@ flowchart LR
 
 ## 安裝 Windows x64 版
 
-以下說明適用於 RepoLore 0.2.0。安裝前請確認發行頁的版本。
+請準備瀏覽器與可使用 Codex 的帳號。發行包已內含 Python、Git、ripgrep 與語言解析器。
 
-準備 Windows x64、瀏覽器，以及可使用模型的 Windows 版 Codex CLI。可在 PowerShell 執行 `codex --version` 確認；若 npm 的 PowerShell 指令碼受限，可用 `codex.cmd --version`。發行包已內含 Python、Git、ripgrep 與語言解析器。[Codex CLI 安裝說明](https://developers.openai.com/codex/cli/)
+1. **確認 Codex CLI**。在 PowerShell 執行 `codex --version` 或 `codex.cmd --version`。若尚未安裝且已有 npm，第 2 步會詢問是否執行 `npm install -g @openai/codex`，輸入 Y 才會安裝。也可先自行安裝 [Node.js](https://nodejs.org/en/download) 與 [Codex CLI](https://developers.openai.com/codex/cli/)。
+2. **開啟 Windows PowerShell 5.1 或 PowerShell 7**，貼上下方指令並按 Enter。指令會下載並執行最新發行版的 [install.ps1](https://github.com/ivyliu1201/repolore/releases/latest/download/install.ps1)，可先下載檢視[腳本原始碼](packaging/windows/install.ps1)。腳本會下載同版 ZIP，依內嵌的 SHA-256 核對檔案，解壓至 `%LOCALAPPDATA%\RepoLore`，建立桌面捷徑並啟動，全程不需系統管理員權限。
 
-1. 開啟 **[RepoLore 最新 Windows 發行版](https://github.com/ivyliu1201/repolore/releases/latest)**，展開「顯示 PowerShell 安裝指令」，複製整段指令。
-2. 從開始功能表開啟 **Windows PowerShell**，貼上並按 Enter。安裝程式會下載 ZIP、核對 SHA-256、解壓縮並建立桌面捷徑。
-3. 若出現 Codex 官方登入頁，依提示完成授權。瀏覽器顯示 **選擇本機資料夾** 就可以開始。若瀏覽器未自動開啟，請將啟動視窗中的本機網址貼到瀏覽器。
+   ```powershell
+   irm https://github.com/ivyliu1201/repolore/releases/latest/download/install.ps1 | iex
+   ```
 
-**下次使用**可雙擊桌面的「RepoLore」。若 Windows App Control 封鎖捷徑，重貼同一版安裝指令即可沿用既有安裝。使用期間保留啟動視窗，結束時按 Ctrl+C。
+3. **登入 Codex**。若出現官方登入頁，依提示完成授權。瀏覽器顯示 **選擇本機資料夾** 就可以開始。若瀏覽器未自動開啟，請將啟動視窗中的本機網址貼到瀏覽器。
 
-**更新版本**時，先結束舊版，再貼上新版發行頁的指令。各版本安裝在 `%LOCALAPPDATA%\RepoLore` 下的獨立目錄，新版啟動時會更新捷徑。
+**下次使用**可雙擊桌面的「RepoLore」。使用期間保留啟動視窗，結束時按 Ctrl+C。
+
+**更新版本**或 Windows App Control 封鎖捷徑時，先結束舊版，再貼上同一行指令。若已安裝最新版，會直接啟動。新版會安裝到獨立目錄，啟動時更新捷徑。
 
 <details>
 <summary>手動下載 ZIP 與啟動方式</summary>
 
-從發行頁的 **Assets** 下載 `RepoLore-<版本>-windows-x64.zip`，選「解壓縮全部」，將整個 `RepoLore` 資料夾放到要保留的位置。
+先備妥 Codex CLI。從[最新發行頁](https://github.com/ivyliu1201/repolore/releases/latest)的 **Assets** 下載 `RepoLore-<版本>-windows-x64.zip`，選「解壓縮全部」，將整個 `RepoLore` 資料夾放到要保留的位置。
 
 開啟該資料夾，確認看得到 `runtime` 與 `Quickstart.txt`。在檔案總管網址列輸入 `powershell` 並按 Enter，執行下列命令。
 

@@ -66,7 +66,7 @@ sequenceDiagram
 | --- | --- | --- |
 | 啟動與資料相容 | `app/settings.py` 統一讀取新舊環境變數。`app/desktop.py` 和 `app/main.py` 啟動時呼叫 `prepare_data_dir`，將選定目錄交給 `app/repository.py` 的 `database_path`。桌面版切換專案時沿用同一目錄。Node 驗收工具在 `tests/ui/runtime.mjs` 使用相同的變數優先序。 | `tests/test_settings.py`、`tests/test_windows_desktop.py` |
 | Windows 啟動、捷徑、選檔 | `app/desktop.py` 管理啟動選項與開瀏覽器；`app/workspace/shortcut.py` 透過 Windows Shell 建立或更新使用者桌面捷徑；`app/folder_picker.py` 在獨立程序顯示原生選擇器。 | `tests/test_windows_desktop.py`、最終 ZIP |
-| Windows 安裝與發版 | `packaging/windows/build.py` 建置可攜 ZIP，`install_command.py` 將資產網址與雜湊寫入可複製的指令。`install.ps1` 負責下載、校驗、安裝與啟動。`.github/workflows/windows-release.yml` 將指令放入 Release 說明。 | `tests/test_windows_installer.py`、`packaging/windows/check.py`、`tests/live/windows_release.py` |
+| Windows 安裝與發版 | `packaging/windows/build.py` 建置可攜 ZIP，`install_command.py` 將資產網址與雜湊寫入安裝腳本。`install.ps1` 負責檢查 Codex CLI、下載、校驗、安裝與啟動。`.github/workflows/windows-release.yml` 發布腳本與 ZIP，在 Release 說明提供一行安裝指令。 | `tests/test_windows_installer.py`、`packaging/windows/check.py`、`tests/live/windows_release.py` |
 | HTTP 端點與工作排程 | `app/workspace/http.py` 管同源、安全標頭、明列靜態資產與錯誤映射；`coordinator.py` 管專案切換、工作身分、取消與單題排隊。 | `tests/test_web.py`、`tests/test_workspace_cancel.py`、`tests/test_conversations.py` |
 | 停止模型工作 | `web/app.js` 顯示停止按鈕，`app/workspace/coordinator.py` 與 `app/web_worker.py` 將請求交給 `app/agent/session.py`、`app/agent/codex_backend.py`。處理順序見下方「停止模型回合」。 | `tests/test_web.py`、`tests/test_worker_pipe.py`、`tests/test_models.py`、`tests/ui/cases/chat.mjs`、`tests/ui/cases/explanations.mjs` |
 | 本機／Docker 程序傳輸 | `app/web_bridge.py` 依請求 ID 分派回應、管理 Docker 容器。原生 worker 與同專案鎖由 `app/workspace/native.py` 管理，`windows_job.py` 回收子程序。 | `tests/test_worker_pipe.py`、`tests/test_windows_desktop.py` |
