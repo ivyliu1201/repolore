@@ -2,21 +2,21 @@
 
 ## 0.3.0 整合（2026-12-20）
 
-Windows x64、Python 3.13.13、Node.js 24.15.0、Playwright 與 Chromium，對應 main `8a6044f`（含 T29～T34）。使用合成 Git 專案、受控選檔器與模型替身，執行方式見[開發指南](development.md#重跑測試)。
+Windows x64、Python 3.13.13、Node.js 24.15.0、Playwright 與 Chromium，對應 main `8a6044f`。使用合成 Git 專案、受控選檔器與模型替身，執行方式見[開發指南](development.md#重跑測試)。
 
-- 完整 pytest 通過 510／510。
-- 前端單元測試 `node --test tests/ui/*.test.mjs` 通過 16／16。
-- 完整 Playwright 通過 108／108，未跳過；`S03` 首次失敗後由設定的重試通過。
-- 本機建置 `RepoLore-0.3.0-windows-x64.zip`，SHA-256 `a84bb325346a7ee7027af9a56002150a4f5b5eb767f2a1fcfdab117869704bb9`，同時產出 `install.ps1`。`packaging/windows/check.py` 驗證解壓後的內附 Python、Git、ripgrep、SDK 載入與三種語言索引。
+- pytest 全部 510 項通過。
+- 前端單元測試全部 16 項通過。
+- Playwright 全部 108 項通過，無跳過。「延遲回傳的說明仍對應原節點」首次失敗，自動重試通過。
+- 本機建置 `RepoLore-0.3.0-windows-x64.zip`，SHA-256 `a84bb325346a7ee7027af9a56002150a4f5b5eb767f2a1fcfdab117869704bb9`，同時產出 `install.ps1`。`packaging/windows/check.py` 驗證解壓後的內附 Python、Git、ripgrep、Codex SDK 載入與三種語言索引。
 - Windows PowerShell 5.1 透過本機 HTTP 執行 `irm | iex` 安裝成功。
 - 未執行真實模型、token 用量實測、原生選檔對話框與中文輸入法的實機驗收。
 
 ## Windows 發行與安裝（2026-12-20）
 
 - GitHub Actions 已發布 [v0.3.0](https://github.com/ivyliu1201/repolore/releases/tag/v0.3.0)。`install.ps1` 內嵌的網址指向該版 ZIP，SHA-256 與發行頁的 `.zip.sha256` 一致，為 `62826a41dd116c197952ca661ddce4789d20105d443f4ab5cba6870612b12f68`。
-- 使用者在 PowerShell 執行 [README 的一行安裝指令](../README.md#安裝-windows-x64-版)（`irm …/releases/latest/download/install.ps1 | iex`），成功安裝並啟動 RepoLore。
+- 使用者在 PowerShell 執行 [README 的一行安裝指令](../README.md#安裝-windows-x64-版)，成功安裝並啟動 RepoLore。
 
-本機建置與 GitHub Actions 各自產生 ZIP，封存時間會影響雜湊。核對使用者下載的 ZIP 時，以同一個 Release 所附的 `.zip.sha256` 為準。[正式發行頁](https://github.com/ivyliu1201/repolore/releases/latest)
+封存時間會影響 ZIP 雜湊。下載成品請以[同版發行頁](https://github.com/ivyliu1201/repolore/releases/latest)的 `.zip.sha256` 核對。
 
 ### 重跑成品驗收
 
