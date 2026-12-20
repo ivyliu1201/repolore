@@ -1,5 +1,6 @@
 """Infer file and symbol responsibilities and reuse blob-verified map labels."""
 from collections import defaultdict
+from itertools import zip_longest
 import json
 from pathlib import PurePosixPath
 from posixpath import splitext
@@ -300,6 +301,46 @@ def entry_paths(layers):
 
 def reading_hints(snapshot):
     return {side: names[:15] for side, names in entry_paths(local_layers(snapshot)).items()}
+
+
+def reading_sides(layers):
+    """Keep all eligible files in priority order, even beyond the outline budget."""
+    eligible = [path for path, label in layers.items()
+                if label["side"] in ("前端", "後端") and label["layer"] in LAYERS[:-1]]
+    eligible.sort(key=lambda path: (LAYERS.index(layers[path]["layer"]), path))
+    return {path: layers[path]["side"] for path in eligible}
+
+
+def reading_outline(snapshot, max_chars=12000):
+    layers = local_layers(snapshot)
+    paths = defaultdict(list)
+    sides = reading_sides(layers)
+    for path, side in sides.items():
+        paths[side].append(path)
+    symbols = defaultdict(list)
+    declarations = FUNCTION_DECLARATIONS | {"component", "constructor_declaration"}
+    for node in snapshot.get("nodes", []):
+        if node["path"] in sides and (node["type"] == "API" or node.get("declaration") in declarations):
+            symbols[node["path"]].append([node["name"], node["line"], node["end_line"]])
+
+    outline = {}
+    size = 2  # Outer braces. Count each array header and separator only once.
+    for pair in zip_longest(paths["前端"], paths["後端"]):
+        for path in pair:
+            if path is None:
+                continue
+            side = layers[path]["side"]
+            item = dict(path=path, layer=layers[path]["layer"],
+                        symbols=sorted(symbols[path], key=lambda symbol: symbol[1]))
+            size += len(json.dumps(item, ensure_ascii=False))
+            if side not in outline:
+                size += len(json.dumps({side: []}, ensure_ascii=False)) - 2
+            if outline:
+                size += 2
+            if size > max_chars:
+                return outline
+            outline.setdefault(side, []).append(item)
+    return outline
 
 
 def _name_layer(name):

@@ -13,8 +13,9 @@ def test_model_catalog_reuse_is_bounded_copied_and_never_hides_dead_worker(monke
     import app.web_bridge as bridge
     monkeypatch.setattr(DockerProject, '_model_catalog', None)
     monkeypatch.setattr(bridge, 'resolve_model', lambda: 'configured')
+    monkeypatch.setattr(bridge, 'resolve_reasoning_effort', lambda: 'medium')
     worker = DockerProject.__new__(DockerProject)
-    process = FakeProcess(*({'ok': True, 'models': [{'id': name}], 'default': name} for name in 'abc'))
+    process = FakeProcess(*({'ok': True, 'models': [{'id': name}], 'default': name} for name in 'abcd'))
     monkeypatch.setattr(subprocess, 'Popen', lambda *args, **kwargs: process)
     worker._start(['docker'])
     first = worker.dispatch({'action':'models'})
@@ -22,10 +23,12 @@ def test_model_catalog_reuse_is_bounded_copied_and_never_hides_dead_worker(monke
     second = worker.dispatch({'action':'models'})
     assert second['models'] == [{'id':'a'}]
     assert len(worker.process.stdin.getvalue().splitlines()) == 1
-    DockerProject._model_catalog = ('configured',monotonic()-301,second)
+    DockerProject._model_catalog = (('configured', 'medium'), monotonic()-301, second)
     assert worker.dispatch({'action':'models'})['default'] == 'b'
     monkeypatch.setattr(bridge, 'resolve_model', lambda:'changed')
     assert worker.dispatch({'action':'models'})['default'] == 'c'
+    monkeypatch.setattr(bridge, 'resolve_reasoning_effort', lambda: 'low')
+    assert worker.dispatch({'action':'models'})['default'] == 'd'
     worker.stopping.set()
     with pytest.raises(RuntimeError,match='停止'):
         worker.dispatch({'action':'models'})

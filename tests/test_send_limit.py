@@ -13,7 +13,7 @@ from app.agent.session import AgentSession
 from app.indexer import index_repository
 from app.main import main
 from app.settings import resolve_send_limit
-from app.source_tools import SendLimitReached, SourceTools
+from app.source_tools import SendLimitReached, SideReserved, SourceTools
 from app.storage import Storage
 from app.workspace.project import WebProject
 from tests.support.fake_backend import Backend
@@ -33,11 +33,88 @@ def source(repository, tmp_path):
     return SourceTools(repo, database, revision, tmp_path / 'log.jsonl', send_limit=1000)
 
 
+@pytest.fixture
+def balanced(repository, tmp_path):
+    repo, database, write, commit, _ = repository
+    write('service.py', '#' * 637 + '\n' + '#needle' + 'x' * 40 + '\n' + '#' * 597 + '\n')
+    write('web/App.vue', 'x' * 147 + '\nx\n')
+    write('web/B.vue', 'x\n')
+    write('README.md', 'x' * 157 + '\n')
+    revision = commit()
+    index_repository(repo, database)
+    sides = {'web/App.vue': '前端', 'web/B.vue': '前端', 'service.py': '後端'}
+    source = SourceTools(repo, database, revision, tmp_path / 'balanced.jsonl', send_limit=1000, sides=sides)
+    source.begin_turn()
+    return source
+
+
+def test_side_reservation_rejects_read_and_search_without_exhausting_budget(balanced):
+    assert balanced.read_source('service.py', 1, 1)['remaining_chars'] == 360
+    with pytest.raises(SideReserved, match='後端 已用本輪 65% 額度，請先讀 前端 的入口：web/App.vue'):
+        balanced.read_source('service.py', 2, 2)
+    with pytest.raises(SideReserved):
+        balanced.search_source('needle')
+    receipts = read_receipts(balanced.evidence_log)
+    assert [r['kind'] for r in receipts] == ['turn', 'read']
+    assert not sent_items(receipts)['limit_reached']
+    assert balanced.read_source('web/App.vue', 1, 1)['remaining_chars'] == 210
+    assert balanced.read_source('service.py', 2, 2)['remaining_chars'] == 160
+    assert balanced.read_source('README.md')['remaining_chars'] == 0
+    with pytest.raises(SendLimitReached):
+        balanced.read_source('service.py', 2, 2)
+    balanced.begin_turn()
+    balanced.read_source('service.py', 1, 1)
+    balanced.read_source('web/App.vue', 2, 2)
+    with pytest.raises(SideReserved, match='入口：web/B.vue'):
+        balanced.search_source('needle')
+    balanced.read_source('web/B.vue')
+    assert balanced.search_source('needle')['remaining_chars'] == 305
+
+
+def test_side_reservation_serializes_parallel_reads(balanced):
+    balanced.read_source('service.py', 3, 3)
+    barrier = Barrier(2)
+
+    def read():
+        barrier.wait(timeout=10)
+        return balanced.read_source('service.py', 2, 2)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        calls = [pool.submit(read) for _ in range(2)]
+    assert sum(call.exception() is None for call in calls) == 1
+    assert sum(isinstance(call.exception(), SideReserved) for call in calls) == 1
+    receipts = read_receipts(balanced.evidence_log)
+    assert [r['kind'] for r in receipts] == ['turn', 'read', 'read']
+    assert sent_items(receipts)['chars'] == 650
+
+
+def test_stdio_reconstructs_sides_and_keeps_round_open(balanced):
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
+    config = runtime_config(balanced)['mcp_servers']['repolore']
+
+    async def exercise():
+        params = StdioServerParameters(command=config['command'], args=config['args'])
+        async with stdio_client(params) as streams, ClientSession(*streams) as client:
+            await client.initialize()
+            query = dict(path='service.py', start=1, end=1)
+            assert not (await client.call_tool('read_source', query)).is_error
+            reply = await client.call_tool('search_source', dict(query='needle'))
+            assert reply.is_error and 'web/App.vue' in reply.content[0].text
+            assert not (await client.call_tool('read_source', dict(path='web/App.vue'))).is_error
+            assert not (await client.call_tool('search_source', dict(query='needle'))).is_error
+
+    asyncio.run(exercise())
+    assert not sent_items(read_receipts(balanced.evidence_log))['limit_reached']
+
+
 def test_mode_limits_and_unread_reset_in_one_log(source):
     class Recording(Backend):
         def run(self, mode, question, tools):
             answer = super().run(mode, question, tools)
             self.log = tools.evidence_log
+            assert tools.sides is None
             answer['unread'] = [dict(path='other.py', reason='確認入口')]
             return answer
 
@@ -45,7 +122,7 @@ def test_mode_limits_and_unread_reset_in_one_log(source):
     with closing(AgentSession(source.repository.root, source.database, backend)) as session:
         for mode in ('overview', 'chat', 'explain'):
             assert session.ask(mode, 'Question')['unread'] == []
-        assert [r['limit'] for r in read_receipts(backend.log) if r['kind'] == 'turn'] == [200000, 120000, 120000]
+        assert [r['limit'] for r in read_receipts(backend.log) if r['kind'] == 'turn'] == [120000, 60000, 60000]
 
 
 def test_unread_uses_only_this_turn_and_keeps_first_ten_valid_paths(repository, monkeypatch):
@@ -210,9 +287,9 @@ def test_web_and_cli_return_usage_after_rejection(source, monkeypatch, capsys):
         assert answer['unread'] == [dict(path='other.py', reason='確認其他入口')]
         read = dict(kind='read', path='service.py', start=1, end=2)
         if answer is explanation:
-            assert answer['sent'] == dict(items=[read], chars=1007, limit_reached=True)
+            assert answer['sent'] == dict(items=[read], chars=1007, limit_reached=True, tokens=None)
         else:
-            assert answer['sent'] == dict(items=[read, read], chars=2014, rounds=2, limit_reached=True)
+            assert answer['sent'] == dict(items=[read, read], chars=2014, rounds=2, limit_reached=True, tokens=None)
 
 
 def test_no_turn_or_log_means_unlimited(source):
@@ -317,10 +394,10 @@ def test_numbered_read_uses_real_mcp_response_and_host_turn(source):
 def test_send_limit_configuration(tmp_path):
     config = tmp_path / 'agent.toml'
     config.write_text('[agent]\n', encoding='utf-8')
-    assert resolve_send_limit(config) == resolve_send_limit() == 120000
+    assert resolve_send_limit(config) == resolve_send_limit() == 60000
     config.write_text('[agent]\nrequest_source_chars = 17', encoding='utf-8')
     assert resolve_send_limit(config) == 17
-    assert resolve_send_limit(config, mode='overview') == resolve_send_limit(mode='overview') == 200000
+    assert resolve_send_limit(config, mode='overview') == resolve_send_limit(mode='overview') == 120000
     config.write_text('[agent]\nmap_source_chars = 31', encoding='utf-8')
     assert resolve_send_limit(config, mode='overview') == 31
     for invalid in ('0', '-1', '"2"', 'true', '1.5'):

@@ -36,7 +36,7 @@ py -3.13 -m venv .venv
 | 開發 Docker 網頁流程 | 完成下方的容器登入後，執行 `.\.venv\Scripts\python.exe -m app.web --port 8766`，開啟終端機顯示的本機位址。 |
 
 - `REPOLORE_DATA_DIR` 可指定目標專案外的分析資料目錄，預設位置見 [README 的資料與隱私](../README.md#資料與隱私)。
-- `REPOLORE_MODEL` 用於指定模型，選擇優先序見[規格 §8.1](spec.md#81-模型選擇)。環境變數範例見 [.env.example](../.env.example)。
+- `REPOLORE_MODEL` 指定模型，`REPOLORE_REASONING_EFFORT` 覆寫 `app/config/agent.toml` 的 `[agent].reasoning_effort`。推理程度預設 `medium`，在 TOML 設為 `""` 可沿用 Codex 預設。選擇優先序見[規格 §8.1](spec.md#81-模型選擇)。環境變數範例見 [.env.example](../.env.example)。
 - `app/config/agent.toml` 的 `[agent]` 下，`request_source_chars` 設定問答與說明上限，`map_source_chars` 設定地圖與介紹更新上限。`auto_rounds` 設定含首輪的自動輪數上限，預設 2，設為 1 時只跑首輪。三者均須為正整數，額度與計算方式見[規格 §3.5](spec.md#35-送出量限制)。
 
 ## Docker 建置與登入

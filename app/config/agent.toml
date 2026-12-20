@@ -1,8 +1,10 @@
 [agent]
 # 留空時沿用 Codex 預設；前端單次選擇及 REPOLORE_MODEL 優先。
 model = ""
-# 暫定值，依實測調整
-request_source_chars = 120000
-# 暫定值，依實測調整
-map_source_chars = 200000
+# 推理程度留空時沿用 Codex 預設，單次選擇及 REPOLORE_REASONING_EFFORT 優先。
+reasoning_effort = "medium"
+# 問答與節點說明每輪最多送出的來源字元數。
+request_source_chars = 60000
+# 地圖分析與介紹更新每輪最多送出的來源字元數。
+map_source_chars = 120000
 auto_rounds = 2

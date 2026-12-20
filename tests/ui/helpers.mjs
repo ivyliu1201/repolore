@@ -57,7 +57,7 @@ export async function generateIfMissing(page, container) {
   }
 }
 
-export async function selectModel(page, model, effort = '預設') {
+export async function selectModel(page, model, effort = /^預設(?:（.+）)?$/) {
   await page.getByRole('button', { name: '模型與推理程度', exact: true }).click();
   await page.locator('#modelOptions').getByRole('menuitem', { name: model, exact: true }).click();
   await page.locator('#effortOptions').getByRole('menuitemradio', { name: effort, exact: true }).click();

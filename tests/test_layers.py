@@ -6,7 +6,28 @@ import pytest
 from app.indexer import index_repository
 from app.storage import Storage
 from app.layers import (SIGNAL_BYTES, framework_signal, local_layers, manifest_signal, reading_hints,
-                        resolve_layers, symbol_layers)
+                        reading_outline, resolve_layers, symbol_layers)
+
+
+def test_outline_interleaves_whole_files_and_preserves_source_ranges():
+    front = [f'web/Page{i:02}.vue' for i in range(20)]
+    back = [f'backend/routes/route{i}.ts' for i in range(5)]
+    snapshot = dict(files=list(reversed(front + back)) + ['tests/Page.vue', 'backend/config.ts', 'README.md'],
+                    nodes=[dict(type='Symbol', declaration='component', name='Page', path=front[0], line=1, end_line=41),
+                           dict(type='Symbol', declaration='method_definition', name='save', path=front[0], line=5, end_line=8),
+                           dict(type='Symbol', declaration='class_declaration', name='Class', path=front[0], line=1, end_line=8),
+                           dict(type='API', name='POST /save', path=back[0], line=9, end_line=10)])
+    outline = reading_outline(snapshot)
+    assert [f['path'] for f in outline['前端']] == front
+    assert [f['path'] for f in outline['後端']] == back
+    assert outline['前端'][0]['symbols'] == [['Page', 1, 41], ['save', 5, 8]]
+    assert outline['後端'][0]['symbols'] == [['POST /save', 9, 10]]
+    first = {side: files[:1] for side, files in outline.items()}
+    budget = len(json.dumps(first, ensure_ascii=False))
+    assert reading_outline(snapshot, budget) == first
+    assert reading_outline(snapshot, budget - 1) == {'前端': first['前端']}
+    assert reading_outline(snapshot, 2) == {}
+    assert list(reading_outline(dict(files=back))) == ['後端']
 
 
 def test_hints_sort_before_limiting_each_side_and_skip_missing_side():

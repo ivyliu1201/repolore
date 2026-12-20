@@ -116,6 +116,7 @@ def test_sdk_failure_saves_safe_message_and_logs_only_type(repository, sdk_backe
         model = json.loads(timings.splitlines()[-1])
         assert model['error_type'] == (code if exception else 'TurnError')
         assert model['stage'] == 'model' and not model['success']
+        assert model['reasoning_effort'] == 'medium' and model['tokens'] is None
 
 
 @pytest.mark.parametrize('stop', [True, False])

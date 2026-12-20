@@ -149,6 +149,13 @@ export function sentSummary({ items = [], chars, rounds = 1 }) {
   return rounds >= 2 ? count + ' · 共 ' + rounds + ' 輪' : count;
 }
 
+export function tokenUsage(tokens) {
+  if (!tokens) return '';
+  const { input, cached_input, output } = tokens;
+  return '用量：輸入 ' + input.toLocaleString('zh-TW') + '（快取 ' + cached_input.toLocaleString('zh-TW') +
+    '）· 輸出 ' + output.toLocaleString('zh-TW') + ' tokens';
+}
+
 function sentList(receipt, commit, limit, selectReference, prefix = '') {
   const { items = [], chars, rounds = 1 } = receipt;
   const sent = textElement('details', '', 'sent-list');
@@ -220,6 +227,7 @@ export function disclosure(answer, limit, open, map = false, onContinue) {
     return { row };
   }
   if (!answer.sent) list.firstChild.textContent = '依據與送出';
+  if (map && answer.sent?.tokens) list.append(textElement('div', tokenUsage(answer.sent.tokens), 'version'));
   row.append(list);
   if (answer.sent?.limit_reached) {
     const unread = answer.unread || [];
@@ -472,6 +480,7 @@ export function createAnswerRenderer({ loadSource, readExcerpt, getAnswerMethods
       .forEach(item => details.append(evidenceButton(item, answer.commit)));
     const version = textElement('div', 'commit ', 'version');
     version.append(commitLabel(answer.commit));
+    if (answer.sent?.tokens) version.append(' · ', tokenUsage(answer.sent.tokens));
     details.append(version);
     if (metadata) details.append(metadata);
     container.append(row);

@@ -40,6 +40,7 @@ def repository():
 @pytest.fixture
 def sdk_backend(monkeypatch, tmp_path):
     """Exercise the real backend and SDK result collector without a Codex process."""
+    monkeypatch.setenv('REPOLORE_REASONING_EFFORT', '')
     import json
     from types import SimpleNamespace as NS
     import openai_codex
@@ -87,6 +88,7 @@ def sdk_backend(monkeypatch, tmp_path):
     monkeypatch.setattr(openai_codex.client, 'CodexClient', Client)
     monkeypatch.setattr(openai_codex, 'Thread', Thread)
     backend = RecordedBackend(tmp_path)
+    backend.catalog = [{'id': 'synthetic', 'supported_reasoning_efforts': ['low', 'medium', 'high']}]
     backend.turns = []
     backend.starts = []
     backend.failure = None

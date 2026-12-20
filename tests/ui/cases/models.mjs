@@ -10,7 +10,7 @@ test('E01 cascading selection commits atomically, cancels, and supports keyboard
   await trigger.click();
   await page.getByRole('menuitem', { name: '測試模型 B', exact: true }).click();
   await expect(trigger).toHaveText('測試模型 A · 低 ▾');
-  await expect(page.locator('#effortOptions').getByRole('menuitemradio')).toHaveText(['預設', '中', '高']);
+  await expect(page.locator('#effortOptions').getByRole('menuitemradio')).toHaveText(['預設（中）', '中', '高']);
   const panes = await page.locator('#modelMenu').evaluate(menu => {
     const a = menu.querySelector('.model-panel').getBoundingClientRect(), b = menu.querySelector('.effort-panel').getBoundingClientRect();
     return { sideBySide: b.left >= a.right - 1, left: menu.getBoundingClientRect().left, right: menu.getBoundingClientRect().right };
@@ -41,8 +41,8 @@ test('E01 cascading selection commits atomically, cancels, and supports keyboard
     await page.screenshot({ path: info.outputPath('reasoning-' + width + '.png') });
     await page.keyboard.press('Escape');
   }
-  await selectModel(page, '測試模型 B', '預設');
-  await expect(trigger).toHaveText('測試模型 B · 預設 ▾');
+  await selectModel(page, '測試模型 B', '預設（中）');
+  await expect(trigger).toHaveText('測試模型 B · 預設（中） ▾');
 });
 
 test('E02 each explicit explanation uses the model and effort selected when sent', async ({ page }) => {
@@ -79,7 +79,10 @@ test('E02 each explicit explanation uses the model and effort selected when sent
 test('E03 missing model capabilities only offers default and unsent selection is not persisted', async ({ page }) => {
   await page.route('**/api/models', async route => {
     const response = await route.fetch(); const result = await response.json();
-    for (const model of result.models) delete model.supported_reasoning_efforts;
+    for (const model of result.models) {
+      delete model.supported_reasoning_efforts;
+      delete model.effective_reasoning_effort;
+    }
     await route.fulfill({ json: result });
   });
   await page.goto('/');

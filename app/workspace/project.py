@@ -5,6 +5,7 @@ from pathlib import Path
 
 from app.agent.session import AgentSession, SendingNotConfirmed, answer_result, continuation_prompt
 from app.agent.disclosure import merge_sent
+from app.agent.models import effective_effort
 from app.agent.progress import QuestionProgress
 from app.agent.prompt_loader import load_prompt
 from app.agent.explanations import file_explanation, node_prompt, structural_explanation, validate_explanation
@@ -13,7 +14,7 @@ from app.repository import Repository, validate_database
 from app.source_policy import ExclusionPolicy
 from app.storage import Storage
 from app.source_tools import SourceTools
-from app.settings import resolve_model
+from app.settings import resolve_model, resolve_reasoning_effort
 from app.workspace.cache import ExplanationCache
 from app.workspace.knowledge import question_knowledge
 from app.workspace.readers import read_source, read_conversation, read_disclosures
@@ -246,7 +247,10 @@ class WebProject:
             self.session.reset()
             return {'conversation': self.conversation()}
         if action == 'models':
-            return {'models': self.session.list_models(), 'default': resolve_model()}
+            configured = resolve_reasoning_effort()
+            models = [dict(item, effective_reasoning_effort=effective_effort(item, configured))
+                      for item in self.session.list_models()]
+            return {'models': models, 'default': resolve_model()}
         if action == 'index':
             current = self.catalog.refresh(self.project(), self.session.timings, retry_parser=request.get('retry_parser'))
             return {'project': current}

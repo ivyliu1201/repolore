@@ -10,7 +10,7 @@ from app.feature_map import (OVERVIEW_READING_VERSION, changed_features, map_sta
                              new_entries, with_map_metadata)
 from app.graph import add_features
 from app.indexer import index_repository, snapshot_current, status_summary
-from app.layers import entry_paths, local_layers, reading_hints, resolve_layers, symbol_layers
+from app.layers import entry_paths, local_layers, reading_hints, reading_outline, reading_sides, resolve_layers, symbol_layers
 from app.source_policy import ExclusionPolicy
 from app.settings import resolve_auto_rounds, resolve_send_limit
 from app.storage import Storage
@@ -227,18 +227,20 @@ class ProjectCatalog:
                     targets.insert(0, paths[0])
         if not targets:
             return None
-        data = dict(features=features, risks=overview['risks'], targets=list(dict.fromkeys(targets))[:20])
+        data = dict(features=features, risks=overview['risks'], targets=list(dict.fromkeys(targets))[:20],
+                    reading_outline=reading_outline(snapshot))
         return load_prompt('map-continue', data=json.dumps(data, ensure_ascii=False))
 
-    def _read_map(self, session, prompt, current, snapshot, *, existing, incremental, check, model, effort):
+    def _read_map(self, session, prompt, current, snapshot, *, existing, incremental, check, model, effort, reserve):
         local = local_layers(snapshot)
+        reserve_sides = reading_sides(local) if reserve else None
         sides = {side: [path for path, item in local.items() if item['side'] == side and item['layer']]
                  for side in ('後端', '前端')}
         progress = QuestionProgress(self.database, None, None, sides=sides)
 
         def read_round(instruction):
             result = session.ask('overview', instruction, revision=snapshot['commit'], check_overview=check,
-                                 model=model, reasoning_effort=effort, progress=progress, defer_map=True)
+                                 model=model, reasoning_effort=effort, progress=progress, defer_map=True, sides=reserve_sides)
             return {**result, 'model': session.model, 'reasoning_effort': session.reasoning_effort}
 
         answer = read_round(prompt)
@@ -283,7 +285,7 @@ class ProjectCatalog:
             prompt = self._continuation_prompt(current, snapshot)
         elif not existing:
             prompt = load_prompt('overview-web')
-            prompt += '\n' + json.dumps({'reading_hints': reading_hints(snapshot)}, ensure_ascii=False)
+            prompt += '\n' + json.dumps({'reading_outline': reading_outline(snapshot)}, ensure_ascii=False)
         elif affected or entries:
             incremental = True
             prompt = self._update_prompt(affected, entries, policy)
@@ -299,7 +301,8 @@ class ProjectCatalog:
             else:
                 with general_session() as session:
                     answer = self._read_map(session, prompt, current, snapshot, existing=existing, incremental=incremental,
-                                            check=check, model=model, effort=reasoning_effort)
+                                            check=check, model=model, effort=reasoning_effort,
+                                            reserve=continue_ or not existing)
             if continue_:
                 answer = merge_continuation(self.overview, answer, snapshot)
             elif incremental:

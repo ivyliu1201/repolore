@@ -21,6 +21,29 @@ class SendLimitReached(ValueError):
                          "仍需查證的來源列入 unread，不要在 summary、claims 或 risks 提到送出上限。")
 
 
+class SideReserved(ValueError):
+    """This request would crowd out the other side. The round remains open."""
+
+
+def _reserve_side(sides, limit, previous, receipts):
+    used = {"前端": 0, "後端": 0}
+    read = set()
+    for item in previous:
+        if item["kind"] in ("read", "search"):
+            side = sides.get(item["path"])
+            if side in used:
+                used[side] += item["chars"]
+            if item["kind"] == "read":
+                read.add(item["path"])
+    for side, other in (("後端", "前端"), ("前端", "後端")):
+        added = sum(r["chars"] for r in receipts if sides.get(r["path"]) == side)
+        if not added or (used[side] + added) * 100 <= limit * 65 or used[other] * 100 >= limit * 15:
+            continue
+        pending = [path for path, label in sides.items() if label == other and path not in read]
+        if pending:
+            raise SideReserved(f"{side} 已用本輪 65% 額度，請先讀 {other} 的入口：" + "、".join(pending[:3]))
+
+
 def _redact_line(line, *, diff=False):
     content = line
     if diff and line.startswith(("+", "-", " ")):
@@ -33,13 +56,14 @@ def _redact_line(line, *, diff=False):
 
 
 class SourceTools:
-    def __init__(self, repository, database, revision, evidence_log=None, *, send_limit=None):
+    def __init__(self, repository, database, revision, evidence_log=None, *, send_limit=None, sides=None):
         self.repository = Repository(repository)
         validate_database(self.repository.root, database)
         self.database = database
         self.revision = revision
         self.evidence_log = Path(evidence_log) if evidence_log else None
         self.send_limit = DEFAULT_SEND_LIMIT if send_limit is None else send_limit
+        self.sides = sides
         self._evidence_lock = Lock()
         self.carried = None
         self.read_ranges = []
@@ -132,6 +156,8 @@ class SourceTools:
             if kind != "metadata":
                 limit, previous = current_turn(read_receipts(self.evidence_log))
                 if limit is not None:
+                    if self.sides and kind in ("read", "search"):
+                        _reserve_side(self.sides, limit, previous, receipts)
                     remaining = limit - sent_chars(previous) - sum(r["chars"] for r in receipts)
                     if remaining < 0:
                         self._append_receipts("limit", tool, [{}])

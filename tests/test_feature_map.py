@@ -33,6 +33,7 @@ def test_local_index_and_explicit_map_contract(repository):
     project, revision = prepare(repository, backend)
     with closing(project):
         current = project.dispatch({'action': 'index'})['project']
+        assert (current['map_source_chars'], current['request_source_chars']) == (120000, 60000)
         assert current['overview'] is None and not current['needs_index']
         assert current['map'] == dict(status='missing', commit=None, changed_features=[])
         for invalid in (1, None, 'yes'):
@@ -47,7 +48,7 @@ def test_local_index_and_explicit_map_contract(repository):
         assert [mode for mode, *_ in backend.calls] == ['overview', 'overview']
 
 
-def test_full_map_hints_and_incremental_unread(repository, monkeypatch):
+def test_full_map_outline_and_incremental_unread(repository, monkeypatch):
     _, _, write, commit, _ = repository
     write('worker/src/index.ts', 'export default { async fetch(request) {} };\n')
     write('web/api/client.ts', 'export const request = () => 1;\n')
@@ -56,6 +57,11 @@ def test_full_map_hints_and_incremental_unread(repository, monkeypatch):
 
     class LimitedMap(Backend):
         def run(self, mode, question, tools):
+            if len(self.calls) == 2:
+                assert tools.sides is None
+            else:
+                assert tools.sides['web/App.vue'] == '前端'
+                assert tools.sides['worker/src/index.ts'] == '後端'
             result = super().run(mode, question, tools)
             if len(self.calls) <= 2:
                 with pytest.raises(ValueError, match='送出上限'):
@@ -64,12 +70,15 @@ def test_full_map_hints_and_incremental_unread(repository, monkeypatch):
             return result
 
     backend = LimitedMap()
-    monkeypatch.setattr('app.agent.session.resolve_send_limit', lambda mode: 50)
+    monkeypatch.setattr('app.agent.session.resolve_send_limit', lambda mode: 70)
     project, _ = prepare(repository, backend)
-    hints = {'reading_hints': {'前端': ['web/App.vue'], '後端': ['worker/src/index.ts']}}
     with closing(project):
         first = project.dispatch(dict(action='map'))['project']
-        assert json.loads(backend.calls[0][1].splitlines()[-1]) == hints
+        assert 'reading_hints' not in backend.calls[0][1]
+        outline = json.loads(backend.calls[0][1].splitlines()[-1])['reading_outline']
+        assert outline['前端'][0]['path'] == 'web/App.vue'
+        assert outline['後端'][0]['path'] == 'worker/src/index.ts'
+        assert json.loads(backend.calls[1][1].splitlines()[-1])['reading_outline'] == outline
         assert first['overview']['unread'] == unread
         assert first['overview']['sent']['rounds'] == 2
         assert json.loads(backend.calls[1][1].splitlines()[-1])['targets'] == ['web/App.vue', 'worker/src/index.ts']
@@ -77,10 +86,10 @@ def test_full_map_hints_and_incremental_unread(repository, monkeypatch):
         commit()
         updated = project.dispatch(dict(action='map'))['project']
         assert len(backend.calls) == 3
-        assert 'reading_hints' not in backend.calls[2][1]
+        assert 'reading_outline' not in backend.calls[2][1]
         assert updated['overview']['unread'] == unread
         rebuilt = project.dispatch(dict(action='map', rebuild=True))['project']
-        assert json.loads(backend.calls[3][1].splitlines()[-1]) == hints
+        assert json.loads(backend.calls[3][1].splitlines()[-1])['reading_outline'] == outline
         assert len(backend.calls) == 5
         assert rebuilt['overview']['sent']['rounds'] == 2
         assert rebuilt['overview']['unread'] == []
@@ -90,7 +99,7 @@ def test_map_sent_items_survive_reopening(repository):
     repo, database, *_ = repository
     project, _ = prepare(repository)
     expected = dict(items=[dict(kind='read', path='service.py', start=1, end=2)],
-                    chars=len("1: def batch_status():\n2:     return 'ready'"), limit_reached=False)
+                    chars=len("1: def batch_status():\n2:     return 'ready'"), limit_reached=False, tokens=None)
     with closing(project):
         assert project.dispatch(dict(action='map'))['project']['overview']['sent'] == expected
     with closing(WebProject(repo, database, Backend())) as reopened:
@@ -354,7 +363,7 @@ def test_reading_upgrade_preserves_layers_and_legacy_map_stays_current(repositor
         updated = reopened.dispatch(dict(action='map'))['project']
         assert updated['overview']['symbol_labels'] == old['symbol_labels']
         assert 'existing_features' in backend.calls[-1][1]
-        assert 'reading_hints' not in json.loads(backend.calls[-1][1].splitlines()[-1])
+        assert 'reading_outline' not in json.loads(backend.calls[-1][1].splitlines()[-1])
         assert updated['overview']['layers'] == old['layers']
         assert updated['layers']['service.py']['source'] == 'model'
         rebuilt = reopened.dispatch(dict(action='map', rebuild=True))['project']
