@@ -15,7 +15,7 @@ from app.storage import Storage
 from app.workspace.coordinator import Workspace
 from app.workspace.http import create_server
 from app.workspace.project import WebProject
-from tests.support.fake_backend import Backend
+from tests.support.fake_backend import Backend, sdk_turn
 
 FRONT = 'web/App.vue'
 SOURCE = dict(path='service.py', start=1, end=2)
@@ -35,12 +35,9 @@ class Limited(Backend):
 
     def run(self, mode, question, tools):
         answer = super().run(mode, question, tools)
-        if mode == 'chat':
-            if len(self.calls) == 1:
-                self.thread_id = 'saved-chat'
-                self.on_thread(self.thread_id)
-            else:
-                assert self.thread_id == 'saved-chat'
+        if mode == 'chat' and len(self.calls) > 1:
+            assert '本對話先前的問答摘要' not in question
+            assert tools.carried
         if len(self.calls) == 1:
             tools.read_source('service.py')
             with pytest.raises(SendLimitReached):
@@ -253,17 +250,17 @@ def test_sdk_only_allows_carried_ranges_for_continuations(tmp_path):
 
     def run(prompt, **options):
         prompts.append(json.loads(prompt)['instruction'])
-        return SimpleNamespace(final_response='{}', items=[])
+        return sdk_turn()
 
     with closing(CodexBackend(tmp_path)) as backend:
         backend.model = 'synthetic'
         backend.client = SimpleNamespace(close=lambda: None)
-        backend.thread = SimpleNamespace(id='same', run=run)
+        backend.thread = SimpleNamespace(id='same', turn=run)
         backend.revision = 'commit'
         tools = SimpleNamespace(revision='commit', send_limit=1000)
-        backend.run('chat', 'carried', tools)
+        backend.run('chat', 'carried', tools, reuse_thread=True)
         tools.carried = [dict(commit='commit', **SOURCE)]
-        backend.run('chat', '補讀', tools)
+        backend.run('chat', '補讀', tools, reuse_thread=True)
         assert 'Read every cited range' in prompts[0]
         assert 'without reading them again' in prompts[1]
         assert 'Read every cited range' not in prompts[1]
@@ -337,6 +334,29 @@ def test_targets_skip_covered_hints_and_keep_unread_first(workspace, monkeypatch
                         lambda snapshot: {'後端': ['service.py'], '前端': [FRONT, *paths]})
     workspace.execute(MAP)
     assert workspace.worker.session.backend.data['targets'] == [FRONT, *paths[:19]]
+
+
+def test_sdk_repair_and_automatic_round_share_thread_but_manual_retry_starts_new(auto_workspace, sdk_backend):
+    project = auto_workspace.worker
+    limited = project.session.backend
+    project.session.backend = sdk_backend
+
+    def respond(mode, question, tools):
+        if len(sdk_backend.turns) == 1:
+            answer = Backend().run(mode, question, tools)
+            answer['candidates'] = [dict(classification='可能修改', path='missing.py', symbol='')]
+            return answer
+        return limited.run(mode, question, tools)
+
+    sdk_backend.respond = respond
+    limited.failure = 'limit'
+    answer = auto_workspace.execute(ASK.copy())['answer']
+    assert answer['sent']['rounds'] == 2
+    assert 'missing.py' in sdk_backend.turns[1][1]
+    assert [thread for thread, _ in sdk_backend.turns] == ['thread-1'] * 3
+    limited.failure = None
+    assert auto_workspace.execute(MORE)['answer']['sent']['rounds'] == 3
+    assert sdk_backend.turns[-1][0] == 'thread-2'
 
 
 def test_auto_chat_then_one_manual_round(auto_workspace):

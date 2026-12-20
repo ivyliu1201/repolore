@@ -10,7 +10,7 @@ from app.agent.explanations import validate_explanation
 from app.agent.prompt_loader import load_prompt
 from app.source_tools import SourceTools
 from app.workspace.project import WebProject
-from tests.support.fake_backend import Backend
+from tests.support.fake_backend import Backend, sdk_turn
 from tests.test_web import prepare
 
 
@@ -21,10 +21,10 @@ def test_backend_keeps_single_schema(tmp_path):
     calls = []
     class Thread:
         id = 'same-thread'
-        def run(self, prompt, **options):
+        def turn(self, prompt, **options):
             assert json.loads(prompt)['source_char_limit'] == 12345
             calls.append(options)
-            return NS(final_response='{"answers": []}', items=[])
+            return sdk_turn('{"answers": []}')
     backend = CodexBackend(tmp_path)
     backend.client = NS(close=lambda: None)
     backend.thread = Thread()
@@ -37,7 +37,7 @@ def test_backend_keeps_single_schema(tmp_path):
         assert ANSWER_SCHEMA['properties']['unread']['items']['required'] == ['path', 'reason']
         assert calls[0]['output_schema'] == ANSWER_SCHEMA
         assert all(call['effort'] == 'low' and call['model'] == 'batch-model' for call in calls)
-        assert backend.thread_id == 'same-thread'
+        assert backend.thread.id == 'same-thread'
     finally:
         backend.close()
 

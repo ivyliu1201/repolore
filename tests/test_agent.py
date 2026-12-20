@@ -11,7 +11,7 @@ from app.source_tools import SourceTools
 from app.storage import Storage
 
 
-from tests.support.fake_backend import Backend
+from tests.support.fake_backend import Backend, sdk_turn
 
 
 def test_session_requires_confirmation_before_backend(repository):
@@ -515,9 +515,9 @@ def test_sdk_disables_inherited_mcp_servers_before_model_turn(repository, monkey
         def initialize(self): pass
         def close(self): pass
         def request(self, method, params, **kwargs):
-            if method == "thread/resume" and not turns:
-                raise RuntimeError("No persisted rollout before the first turn")
-            if method in {"thread/start", "thread/resume"}:
+            assert method in {"thread/start", "mcpServerStatus/list"}
+            if method == "thread/start":
+                assert "threadId" not in params
                 return SimpleNamespace(sandbox=SimpleNamespace(root=SimpleNamespace(type="readOnly")),
                                        approval_policy=SimpleNamespace(root='never'), instruction_sources=[],
                                        model='synthetic-a',
@@ -528,9 +528,9 @@ def test_sdk_disables_inherited_mcp_servers_before_model_turn(repository, monkey
             return SimpleNamespace(data=servers, next_cursor=None)
     class Thread:
         def __init__(self, client, id): self.id = id
-        def run(self, *args, **kwargs):
+        def turn(self, *args, **kwargs):
             turns.append(1)
-            return SimpleNamespace(final_response=json.dumps({}), items=[])
+            return sdk_turn()
     monkeypatch.setattr(openai_codex.client, "CodexClient", Client)
     monkeypatch.setattr(openai_codex, "Thread", Thread)
     backend = CodexBackend(tmp_path)

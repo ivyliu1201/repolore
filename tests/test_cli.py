@@ -171,6 +171,7 @@ def test_question_cli_uses_evidence(repository, cli):
     assert result["coverage"]["semantic_state"] == "pending"
     assert result["sent"]["chars"] == len("1: def hello():\n2:     return 'hi'")
     assert [mode for mode, _ in backend.calls] == ["chat", "chat"]
+    assert 'Explain the greeting' in backend.calls[-1][1] and first in backend.calls[-1][1]
 
 
 def test_ask_outputs_proposed_file_and_read_anchor(cli, monkeypatch):
@@ -233,6 +234,9 @@ def test_chat_reuses_backend_for_followup(repository, monkeypatch, capsys):
     outputs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [output["commit"] for output in outputs] == revisions
     assert len(created) == 1 and len(created[0].calls) == 2
+    prompt = created[0].calls[1][1]
+    assert 'Introduce' in prompt and 'Greeting module.' in prompt and revisions[0] in prompt
+    assert 'hello.py:1-2' in prompt and outputs[1]['request'] == 'How does that function work?'
 
 
 def test_cli_model_failure_reports_preserved_index(repository, cli, monkeypatch, capsys):

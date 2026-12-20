@@ -36,3 +36,60 @@ def repository():
         git("init", "--quiet")
         yield repo, root / "index.sqlite3", write, commit, git
 
+
+@pytest.fixture
+def sdk_backend(monkeypatch, tmp_path):
+    """Exercise the real backend and SDK result collector without a Codex process."""
+    import json
+    from types import SimpleNamespace as NS
+    import openai_codex
+    import openai_codex.client
+    from app.agent.codex_backend import CodexBackend
+    from app.agent.runtime_policy import ENABLED_TOOLS
+    from tests.support.fake_backend import Backend, sdk_turn
+
+    class Client:
+        def __init__(self, config): pass
+        def start(self): pass
+        def initialize(self): pass
+        def close(self): pass
+
+        def request(self, method, params, **kwargs):
+            if method == 'thread/unsubscribe':
+                assert params['threadId'] == backend.starts[-1]
+                return NS()
+            if method == 'thread/start':
+                assert 'threadId' not in params
+                backend.starts.append(f'thread-{len(backend.starts) + 1}')
+                return NS(sandbox=NS(root=NS(type='readOnly')), approval_policy=NS(root='never'),
+                          instruction_sources=[], model='synthetic', thread=NS(id=backend.starts[-1]))
+            assert method == 'mcpServerStatus/list'
+            return NS(data=[NS(name='repolore', tools=dict.fromkeys(ENABLED_TOOLS))], next_cursor=None)
+
+    class Thread:
+        def __init__(self, client, id):
+            self.id = id
+
+        def turn(self, prompt, **options):
+            question = json.loads(prompt)['question']
+            backend.turns.append((self.id, question))
+            if isinstance(backend.failure, Exception):
+                raise backend.failure
+            if backend.failure:
+                return sdk_turn(error=dict(message='private SDK details', codexErrorInfo=backend.failure))
+            return sdk_turn(json.dumps(backend.respond('chat', question, backend.tools)))
+
+    class RecordedBackend(CodexBackend):
+        def run(self, mode, question, tools, **options):
+            self.tools = tools
+            return super().run(mode, question, tools, **options)
+
+    monkeypatch.setattr(openai_codex.client, 'CodexClient', Client)
+    monkeypatch.setattr(openai_codex, 'Thread', Thread)
+    backend = RecordedBackend(tmp_path)
+    backend.turns = []
+    backend.starts = []
+    backend.failure = None
+    backend.respond = Backend().run
+    return backend
+

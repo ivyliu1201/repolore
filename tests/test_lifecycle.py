@@ -202,18 +202,12 @@ def test_navigation_reaps_native_worker_and_model(repository, tmp_path, monkeypa
 
 @pytest.mark.parametrize('analysis', ['overview', 'explain'])
 @pytest.mark.parametrize('fail', [False, True])
-def test_chat_resumes_after_general_analysis_and_reopen(repository, analysis, fail):
+def test_chat_history_isolated_from_general_analysis_and_restored_on_reopen(repository, analysis, fail):
     turns = []
 
     class ThreadBackend(ModelBackend):
-        thread_id = None
-
         def run(self, mode, question, tools, **options):
-            turns.append((mode, self.thread_id))
-            if not self.thread_id:
-                self.thread_id = f'{mode}-{len(turns)}'
-                if self.on_thread:
-                    self.on_thread(self.thread_id)
+            turns.append((mode, question))
             if fail and mode == analysis and len(turns) > 1:
                 raise RuntimeError('General analysis failed')
             return super().run(mode, question, tools, **options)
@@ -234,12 +228,14 @@ def test_chat_resumes_after_general_analysis_and_reopen(repository, analysis, fa
                 project.dispatch(request)
         else:
             project.dispatch(request)
-        assert turns == [('chat', None), (analysis, None)]
+        assert [mode for mode, _ in turns] == ['chat', analysis]
+        assert 'Remember the first request' not in turns[-1][1]
         project.dispatch({'action': 'ask', 'question': 'Continue the first request'})
-        assert turns[-1] == ('chat', 'chat-1')
+        assert turns[-1][0] == 'chat' and 'Remember the first request' in turns[-1][1]
     with closing(WebProject(repository[0], repository[1], ThreadBackend())) as reopened:
         reopened.dispatch({'action': 'ask', 'question': 'Continue after reopen'})
-        assert turns[-1] == ('chat', 'chat-1')
+        assert turns[-1][0] == 'chat'
+        assert 'Remember the first request' in turns[-1][1] and 'Continue the first request' in turns[-1][1]
 
 
 def test_docker_reads_during_ask_recover_and_use_saved_volume_after_stop(tmp_path, monkeypatch):

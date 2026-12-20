@@ -90,8 +90,8 @@ export function createChat({ state, api, runBusy, runModelWork, showStop, applyP
       finished: message.status === 'pending' ? null : performance.now() - Math.max(0, Date.now() - Date.parse(message.updated_at)),
     }));
     if (!same) { container.replaceChildren(); jump.hidden = true; }
-    $('#conversationNotice').textContent = conversation.resume_error || '';
-    $('#conversationNotice').hidden = !conversation.resume_error;
+    $('#conversationNotice').textContent = '';
+    $('#conversationNotice').hidden = true;
     renderConversation();
     container.scrollTop = state.restoreChatScroll ?? scroll;
     delete state.restoreChatScroll;

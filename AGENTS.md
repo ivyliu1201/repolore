@@ -12,6 +12,7 @@
 ## 目錄地圖
 
 - `app/` 負責啟動設定、產品 Prompt 與模型設定、資料目錄搬移、專案索引、圖譜、模型工作與持久化，畫面投影不回寫圖譜。
+- `app/agent/` 負責問答摘要、模型回合、SDK 工作階段、來源驗證與送出紀錄，先前問答只供理解脈絡。
 - `packaging/windows/` 負責 RepoLore 可攜版建置、驗證與安裝，舊安裝及捷徑由使用者清除。
 - `app/workspace/` 負責 HTTP、工作階段、快照及本機讀取，來源與歷史共用固定版本和排除規則。
 - `web/` 負責網頁框架、面板、畫面切換與全域鍵盤操作。
@@ -40,5 +41,6 @@
 - 啟動 RepoLore 桌面版或 CLI → `app/`、`app/workspace/` → 依環境設定選擇資料目錄，使用預設路徑時在啟動階段搬移舊資料。
 - 貼上 Windows 安裝指令 → `.github/workflows/` 發布的 `install.ps1`、`packaging/windows/`、`app/` → 檢查 Codex CLI，核對並安裝同版 ZIP 或重用已安裝版本，啟動桌面版。
 - 開啟專案與本機探索 → `app/workspace/`、`app/`、`web/modules/` → 依 commit 索引框架訊號與套件清單的執行端，合併同 blob 的分層標記並提供來源閱讀。
-- 建立或補讀地圖、產生節點說明、提問或繼續查證 → `web/`、`app/workspace/`、`app/agent/`、`app/` → 依收據自動續讀、顯示進度，發布一次地圖或保存同一則回答與各輪送出紀錄。
+- 建立或補讀地圖、產生節點說明 → `web/`、`app/workspace/`、`app/agent/`、`app/` → 隔離問答脈絡，依收據續讀地圖、顯示進度並發布結果。
+- 網頁或 CLI 提問、網頁繼續查證 → `web/` 或 `app/main.py`、`app/workspace/`、`app/agent/`、`app/storage.py` → 追問依 SQLite 摘要開新 thread，同題自動續讀及修正共用 thread，驗證後保存回答與各輪送出紀錄。
 - 查看隱私與調整排除 → `web/modules/`、`app/workspace/` → 專案紀錄與排除設定。

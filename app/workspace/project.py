@@ -3,7 +3,7 @@ from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 
-from app.agent.session import AgentSession, ModelStopped, SendingNotConfirmed, answer_result, continuation_prompt
+from app.agent.session import AgentSession, SendingNotConfirmed, answer_result, continuation_prompt
 from app.agent.disclosure import merge_sent
 from app.agent.progress import QuestionProgress
 from app.agent.prompt_loader import load_prompt
@@ -21,7 +21,7 @@ from app.workspace.catalog import ProjectCatalog
 
 
 class WebProject:
-    def __init__(self, repository, database, backend=None, backend_factory=None):
+    def __init__(self, repository, database, backend=None, backend_factory=None, *, interrupt_pending=True):
         self.repository = Repository(repository)
         self.database = Path(database)
         validate_database(self.repository.root, self.database)
@@ -31,8 +31,9 @@ class WebProject:
         self.active_message = None
         with Storage(self.database) as store:
             self.saved_conversation = store.current_conversation(str(self.repository.root))
-            store.interrupt_messages(self.saved_conversation['id'])
-        self.session.restore(self.saved_conversation['thread_id'], self.save_thread, self.save_model)
+            if interrupt_pending:
+                store.interrupt_messages(self.saved_conversation['id'])
+        self.session.on_model = self.save_model
         self.catalog = ProjectCatalog(self.repository, self.database)
         self.cache = ExplanationCache(self.database.with_suffix('.explanations.json'), self.session.timings)
         self.closed = False
@@ -48,18 +49,12 @@ class WebProject:
     def overview_path(self):
         return self.catalog.overview_path
 
-    def save_thread(self, thread_id):
-        with Storage(self.database) as store:
-            store.save_thread(self.saved_conversation['id'], thread_id)
-
     def save_model(self, model):
         with Storage(self.database) as store:
             store.save_model(self.saved_conversation['id'], model, self.active_message, self.session.reasoning_effort)
 
     def conversation(self):
-        result = read_conversation(self.repository.root, self.database)['conversation']
-        result['resume_error'] = getattr(self.session.backend, 'resume_error', None)
-        return result
+        return read_conversation(self.repository.root, self.database)['conversation']
 
     def read_conversation(self, request):
         return {'conversation': self.conversation()}
@@ -93,9 +88,10 @@ class WebProject:
         try:
             if current['commit'] and current['needs_index']:
                 self.catalog.refresh(current, self.session.timings)
-            answer = self.session.ask('chat', prefix + question, model=request.get('model'), reasoning_effort=request.get('reasoning_effort'),
+            answer = self.session.ask('chat', question, model=request.get('model'), reasoning_effort=request.get('reasoning_effort'),
                                       progress=QuestionProgress(self.database, message_id, message['updated_at']),
-                                      knowledge=knowledge, reference=message_id, original_question=question)
+                                      knowledge=knowledge, reference=message_id, context_prefix=prefix,
+                                      conversation_id=self.saved_conversation['id'])
             with Storage(self.database) as store:
                 store.finish_message(self.saved_conversation['id'], message_id, answer=answer, model=self.session.model)
             return {'answer': answer, 'model': self.session.model, 'reasoning_effort': self.session.reasoning_effort, 'message_id': message_id,
@@ -103,8 +99,7 @@ class WebProject:
         except Exception as error:
             with Storage(self.database) as store:
                 store.finish_message(self.saved_conversation['id'], message_id, model=self.session.model,
-                                     error=str(error) if isinstance(error, ModelStopped) else
-                                     getattr(self.session.backend, 'resume_error', None) or str(error))
+                                     error=str(error))
             raise
         finally:
             self.active_message = None
@@ -249,7 +244,6 @@ class WebProject:
             with Storage(self.database) as store:
                 self.saved_conversation = store.new_conversation(str(self.repository.root))
             self.session.reset()
-            self.session.restore(None, self.save_thread, self.save_model)
             return {'conversation': self.conversation()}
         if action == 'models':
             return {'models': self.session.list_models(), 'default': resolve_model()}

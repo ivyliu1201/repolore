@@ -4,7 +4,7 @@ import pytest
 
 from app.workspace.project import WebProject
 from tests.test_web import prepare
-from tests.support.fake_backend import Backend
+from tests.support.fake_backend import Backend, sdk_turn
 
 
 class ModelBackend(Backend):
@@ -98,8 +98,7 @@ def test_sdk_stop_closes_client_and_rejects_late_response(tmp_path, monkeypatch,
     client.close.assert_called_once()
 
 
-def test_sdk_switch_resumes_thread_and_saves_id_before_turn(repository, tmp_path, monkeypatch):
-    import json
+def test_sdk_switch_restarts_process_and_checks_new_thread_before_turn(repository, tmp_path, monkeypatch):
     from types import SimpleNamespace as NS
     import openai_codex
     import openai_codex.client
@@ -113,7 +112,7 @@ def test_sdk_switch_resumes_thread_and_saves_id_before_turn(repository, tmp_path
     events = []
     class Client:
         def __init__(self, config): pass
-        def start(self): pass
+        def start(self): events.append('start process')
         def initialize(self): pass
         def close(self): pass
         def request(self, method, params, **kwargs):
@@ -126,34 +125,31 @@ def test_sdk_switch_resumes_thread_and_saves_id_before_turn(repository, tmp_path
                 assert params['baseInstructions'] == INSTRUCTIONS
                 assert params['developerInstructions'] == ''
                 return NS(sandbox=NS(root=NS(type='readOnly')), approval_policy=NS(root='never'), instruction_sources=[],
-                          thread=NS(id='probe-thread' if params.get('ephemeral') else 'same-thread'),
+                          thread=NS(id='thread-' + params['model']),
                           model=params['model'], reasoning_effort='low')
             return NS(data=[NS(name='repolore', tools=dict.fromkeys(['index_status', 'list_files', 'search_symbols',
                 'read_source', 'search_source', 'dependencies', 'blame', 'commit_info']))], next_cursor=None)
     class Thread:
         def __init__(self, client, id): self.id = id
-        def run(self, *args, **kwargs):
+        def turn(self, *args, **kwargs):
             events.append(('turn', self.id, kwargs['model']))
-            return NS(final_response=json.dumps({}), items=[])
+            return sdk_turn()
     monkeypatch.setattr(openai_codex.client, 'CodexClient', Client)
     monkeypatch.setattr(openai_codex, 'Thread', Thread)
     backend = CodexBackend(tmp_path)
     backend.catalog = [{'id': 'a'}, {'id': 'b'}]
-    backend.on_thread = lambda identifier: events.append(('save', identifier))
     source = SourceTools(repo, database, revision, tmp_path / 'evidence.jsonl')
     try:
         backend.run('chat', 'First', source, model='a')
         backend.run('chat', 'Next', source, model='b')
-        assert events == [('thread/start', None, 'a'), ('save', 'same-thread'), ('turn', 'same-thread', 'a'),
-                          ('thread/resume', 'same-thread', 'b'), ('thread/start', None, 'b'),
-                          ('save', 'same-thread'), ('turn', 'same-thread', 'b')]
+        assert events == ['start process', ('thread/start', None, 'a'), ('turn', 'thread-a', 'a'),
+                          'start process', ('thread/start', None, 'b'), ('turn', 'thread-b', 'b')]
         # Changing policy must replace the MCP process even at the same commit and model.
         with closing(WebProject(repo, database)) as project:
             project.dispatch({'action': 'exclusions', 'patterns': ['service.py']})
         filtered = SourceTools(repo, database, revision, tmp_path / 'filtered.jsonl')
         events.clear()
         backend.run('chat', 'Filtered', filtered, model='b')
-        assert events == [('thread/resume', 'same-thread', 'b'), ('save', 'same-thread'),
-                          ('turn', 'same-thread', 'b')]
+        assert events == ['start process', ('thread/start', None, 'b'), ('turn', 'thread-b', 'b')]
     finally:
         backend.close()
