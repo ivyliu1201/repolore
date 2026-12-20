@@ -1,6 +1,6 @@
 # RepoLore 驗證紀錄
 
-目前 main 尚未以真實模型驗收。「全量準備」數據對應 v0.1.0，該版開啟專案後會自動在背景準備概述與節點說明。
+main 0.3.0 尚未以真實模型驗收。「全量準備」數據對應 v0.1.0，該版開啟專案後會自動在背景準備概述與節點說明。
 
 ## Windows 安裝與使用
 
@@ -22,7 +22,7 @@
 從儲存庫根目錄執行。指定待驗 ZIP 和本機原生 `codex.exe` 的實際路徑。依序可檢查離線解析、本機模型替身與已登入帳號的託管模型。最後一項使用帳號額度。
 
 ```powershell
-$repoloreZip = 'artifacts/release/RepoLore-0.2.0-windows-x64.zip'
+$repoloreZip = 'artifacts/release/RepoLore-<版本>-windows-x64.zip'
 $repoloreCodex = 'C:\path\to\codex.exe'
 py -3.13 packaging/windows/check.py $repoloreZip
 py -3.13 -m tests.support.windows_responses_fixture $repoloreZip --codex $repoloreCodex
@@ -30,6 +30,17 @@ py -3.13 tests/live/windows_release.py $repoloreZip --codex $repoloreCodex
 ```
 
 ## 閱讀、來源與問答
+
+### 0.3.0 整合（2026-12-20）
+
+Windows x64、Python 3.13.13、Node.js 24.15.0、Playwright 與 Chromium，對應 main `ff9fb18` 加上版號 0.3.0。使用合成 Git 專案、受控選檔器與模型替身，執行方式見[開發指南](development.md#重跑測試)。
+
+- 完整 pytest 通過 510／510。
+- 前端單元測試 `node --test tests/ui/*.test.mjs` 通過 9／9。
+- 完整 Playwright 105 項：首跑 103 通過、2 失敗。`P01 U01` 單獨重跑通過，判定為整套負載下的偶發逾時；`T30 analysis scope` 為整合時的補讀按鈕回歸，修正後相關 7 項重跑通過。
+- 本機建置 `RepoLore-0.3.0-windows-x64.zip`，SHA-256 `3f877a6656560fce4c27b26983bdcf6d3bdd30250fbca21eb9dd98c821196a86`，同時產出 `install.ps1`。`packaging/windows/check.py` 驗證解壓後的內附 Python、Git、ripgrep、SDK 載入與三種語言索引。
+- 一行安裝指令以本機 HTTP 在 Windows PowerShell 5.1 執行 `irm | iex` 安裝成功；GitHub `latest/download` 網址待發行後驗證。
+- 未執行真實模型、token 用量實測、原生選檔對話框與中文輸入法的實機驗收。
 
 ### 0.2.0 整合（2026-12-20）
 

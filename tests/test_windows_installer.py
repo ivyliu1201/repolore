@@ -30,7 +30,7 @@ def test_release_artifact_name(monkeypatch):
     monkeypatch.syspath_prepend(str(COMMAND_GENERATOR.parent))
     build = runpy.run_path(str(COMMAND_GENERATOR.with_name('build.py')))
     assert build['PROJECT']['name'] == 'repolore'
-    assert build['ARTIFACT'].name == 'RepoLore-0.2.0-windows-x64.zip'
+    assert build['ARTIFACT'].name == f"RepoLore-{build['PROJECT']['version']}-windows-x64.zip"
 
 
 def test_release_publishes_readme_installer():
