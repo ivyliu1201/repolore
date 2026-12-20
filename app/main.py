@@ -13,6 +13,7 @@ from app.repository import Repository, database_path, validate_database
 from app.settings import prepare_data_dir
 from app.storage import Storage
 from app.workspace.catalog import ProjectCatalog
+from app.workspace.project import WebProject
 
 
 def _arguments(argv):
@@ -56,12 +57,12 @@ def _map_output(project, sent):
             "features": list(features.values()), "unread": project["overview"]["unread"], "sent": sent}
 
 
-def _ask(catalog, session, question):
-    project = catalog.refresh(catalog.state(), session.timings)
-    return session.ask("chat", question, revision=project["commit"])
+def _ask(project, question):
+    project.catalog.refresh(project.project(), project.session.timings)
+    return project.ask({"question": question})["answer"]
 
 
-def _chat(catalog, session):
+def _chat(project):
     print("輸入問題開始對話；輸入 /exit 結束。", file=sys.stderr)
     while True:
         try:
@@ -71,7 +72,7 @@ def _chat(catalog, session):
         if question == "/exit":
             return
         if question:
-            print(json.dumps(_ask(catalog, session, question), ensure_ascii=False), flush=True)
+            print(json.dumps(_ask(project, question), ensure_ascii=False), flush=True)
 
 
 def _execute(args):
@@ -88,6 +89,13 @@ def _execute(args):
             store.confirm_sending(str(repo.root))
         if args.command in {"map", "ask", "chat"} and not store.sending_confirmed(str(repo.root)):
             raise SendingNotConfirmed()
+
+    if args.command in {"ask", "chat"}:
+        # A CLI invocation does not own the worker's pending messages.
+        with closing(WebProject(repo.root, database, interrupt_pending=False)) as project:
+            if args.command == "ask":
+                return _ask(project, args.question)
+            return _chat(project)
 
     catalog = ProjectCatalog(repo, database)
     if args.command == "status":
@@ -108,11 +116,6 @@ def _execute(args):
         # Reusing the published map must not replay the previous build's receipts.
         sent = sent_items([]) if updated is current else updated["overview"]["sent"]
         return _map_output(updated, sent)
-
-    with new_session() as session:
-        if args.command == "ask":
-            return _ask(catalog, session, args.question)
-        _chat(catalog, session)
 
 
 def main(argv=None):

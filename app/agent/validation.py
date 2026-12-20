@@ -57,12 +57,24 @@ def _check_addition(item, tools, mode):
     return path
 
 
-def _turn_reads(tools, reads):
+def _turn_evidence(tools, mode):
     # The session log spans questions. The initial attempt and repair share one turn.
     if not tools.evidence_log:
-        return reads
-    turn, receipts = split_turn(read_receipts(tools.evidence_log))
-    return turn.get("carried", []) + [r for r in receipts if r.get("kind", "read") == "read"]
+        return tools.session_evidence()
+    log = read_receipts(tools.evidence_log)
+    turn, receipts = split_turn(log)
+    reads = turn.get("carried", []) + [r for r in receipts if r.get("kind", "read") == "read"]
+    if mode != "chat":
+        _, commits = tools.session_evidence()
+        return reads, commits
+    # History references may survive a continuation of this question only.
+    commits = set()
+    for item in reversed(log):
+        if item.get("kind") == "turn" and "carried" not in item:
+            break
+        if item.get("kind") == "history":
+            commits.add(item.get("target", item["commit"]))
+    return reads, commits
 
 
 def _unread_sources(items, tools, read_paths):
@@ -160,12 +172,9 @@ def validate_answer(answer, tools, *, mode="chat"):
         raise ValueError("模型回覆缺少必要欄位或包含未定義欄位")
     if answer["commit"] != tools.revision:
         raise ValueError("模型引用了不同的 commit")
-    reads, commits = tools.session_evidence()
-    turn_reads = _turn_reads(tools, reads)
-    if tools.carried is not None or mode == "overview":
-        reads = turn_reads
-    read_paths = {r["path"] for r in turn_reads if r["commit"] == tools.revision}
-    fresh_reads = turn_reads[len(tools.carried or []):]
+    reads, commits = _turn_evidence(tools, mode)
+    read_paths = {r["path"] for r in reads if r["commit"] == tools.revision}
+    fresh_reads = reads[len(tools.carried or []):]
     answer = {**answer, "unread": _unread_sources(answer["unread"], tools, read_paths),
               "features": _verify_entries(answer["features"], tools, fresh_reads),
               "followups": _followups(answer.get("followups")) if mode == "chat" else []}
@@ -180,7 +189,7 @@ def validate_answer(answer, tools, *, mode="chat"):
     for key in ("summary", "claims", "candidates", "recommendations", "risks", "impact", "verification"):
         check_commits(answer[key])
 
-    def check_evidence(evidence, required=True, source_reads=reads):
+    def check_evidence(evidence, required=True):
         if not isinstance(evidence, list) or (required and not evidence):
             raise ValueError("具體結論缺少來源證據")
         for item in evidence:
@@ -191,7 +200,7 @@ def validate_answer(answer, tools, *, mode="chat"):
                     or item["end"] > tools.snapshot["files"][item["path"]]["line_count"]):
                 raise ValueError("模型引用了不存在的來源或行號")
             covered = item["start"] - 1
-            ranges = sorted((r["start"], r["end"]) for r in source_reads
+            ranges = sorted((r["start"], r["end"]) for r in reads
                             if r["commit"] == tools.revision and r["path"] == item["path"])
             for start, end in ranges:
                 if start > covered + 1:
@@ -248,7 +257,7 @@ def validate_answer(answer, tools, *, mode="chat"):
                 # Store the normalized path so the published plan matches indexed paths.
                 item["path"] = _check_addition(item, tools, mode)
                 check_commits(item)
-                check_evidence(item["anchors"], source_reads=turn_reads)
+                check_evidence(item["anchors"])
             except ValueError as error:
                 candidate_errors.append({"path": item.get("path"), "symbol": item.get("symbol"), "reason": str(error)})
     layers = answer["layers"]

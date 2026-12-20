@@ -149,11 +149,6 @@ class Storage:
             self.connection.execute('INSERT INTO conversations (id,root,current,created_at,updated_at) VALUES(?,?,1,?,?)', (identifier, root, now, now))
         return self.current_conversation(root)
 
-    def save_thread(self, conversation_id, thread_id):
-        with self.connection:
-            self.connection.execute('UPDATE conversations SET thread_id=?, updated_at=? WHERE id=?',
-                                    (thread_id, datetime.now(timezone.utc).isoformat(), conversation_id))
-
     def save_model(self, conversation_id, model, message_id=None, reasoning_effort=None):
         with self.connection:
             self.connection.execute('UPDATE conversations SET model=?, reasoning_effort=?, updated_at=? WHERE id=?',
@@ -164,12 +159,26 @@ class Storage:
 
     def messages(self, conversation_id):
         rows = self.connection.execute('SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at, rowid',
-                                       (conversation_id,)).fetchall()
+                                       (conversation_id,))
         return [message_from_row(row) for row in rows]
 
+    def completed_before(self, conversation_id, message_id, limit):
+        rows = self.connection.execute("""
+            SELECT * FROM messages WHERE conversation_id=? AND status='complete' AND answer IS NOT NULL
+            AND (created_at, rowid) < (SELECT created_at, rowid FROM messages WHERE conversation_id=? AND id=?)
+            ORDER BY created_at DESC, rowid DESC LIMIT ?
+        """, (conversation_id, conversation_id, message_id, limit))
+        return [message_from_row(row) for row in reversed(rows.fetchall())]
+
+    def _message(self, conversation_id, message_id):
+        row = self.connection.execute('SELECT * FROM messages WHERE conversation_id=? AND id=?',
+                                      (conversation_id, message_id)).fetchone()
+        return message_from_row(row) if row else None
+
     def begin_message(self, conversation_id, message_id, question, context, revision, model, reasoning_effort=None):
-        existing = next((m for m in self.messages(conversation_id) if matches_message(m, message_id, question)), None)
+        existing = self._message(conversation_id, message_id)
         if existing:
+            matches_message(existing, message_id, question)
             if existing['status'] == 'complete':
                 return existing
             if existing['status'] == 'pending':
@@ -183,7 +192,7 @@ class Storage:
                 self.connection.execute('INSERT INTO messages (conversation_id,id,question,context,status,revision,model,created_at,updated_at,reasoning_effort) VALUES(?,?,?,?,?,?,?,?,?,?)',
                                         (conversation_id, message_id, question, json.dumps(context, ensure_ascii=False) if context else None,
                                          'pending', revision, model, now, now, reasoning_effort))
-        return next(m for m in self.messages(conversation_id) if m['id'] == message_id)
+        return self._message(conversation_id, message_id)
 
     def finish_message(self, conversation_id, message_id, *, answer=None, model=None, error=None):
         status = 'failed' if error is not None else 'complete'

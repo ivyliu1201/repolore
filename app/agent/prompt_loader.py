@@ -10,6 +10,7 @@ PROMPTS = {
     'chat-continue': 'tasks/chat-continue.md',
     'explain-node': 'tasks/explain-node.md',
     'chat-context': 'tasks/chat-context.md',
+    'chat-history': 'tasks/chat-history.md',
     'chat-knowledge': 'tasks/chat-knowledge.md',
     'repair-candidates': 'tasks/repair-candidates.md',
 }

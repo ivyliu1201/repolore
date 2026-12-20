@@ -11,8 +11,9 @@ from app.source_policy import ExclusionPolicy
 from app.storage import Storage
 from app.source_tools import SourceTools
 from app.settings import resolve_auto_rounds, resolve_model, resolve_send_limit
-from .codex_backend import CodexBackend, ModelStopped
+from .codex_backend import CodexBackend, CodexFailure, ModelStopped
 from .disclosure import disclosure_rows, merge_sent, read_receipts, sent_items, sent_usage
+from .history import HISTORY_LIMIT, conversation_digest
 from .validation import CandidateValidationError, validate_answer, reading_context
 from .schema import ANSWER_SCHEMA
 from .models import validate_effort
@@ -53,8 +54,6 @@ class AgentSession:
         self._running = False
         self._stopped = False
         self.timings = Timings(database)
-        self.thread_id = None
-        self.on_thread = None
         self.on_model = None
         self._temporary = tempfile.TemporaryDirectory(prefix="repolore-session-")
 
@@ -87,20 +86,10 @@ class AgentSession:
     def get_backend(self):
         if self.backend is None:
             self.backend = CodexBackend(self._temporary.name)
-            self.backend.thread_id = self.thread_id
-        self.backend.on_thread = self.on_thread
         self.backend.on_model = self.on_model
         return self.backend
 
-    def restore(self, thread_id, on_thread, on_model):
-        self.thread_id, self.on_thread, self.on_model = thread_id, on_thread, on_model
-        if self.backend is not None:
-            self.backend.thread_id = thread_id
-            self.backend.on_thread = on_thread
-            self.backend.on_model = on_model
-
     def reset(self):
-        self.thread_id = None
         if self.backend is not None:
             self.backend.reset()
         self._temporary.cleanup()
@@ -121,11 +110,12 @@ class AgentSession:
 
     def ask(self, mode, question, revision=None, model=None, reasoning_effort=None,
             progress=None, knowledge=None, check_overview=None, *, reference=None, carried=None,
-            defer_map=False, original_question=None):
+            defer_map=False, original_question=None, conversation_id=None, context_prefix=''):
         options = dict(model=model, reasoning_effort=reasoning_effort, progress=progress, reference=reference)
         rounds = resolve_auto_rounds() if mode == 'chat' and carried is None else 1
         result = self._ask_round(mode, question, revision, knowledge=knowledge, check_overview=check_overview,
-                                 carried=carried, defer_map=defer_map, **options)
+                                 carried=carried, defer_map=defer_map, conversation_id=conversation_id,
+                                 context_prefix=context_prefix, **options)
         for number in range(2, rounds + 1):
             if not result['sent']['limit_reached'] or not result['unread']:
                 break
@@ -134,17 +124,18 @@ class AgentSession:
                        for item in result['sent']['items'] if item['kind'] == 'read']
             prompt = continuation_prompt(original_question or question, result, carried)
             try:
-                updated = self._ask_round(mode, prompt, revision, carried=carried, **options)
+                updated = self._ask_round(mode, prompt, revision, carried=carried, automatic=True, **options)
             except Exception:
                 result['sent']['incomplete_round'] = number
                 break
             updated['sent'] = merge_sent(result['sent'], updated['sent'])
-            updated['request'] = question
+            updated['request'] = result['request']
             result = updated
         return result
 
     def _ask_round(self, mode, question, revision, *, model, reasoning_effort, progress, reference,
-                   knowledge=None, check_overview=None, carried=None, defer_map=False):
+                   knowledge=None, check_overview=None, carried=None, defer_map=False,
+                   conversation_id=None, context_prefix='', automatic=False):
         if mode not in {"overview", "explain", "chat"}:
             raise ValueError("Unknown question mode")
         root = str(self.repository.root)
@@ -156,6 +147,10 @@ class AgentSession:
             existing = store.snapshot(root)
             requested = store.snapshot(root, revision)
             policy = ExclusionPolicy(store.exclusions(root))
+            history = []
+            if mode == 'chat' and conversation_id and reference:
+                previous = store.completed_before(conversation_id, reference, HISTORY_LIMIT)
+                history = conversation_digest(m for m in previous if not policy.evidence_excluded(m['answer']))
         if existing is None:
             raise ValueError("尚未建立索引，請先執行 index")
         if not policy.matches_snapshot(requested):
@@ -165,12 +160,16 @@ class AgentSession:
                 store.save(requested)
         log = Path(self._temporary.name) / f"{revision}-{policy.fingerprint}.jsonl"
         tools = SourceTools(self.repository.root, self.database, revision, log, send_limit=resolve_send_limit(mode=mode))
-        request = question
+        request = context_prefix + question
         if mode == 'chat' and knowledge and knowledge.get('commit') == revision:
             # Saved prose helps locate relevant evidence; it never creates read
             # ranges or bypasses the normal source/answer validation below.
             context = {key: knowledge[key] for key in ('commit', 'summary', 'claims', 'risks', 'features', 'source_hints', 'related_knowledge', 'partial') if key in knowledge}
             question = load_prompt('chat-knowledge', knowledge=json.dumps(context, ensure_ascii=False), question=question)
+        if history:
+            prefix = load_prompt('chat-history', history=json.dumps(history, ensure_ascii=False))
+            question = prefix + '\n' + question
+        question = context_prefix + question
         backend = self.get_backend()
         model = resolve_model(model)
         options = {'model': model} if model else {}
@@ -179,15 +178,23 @@ class AgentSession:
             options['reasoning_effort'] = reasoning_effort
         offset = None
 
-        def run_model(prompt, run_options, **fields):
+        def run_model(prompt, *, repair=False):
             with self.timings.measure('model', mode=mode, commit=revision, model=model,
-                                      reasoning_effort=reasoning_effort, tokens=None, **fields) as timing:
+                                      reasoning_effort=reasoning_effort, tokens=None) as timing:
+                if repair:
+                    timing['repair'] = True
                 try:
                     if self._stopped:
                         raise ModelStopped()
-                    response = backend.run(mode, prompt, tools, **run_options)
+                    if (automatic or repair) and hasattr(backend, 'continue_turn'):
+                        response = backend.continue_turn(mode, prompt, tools, repair=repair, **options)
+                    else:
+                        response = backend.run(mode, prompt, tools, **options)
                     timing['model'] = self.model
                     return response
+                except Exception as error:
+                    timing['error_type'] = error.error_type if isinstance(error, CodexFailure) else type(error).__name__
+                    raise
                 finally:
                     # Both runs use the same offset. Log errors are handled when saving disclosures.
                     with suppress(OSError, ValueError):
@@ -201,7 +208,7 @@ class AgentSession:
                 if reasoning_effort is not None and model:
                     validate_effort(reasoning_effort, model, self.list_models())
                 offset = tools.begin_turn(carried=carried)
-                response = run_model(question, options)
+                response = run_model(question)
             if progress:
                 progress.update('validation')
             try:
@@ -213,8 +220,7 @@ class AgentSession:
                 with self._model_turn():
                     if progress:
                         progress.update('repair')
-                    repair_options = {**options, **({'timeout_seconds': 90} if isinstance(backend, CodexBackend) else {})}
-                    response = run_model(correction, repair_options, repair=True)
+                    response = run_model(correction, repair=True)
                 if progress:
                     progress.update('validation')
                 answer = validate_answer(response, tools, mode=mode)

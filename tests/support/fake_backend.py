@@ -6,7 +6,6 @@ class Backend:
         self.stopped.set()
 
     def reset(self):
-        self.thread_id = None
         self.model = None
 
     def __init__(self, invalid=False, read=True, fail=False):
@@ -27,4 +26,18 @@ class Backend:
                 "claims": [{"text": "Returns ready.", "status": "Verified", "evidence": evidence}],
                 "candidates": [], "additions": [], "layers": [], "unread": [], "followups": [], "impact": [], "recommendations": [], "risks": [], "verification": [],
                 "features": [{"name": "Batch status", "description": "Get batch status", "entry": "", "evidence": evidence}]}
+
+
+def sdk_turn(text='{}', error=None):
+    from types import SimpleNamespace as NS
+    from openai_codex.generated.v2_all import ItemCompletedNotification, TurnCompletedNotification
+
+    def stream():
+        yield NS(payload=ItemCompletedNotification(
+            thread_id='thread', turn_id='turn', completed_at_ms=1,
+            item=dict(id='item', type='agentMessage', text=text)))
+        yield NS(payload=TurnCompletedNotification(
+            thread_id='thread', turn=dict(id='turn', items=[], status='failed' if error else 'completed', error=error)))
+
+    return NS(id='turn', stream=stream)
 

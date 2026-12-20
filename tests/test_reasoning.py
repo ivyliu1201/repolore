@@ -1,5 +1,4 @@
 """Reasoning selection across SDK calls, persistence, and cached answers."""
-import json
 import sqlite3
 from types import SimpleNamespace as NS
 
@@ -9,6 +8,7 @@ from app.agent.codex_backend import CodexBackend
 from app.agent.models import read_models
 from app.storage import Storage
 from app.workspace.project import WebProject
+from tests.support.fake_backend import sdk_turn
 from tests.test_models import ModelBackend
 from tests.test_web import prepare
 
@@ -117,19 +117,22 @@ def test_sdk_default_reloads_thread_configuration_after_explicit_effort(tmp_path
         def initialize(self): pass
         def close(self): pass
         def request(self, method, params, **kwargs):
+            if method == 'thread/unsubscribe':
+                assert params == {'threadId': 'first'}
+                return NS()
             if method.startswith('thread/'):
                 events.append(method)
                 return NS(sandbox=NS(root=NS(type='readOnly')), approval_policy=NS(root='never'),
-                          instruction_sources=[], thread=NS(id='same-thread'), model='a',
-                          reasoning_effort='high' if method == 'thread/resume' else 'low')
+                          instruction_sources=[], thread=NS(id='first' if len(events) == 1 else 'second'), model='a',
+                          reasoning_effort='low')
             return NS(data=[NS(name='repolore', tools=dict.fromkeys(['index_status', 'list_files',
                 'search_symbols', 'read_source', 'search_source', 'dependencies', 'blame', 'commit_info']))], next_cursor=None)
 
     class Thread:
         def __init__(self, client, id): self.id = id
-        def run(self, *args, **kwargs):
+        def turn(self, *args, **kwargs):
             events.append(kwargs['effort'])
-            return NS(final_response=json.dumps({}), items=[])
+            return sdk_turn()
 
     monkeypatch.setattr(openai_codex.client, 'CodexClient', Client)
     monkeypatch.setattr(openai_codex, 'Thread', Thread)
@@ -139,15 +142,15 @@ def test_sdk_default_reloads_thread_configuration_after_explicit_effort(tmp_path
     try:
         backend.run('chat', 'one', NS(revision='commit', send_limit=120000), model='a', reasoning_effort='high')
         backend.run('chat', 'two', NS(revision='commit', send_limit=120000), model='a', reasoning_effort=None)
-        assert events == ['thread/start', 'high', 'thread/resume', 'low']
-        assert backend.thread_id == 'same-thread'
+        assert events == ['thread/start', 'high', 'thread/start', 'low']
+        assert backend.thread.id == 'second'
         assert backend.reasoning_effort is None
     finally:
         backend.close()
 
 
-@pytest.mark.parametrize('environment,expected', [(None, 'low'), ('medium', 'medium')])
-def test_resumed_thread_default_uses_fresh_environment_not_persisted_effort(tmp_path, monkeypatch, environment, expected):
+@pytest.mark.parametrize('environment,expected', [(None, None), ('medium', 'medium')])
+def test_new_thread_uses_environment_default_without_extra_probe(tmp_path, monkeypatch, environment, expected):
     import openai_codex
     import openai_codex.client
     events = []
@@ -158,36 +161,30 @@ def test_resumed_thread_default_uses_fresh_environment_not_persisted_effort(tmp_
         def initialize(self): pass
         def close(self): pass
         def request(self, method, params, **kwargs):
-            if method == 'thread/unsubscribe':
-                assert params['threadId'] == 'baseline'
-                events.append('unloaded')
-                return NS()
-            if method in {'thread/start', 'thread/resume'}:
-                probe = method == 'thread/start'
-                if probe:
-                    assert params['ephemeral'] is True and 'threadId' not in params
+            if method.startswith('thread/'):
+                assert method == 'thread/start' and 'threadId' not in params
+                events.append(method)
                 return NS(sandbox=NS(root=NS(type='readOnly')), approval_policy=NS(root='never'), instruction_sources=[],
-                          thread=NS(id='baseline' if probe else 'saved-thread'), model='a',
-                          reasoning_effort=environment if probe else 'high')
+                          thread=NS(id='fresh'), model='a', reasoning_effort=environment)
             return NS(data=[NS(name='repolore', tools=dict.fromkeys(['index_status', 'list_files',
                 'search_symbols', 'read_source', 'search_source', 'dependencies', 'blame', 'commit_info']))], next_cursor=None)
 
     class Thread:
         def __init__(self, client, id): self.id = id
-        def run(self, *args, **kwargs):
-            assert self.id == 'saved-thread'
+        def turn(self, *args, **kwargs):
+            assert self.id == 'fresh'
             events.append(kwargs['effort'])
-            return NS(final_response='{}', items=[])
+            return sdk_turn()
 
     monkeypatch.setattr(openai_codex.client, 'CodexClient', Client)
     monkeypatch.setattr(openai_codex, 'Thread', Thread)
     monkeypatch.setattr('app.agent.codex_backend.runtime_config', lambda *args: {'mcp_servers': {}})
     backend = CodexBackend(tmp_path)
-    backend.thread_id = 'saved-thread'
+    backend.default_effort = 'high'
     backend.catalog = [{'id': 'a', 'default_reasoning_effort': 'low', 'supported_reasoning_efforts': ['low', 'medium', 'high']}]
     try:
         backend.run('chat', 'default', NS(revision='commit', send_limit=120000), model='a')
-        assert events == ['unloaded', expected]
-        assert backend.reasoning_effort is None and backend.thread_id == 'saved-thread'
+        assert events == ['thread/start', expected]
+        assert backend.reasoning_effort is None and backend.thread.id == 'fresh'
     finally:
         backend.close()

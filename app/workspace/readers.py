@@ -75,6 +75,6 @@ def read_conversation(repository, database):
         progress = question_progress(database)
         if progress:
             conversation['map_progress'] = progress
-        return {'conversation': {**conversation, 'messages': messages, 'resume_error': None}}
+        return {'conversation': {**conversation, 'messages': messages}}
     finally:
         connection.close()

@@ -24,11 +24,13 @@ Windows 安裝指令／桌面捷徑             Docker 開發入口
                      └───────────── storage ─────────────┘
 ```
 
-HTTP 層驗證 loopback 來源並轉換請求。協調器依專案工作階段安排順序，專案物件決定使用主對話或隔離說明工作階段。Agent 鎖定 commit，選取索引與必要原文，驗證來源後才保存答案與引用。CLI 的 `app.main` 不經 HTTP 與 worker，直接使用同一個 `ProjectCatalog` 與 `AgentSession`，未指定 `--database` 時與 Windows 原生網頁版用同一個 `database_path`，共用本機索引、功能地圖、送出同意與排除規則。
+HTTP 層驗證 loopback 來源並轉換請求。協調器依專案工作階段安排順序，專案物件決定使用主對話或隔離說明工作階段。Agent 鎖定 commit，選取索引與必要原文，驗證來源後才保存答案與引用。
+
+CLI 的 `app.main` 不經 HTTP 與 worker，問答直接呼叫 `WebProject.ask`，索引與地圖使用 `ProjectCatalog`。未指定 `--database` 時與 Windows 原生網頁版用同一個 `database_path`，共用索引、地圖、對話、送出同意與排除規則。CLI 不會把執行中的網頁訊息標為中斷。
 
 ### 一次模型工作的讀取回合
 
-建立功能地圖與問答都依下圖進行。地圖與問答的差別只在額度：`map_source_chars` 或 `request_source_chars`。
+建立功能地圖與問答共用下列讀取流程，額度分別由 `map_source_chars` 與 `request_source_chars` 決定。
 
 ```mermaid
 sequenceDiagram
@@ -37,9 +39,14 @@ sequenceDiagram
     participant S as AgentSession
     participant C as Codex（SDK）
     participant T as MCP tools → SourceTools
-    participant DB as storage（disclosures）
+    participant DB as storage（訊息與送出紀錄）
 
     UI->>P: 建立地圖／提問
+    opt 新題或原位重試
+        P->>DB: 保存問題為 pending
+        S->>DB: 讀取本題之前已完成的訊息
+        S->>S: 組合節點脈絡、先前問答摘要、地圖知識與問題
+    end
     Note over P,S: 問答由 AgentSession.ask、地圖由 ProjectCatalog._read_map 決定是否續讀
     loop 每輪，最多 auto_rounds 輪
         P->>S: ask(mode, prompt)
@@ -80,7 +87,8 @@ sequenceDiagram
 | 送出同意、送出紀錄與上限 | `app/storage.py` 的 `project_settings` 保存同意與排除，`disclosures` 保存位置與字元數。`app/settings.py` 從 `app/config/agent.toml` 讀取 `request_source_chars`、`map_source_chars` 與 `auto_rounds`，由 `/api/project` 回傳。`app/web_bridge.py` 依自動輪數預留 worker 回應時間。`app/source_tools.py` 依本輪 JSONL 收據計算 `remaining_chars`，超額即拒絕並記錄 `limit`。`app/agent/disclosure.py` 整理 `sent` 與資料庫列，`app/workspace/readers.py` 彙總檔案及動作紀錄。`app/agent/validation.py` 以本輪來源核對 `entry`，過濾 `followups`，並將本題 `carried` 與本輪新讀範圍一起驗證，剔除已讀路徑。`AgentSession.ask` 依收據與 `unread` 決定是否自動續讀，與手動續查共用 `continuation_prompt`。`_ask_round` 各自結算送出紀錄，`merge_sent` 累計成功各輪的項目、字元數與輪次。 | `tests/test_continuation.py`、`tests/test_send_limit.py`、`tests/test_storage.py`、`tests/test_agent.py`、`tests/test_web.py` |
 | 已提交來源、語言與圖譜 | `app/repository.py` 讀提交樹與 blob；`source_policy.py` 過濾路徑及敏感內容；`app/parsers/` 解析語言；`app/graph.py` 建立節點及可查證關係。 | `tests/test_indexer.py`、`tests/test_languages.py` |
 | 讀檔、符號搜尋、歷史與引用 | `app/source_tools.py` 管理固定版本、行號範圍及證據紀錄，透過 `app/repository.py` 讀取 `blame` 與 `commit_info` 所需的 Git 歷史。`app/tools.py` 將八項查詢包成 stdio MCP。`app/workspace/readers.py` 獨立讀取來源與 SQLite 對話。 | `tests/test_tools.py`、`tests/test_history.py`、`tests/test_runtime_policy.py` |
-| 問答、模型與登入 | `app/agent/session.py` 管索引版本、模型回合、修正與保存順序；`codex_backend.py` 管 SDK start／resume／close；`models.py` 讀模型目錄；`cli_runtime.py` 定位本機 CLI 與可用登入環境。 | `tests/test_agent.py`、`tests/test_models.py`、`tests/test_reasoning.py` |
+| 問答脈絡 | `app/agent/history.py` 篩選完成訊息，截取問題、摘要與引用位置。`session.py` 依排除設定篩選來源，將摘要作為 JSON 資料交給 `chat-history.md`。`validation.py` 依本題收據驗證引用。 | `tests/test_chat_history.py`、`tests/test_conversations.py`、`tests/test_cli.py` |
+| 問答、模型與登入 | `app/agent/session.py` 管索引版本、模型回合、修正與保存順序。`codex_backend.py` 管 SDK 程序與 thread，依例外型別及回合錯誤代碼選擇提示，計時紀錄只記錯誤類別。`models.py` 讀模型目錄，`cli_runtime.py` 定位本機 CLI 與可用登入環境。 | `tests/test_agent.py`、`tests/test_models.py`、`tests/test_reasoning.py`、`tests/test_chat_history.py` |
 | 模型限制與輸出品質 | `app/agent/runtime_policy.py` 強制唯讀與工具範圍；`schema.py` 定義格式；`validation.py` 驗證 commit、來源、既有候選與建議新增項目的接入位置，合併回報修改規劃錯誤。`app/prompts/system.md` 管共用指令，`app/prompts/tasks/` 管各任務；`prompt_loader.py` 只載入產品允許的名稱。 | `tests/test_runtime_policy.py`、`tests/test_agent.py` |
 | 節點說明與知識重用 | `app/agent/explanations.py` 產生節點提示、規則與衍生說明，並驗證來源。`app/workspace/cache.py` 驗證依賴指紋與原子保存，`knowledge.py` 依本題選取同版摘要。 | `tests/test_explanations.py`、`tests/test_knowledge.py` |
 | 儲存、進度與效能 | `app/questions.py` 共用問題驗證與訊息 ID 比對，`app/storage.py` 管 SQLite 快照／FTS／會話／訊息，`app/agent/progress.py` 從本次動作起點累計各輪收據，`/api/conversation` 回傳訊息進度或地圖的 `map_progress` 與各端檔數，`telemetry.py` 記錄階段耗時與實際數量。 | `tests/test_storage.py`、`tests/test_conversations.py`、`tests/test_performance.py` |
@@ -89,12 +97,14 @@ sequenceDiagram
 
 ## 邊界與資料擁有者
 
-- **程序與權限。** Windows 以內附 Python 執行 worker，產品外部的資料目錄保存快取與對話。Docker 以非 root 使用者執行、唯讀掛載來源，資料與登入分別置於 volume。兩者共用 SDK 限制與八個 MCP 工具。程式驗證每次 start／resume 的唯讀、拒絕升權、指令來源及工具；未符合即停止。技術條件見規格 §5、§9。
+- **程序與權限。** Windows 以內附 Python 執行 worker，產品外部的資料目錄保存快取與對話。Docker 以非 root 使用者執行、唯讀掛載來源，資料與登入分別置於 volume。兩者共用 SDK 限制與八個 MCP 工具。每次建立 thread 都驗證唯讀、拒絕升權、指令來源及工具，不符即停止。技術條件見規格 §5、§9。
 - **登入與設定。** 個人 Codex 有全域指令時，由使用者在產品專用環境完成官方登入。SDK 自行管理憑證與 thread；產品設定由 `app/settings.py` 載入 `app/config/agent.toml`。產品外資料不能替代系統 Prompt、提供任意工具或切換來源版本。
 - **請求與回應。** 原生與 Docker 主機各以單一管道連接專案 worker，雙方以鎖保護逐行 JSON 寫入。主機為每個請求產生字串 `id`，讀取執行緒依同名欄位將回應交給等待者，忽略未知或已逾時的 ID。管道中斷立即通知所有等待者。
 - **排程。** Worker 以最多兩條執行緒處理 `source`、`conversation`、`disclosures` 與 `version`，停止請求由讀取迴圈直接處理，其餘操作依序執行。對話查詢以 `queued` 回報等待狀態。排隊條件、逾時與忙碌行為見[規格 §8.2](spec.md#82-工作階段)。
 - **停止模型回合。** `POST /api/stop` 通過來源與專案工作階段檢查後，`Workspace` 與 `WorkerProcess` 略過操作鎖，經原生或 Docker 共用管道呼叫 `WebProject.stop_model()`。`AgentSession.stop()` 通知 `CodexBackend` 關閉 SDK 連線，保留 worker。`ModelStopped` 阻止當輪結果發布，自動續讀失敗或停止則保留上一輪並在 `sent.incomplete_round` 標示輪次。`AgentSession._ask_round` 的 `finally` 保存送出紀錄，首輪問答失敗時沿用 `finish_message` 的失敗狀態與原訊息 ID。手動續查由 `fail_continuation` 還原完成狀態並記錄錯誤。行為見規格 §8.2。
-- **對話與說明。** 同一專案有一個目前會話，先保存問題，再執行模型。工作階段建立成功時保存 thread ID，驗證後才保存答案。網頁續查從 `/api/ask/continue` 經 `ask_continue` 進入 `WebProject.continue_answer`，以最新訊息的同版送出紀錄組成 `chat-continue.md` 的已讀範圍。`begin_continuation` 保留原文，沿用對話 thread 與進度查詢，驗證成功才由 `finish_continuation` 替換回答。一般概述與說明在隔離環境執行，開新對話重置 thread 與證據紀錄，保留索引和歷史。唯讀查詢不建立專案物件，也不改寫 pending 訊息。專案切換以 session ID 隔離過期請求與回應。
+- **對話與說明。** `WebProject` 從 SQLite 讀取目前對話，每次提問由 `CodexBackend` 建立新 thread。同題自動續讀及修正沿用該 thread。概述與節點說明在隔離環境執行，開始新對話重置模型工作階段與證據紀錄，保留索引和歷史。
+- **手動續查。** `/api/ask/continue` 經 `ask_continue` 進入 `WebProject.continue_answer`，以最新訊息的同版送出紀錄組成 `chat-continue.md` 的已讀範圍。`begin_continuation` 保留原回答，在新 thread 續查，驗證成功才由 `finish_continuation` 替換同一則回答。
+- **唯讀查詢與切換專案。** 唯讀查詢不建立專案物件，也不改寫 pending 訊息。專案切換以 session ID 隔離過期請求與回應。
 - **送出關口。** `AgentSession.ask` 與 `build_map` 在呼叫模型前檢查專案已同意送出，未同意即拋出 `SendingNotConfirmed`，本機索引與瀏覽不受影響。網頁經 `POST /api/consent` 保存同意，CLI 用 `--accept-sending`。每次模型請求開始時寫入一筆 `turn` 收據設定上限；結束時不論成功或失敗，都把該次收據寫入 `disclosures`。清除紀錄走獨立的 `POST /api/disclosures/clear`。
 - **索引與快取。** 「建立功能地圖」、「N 個功能有變動 · 更新」、「重新建立」與 CLI `map` 共用 `build_map`，載入專案與建立索引都不呼叫模型。載入專案時，`POST /api/explanations` 只讀已索引版本，依序重新驗證可沿用的說明、補規則與衍生說明，再回傳快取與待處理節點。使用者按「產生說明」或更新時，`POST /api/explain` 才可呼叫模型。兩者都不改寫圖譜。SQLite 保存結構與歷史，專案外的 JSON 保存相容概述與說明。已驗證知識可作為新題定位起點，不能充當新題已讀來源。原生版以正規化專案路徑隔離資料庫；同專案同時只允許一個原生 worker 持鎖。
 - **呈現與資料。** 前端在目前工作階段與固定 commit 內合併相同來源請求；失敗不進快取、切專案清除。UI 儲存閱讀定位與草稿。節點的最近修改由 `GET /api/source` 加上 `history=1` 取得固定片段的 Git blame，沿用來源排除與遮蔽。跨版本重新查證的說明以 `generated_commit` 保留生成版本，引用仍指向重新查證的版本。圖譜投影、關係分組與影響標示只改變顯示，不回寫節點或邊。
