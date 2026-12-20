@@ -39,7 +39,7 @@ Windows x64、Python 3.13.13、Node.js 24.15.0、Playwright 與 Chromium，對�
 - 前端單元測試 `node --test tests/ui/*.test.mjs` 通過 16／16。
 - 完整 Playwright 通過 108／108，未跳過；`S03` 首次失敗後由設定的重試通過。
 - 本機建置 `RepoLore-0.3.0-windows-x64.zip`，SHA-256 `a84bb325346a7ee7027af9a56002150a4f5b5eb767f2a1fcfdab117869704bb9`，同時產出 `install.ps1`。`packaging/windows/check.py` 驗證解壓後的內附 Python、Git、ripgrep、SDK 載入與三種語言索引。
-- 一行安裝指令以本機 HTTP 在 Windows PowerShell 5.1 執行 `irm | iex` 安裝成功；GitHub `latest/download` 網址待發行後驗證。
+- 一行安裝指令以本機 HTTP 在 Windows PowerShell 5.1 執行 `irm | iex` 安裝成功。`v0.3.0` 由 GitHub Actions 發行成功，`latest/download/install.ps1` 可下載，內嵌網址指向 `v0.3.0` 的 ZIP，SHA-256 與發行頁的 `.zip.sha256`（`62826a41…`）一致；尚未從 GitHub 實際執行安裝。
 - 未執行真實模型、token 用量實測、原生選檔對話框與中文輸入法的實機驗收。
 
 ### 0.2.0 整合（2026-12-20）
