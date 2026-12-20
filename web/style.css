@@ -208,9 +208,10 @@ summary{cursor:pointer}
 .detail-body{scrollbar-gutter:stable;overflow-wrap:anywhere;overflow-anchor:none}
 .graph .nd .stripe{fill:var(--layer)!important;stroke:none!important}
 .graph .nd .tag{fill:white;font:600 11px var(--sans)}
-.graph .dim{opacity:.32}
-.graph .nd.related rect{stroke:var(--brand);stroke-width:1.6}
-.graph .nd[aria-pressed=true] rect{stroke-width:2.4;fill:var(--brand-tint)}
+.flow-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 4px;min-height:28px}
+.flow-heading h4{margin:0}
+.flow-heading .link{font-size:13px}
+.graph .nd[aria-pressed=true] rect{stroke:var(--brand);stroke-width:2.4;fill:var(--brand-tint)}
 .selection-card{border:1px solid var(--brand-line);padding:10px 12px;border-radius:8px;margin-bottom:10px}
 .selection-card h4:first-child{margin:0;color:var(--ink);font:600 14px var(--mono)}
 .selection-card .src pre{max-height:180px}
@@ -632,6 +633,7 @@ pre {
 .impact-graph .maybe rect {fill:#fff7ea}
 .impact-graph .confirm rect {fill:#f3f5f7}
 .impact-graph .new rect,.impact-graph .anchor {stroke-dasharray:4 3}
+.impact-graph .nd.related rect {stroke:var(--brand);stroke-width:1.6}
 .impact-graph .related rect {fill:#f7f9fa}
 .impact-graph .related .flow-label {color:var(--muted)}
 .tiers {display:grid;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;gap:10px;margin:8px 0 4px}

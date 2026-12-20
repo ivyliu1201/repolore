@@ -1,6 +1,6 @@
 import { $, actionButton, textElement as el, nodeTypeLabel } from './dom.js';
 import { modelSelection } from './models.js';
-import { featureFlow, neighborhood, renderFlow } from './flow-graph.js';
+import { featureFlow, focusFlow, neighborhood, renderFlow } from './flow-graph.js';
 
 export function createDetails({ state, api, runModelWork, notify, titleOf, select, ask, loadNodeSource, loadSource, renderAnswer, evidenceButton }) {
   const body = $('.detail-body');
@@ -83,45 +83,63 @@ export function createDetails({ state, api, runModelWork, notify, titleOf, selec
   function featurePanel(node) {
     const row = state.layers.rows.get(node.id);
     const flow = featureFlow(row, state.project, state.files);
+    let symbolFlow;
     const section = el('section', '');
     section.id = 'featureFlow';
     if (row.changed) section.append(el('p', '實作有變動，請更新功能地圖以重新查證。', 'flag'));
-    section.append(el('p', node.description), el('h4', flow.grouped ? '功能流程 · 依檔案合併' : '功能流程'));
+    const heading = el('div', '', 'flow-heading'), title = el('h4', '');
+    clearSelection = () => choose(node.id, state.selected);
+    const reset = actionButton('顯示完整流程', clearSelection, 'link');
+    heading.append(title, reset);
+    section.append(el('p', node.description), heading);
     const box = el('div', '', 'graph'), card = el('section', '', 'selection-card');
     if (flow.sections.length) {
-      box.append(renderFlow(flow, state.layers.paths, peer => choose(peer.id === state.selected ? node.id : peer.id)));
+      box.addEventListener('keydown', event => {
+        const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[event.key];
+        if (!step || !event.target.matches('.nd')) return;
+        event.preventDefault();
+        const blocks = [...box.querySelectorAll('.nd')];
+        blocks[blocks.indexOf(event.target) + step]?.focus();
+      });
       section.append(box);
     } else section.append(el('p', '目前版本沒有可確認的實作關係。'));
     section.append(card);
-    function choose(id) {
+    function choose(id, focusId) {
       state.selected = id;
       const active = id !== node.id;
-      const related = new Set([id]);
-      for (const line of box.querySelectorAll('.ln')) {
-        const { source, target } = line.dataset;
-        const connected = source === id || target === id;
-        if (connected) related.add(source === id ? target : source);
-        line.classList.toggle('dim', active && !connected);
-      }
       const selected = state.nodes.get(id);
       const peers = active && neighborhood(selected, state.project, state.nodes);
-      if (active) for (const peer of [...peers.incoming, ...peers.outgoing]) related.add(peer.id);
-      for (const block of box.querySelectorAll('.nd')) {
-        block.setAttribute('aria-pressed', block.dataset.node === id);
-        block.classList.toggle('dim', active && !related.has(block.dataset.node));
-        block.classList.toggle('related', active && related.has(block.dataset.node));
+      // The table can select a symbol even when the overview merges files.
+      let view = flow;
+      if (active) {
+        if (flow.grouped && selected.type !== 'File') {
+          symbolFlow ??= featureFlow(row, state.project, state.files, false);
+          view = symbolFlow;
+        }
+        view = focusFlow(view, id, peers, state.project);
+      }
+      title.textContent = view.grouped ? '功能流程 · 依檔案合併' : '功能流程';
+      reset.hidden = !active;
+      if (view.sections.length) {
+        box.replaceChildren(renderFlow(view, state.layers.paths, peer => {
+          if (peer.id === state.selected) clearSelection();
+          else choose(peer.id, peer.id);
+        }));
+        for (const block of box.querySelectorAll('.nd')) {
+          block.setAttribute('aria-pressed', block.dataset.node === id);
+        }
       }
       card.replaceChildren();
       card.hidden = !active;
       if (active) card.dataset.node = id;
       else delete card.dataset.node;
       if (active) nodePanel(selected, { card, peers, choose, row });
+      if (focusId) {
+        const fileId = state.files.get(state.nodes.get(focusId)?.path)?.id;
+        const block = target => box.querySelector('[data-node="' + CSS.escape(target) + '"]');
+        (block(focusId) || (view.grouped && fileId && block(fileId)) || box.querySelector('.nd'))?.focus();
+      }
     }
-    clearSelection = () => {
-      const block = box.querySelector('[aria-pressed=true]') || box.querySelector('.nd');
-      choose(node.id);
-      block?.focus();
-    };
     if (node.evidence?.length) {
       const citations = el('details', '', 'feature-sources');
       const commit = node.evidence_commit || state.project.commit;
