@@ -41,7 +41,7 @@ function analysisScope(project, coverage, onContinue, checkIndex) {
     for (const path of paths) files.append(el('code', path));
     line.append(files);
   }
-  if (missing.length) {
+  if (missing.length && onContinue) {
     const label = missing.length === 2 ? '前後端' : missing[0];
     line.append(continueButton('補讀' + label, project.map_source_chars, onContinue));
   }
@@ -77,10 +77,10 @@ export function renderMap(state, select, build, selectReference, checkIndex) {
     markdown(summary, overview.summary);
     renderWarnings(summary, overview);
     const coverage = mapCoverage(layers, project.entry_paths);
-    const onContinue = event => build(true, event.currentTarget);
-    purpose.append(summary, analysisScope(project, coverage, onContinue, checkIndex));
     const current = overview.commit === commit && project.head === commit;
-    const more = current && !coverage.some(item => item.missing) && canReadMore(overview.sent, project.auto_rounds);
+    const onContinue = current ? event => build(true, event.currentTarget) : null;
+    purpose.append(summary, analysisScope(project, coverage, onContinue, checkIndex));
+    const more = onContinue && !coverage.some(item => item.missing) && canReadMore(overview.sent, project.auto_rounds);
     info = disclosure(overview, project.map_source_chars, selectReference, true, more ? onContinue : null).row;
     purpose.append(info);
   } else {
