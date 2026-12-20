@@ -1,5 +1,4 @@
 from contextlib import closing
-from copy import deepcopy
 import json
 
 import pytest

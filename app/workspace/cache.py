@@ -6,7 +6,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from app.agent.explanations import (EXPLANATION_VERSION, PRODUCT_READING_VERSION, node_prompt,
-                                    reread_evidence, source_ranges, validate_explanations)
+                                    reread_evidence, source_ranges, validate_explanation)
 from app.agent.prompt_loader import load_prompt
 from app.agent.schema import ANSWER_SCHEMA
 from app.agent.session import answer_result
@@ -140,10 +140,10 @@ class ExplanationCache:
                     answer['commit'] = source.revision
                     for claim in answer['claims']:
                         reread_evidence(source, claim['evidence'])
-                    checked = validate_explanations({'answers': [{'node': node_id, 'answer': answer}]}, [node], source)
-                    if checked['errors']:
+                    checked = validate_explanation(answer, node, source)
+                    if checked is None:
                         continue
-                    result = answer_result(checked['answers'][0]['answer'], node_prompt(node), source.snapshot)
+                    result = answer_result(checked, node_prompt(node), source.snapshot)
                     expected['generated_commit'] = metadata.get('generated_commit', commit)
                     reused.append({'node': node_id, 'answer': result, 'model': record['model'],
                                    'reasoning_effort': record['reasoning_effort'], 'metadata': expected})

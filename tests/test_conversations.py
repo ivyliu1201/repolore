@@ -331,7 +331,7 @@ def test_reopen_restores_messages_model_and_thread_without_repeating_answers(rep
     reopened_backend = ModelBackend()
     reopened = WebProject(repository[0], repository[1], reopened_backend)
     try:
-        restored = reopened.dispatch({'action': 'conversation'})['conversation']
+        restored = reopened.read_conversation({})['conversation']
         assert restored['model'] == 'synthetic-b'
         assert len(restored['messages']) == 1
         message = restored['messages'][0]
@@ -352,11 +352,11 @@ def test_failed_message_retries_in_place_and_new_conversation_preserves_history(
         project.dispatch({'action': 'index'})
         with pytest.raises(ValueError):
             project.dispatch({'action': 'ask', 'question': 'Explain', 'message_id': 'retry', 'model': 'missing-model'})
-        failed = project.dispatch({'action': 'conversation'})['conversation']
+        failed = project.read_conversation({})['conversation']
         assert failed['messages'][0]['status'] == 'failed'
         assert failed['messages'][0]['answer'] is None
         project.dispatch({'action': 'ask', 'question': 'Explain', 'message_id': 'retry', 'model': 'synthetic-a'})
-        restored = project.dispatch({'action': 'conversation'})['conversation']
+        restored = project.read_conversation({})['conversation']
         assert len(restored['messages']) == 1
         assert restored['messages'][0]['status'] == 'complete'
         with pytest.raises(ValueError, match='訊息'):
@@ -374,7 +374,7 @@ def test_interrupted_request_is_not_resent_and_old_answers_keep_commit(repositor
     project, first = prepare(repository, ModelBackend())
     project.dispatch({'action': 'index'})
     project.dispatch({'action': 'ask', 'question': 'First version', 'message_id': 'first'})
-    conversation = project.dispatch({'action': 'conversation'})['conversation']
+    conversation = project.read_conversation({})['conversation']
     with Storage(repository[1]) as store:
         store.begin_message(conversation['id'], 'unfinished', 'Interrupted question', None, first, 'synthetic-a')
     project.close()
@@ -383,11 +383,11 @@ def test_interrupted_request_is_not_resent_and_old_answers_keep_commit(repositor
     backend = ModelBackend()
     reopened = WebProject(repository[0], repository[1], backend)
     try:
-        messages = reopened.dispatch({'action': 'conversation'})['conversation']['messages']
+        messages = reopened.read_conversation({})['conversation']['messages']
         assert [m['status'] for m in messages] == ['complete', 'interrupted']
         assert messages[0]['commit'] == first and not backend.calls
         reopened.dispatch({'action': 'ask', 'message_id': 'unfinished', 'question': 'Interrupted question'})
-        messages = reopened.dispatch({'action': 'conversation'})['conversation']['messages']
+        messages = reopened.read_conversation({})['conversation']['messages']
         assert len(messages) == 2 and messages[1]['commit'] == second
         assert messages[0]['commit'] == first
     finally:
@@ -415,7 +415,7 @@ def test_thread_is_saved_before_model_result_and_reused_after_failure(repository
     reopened = WebProject(repository[0], repository[1], backend)
     try:
         assert backend.thread_id == 'owned-test-thread'
-        assert reopened.dispatch({'action': 'conversation'})['conversation']['messages'][0]['status'] == 'failed'
+        assert reopened.read_conversation({})['conversation']['messages'][0]['status'] == 'failed'
     finally:
         reopened.close()
 

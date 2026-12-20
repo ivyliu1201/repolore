@@ -278,11 +278,11 @@ def test_content_tools_count_each_returned_field_and_reject_whole_calls(source):
     assert sent_items(receipts) == dict(items=[], chars=0, limit_reached=True)
 
 
-def test_numbered_read_uses_real_mcp_response_and_host_turn(source, tmp_path):
+def test_numbered_read_uses_real_mcp_response_and_host_turn(source):
     from mcp import ClientSession
     from mcp.client.stdio import StdioServerParameters, stdio_client
 
-    config = runtime_config(source, tmp_path)['mcp_servers']['repolore']
+    config = runtime_config(source)['mcp_servers']['repolore']
     args = config['args']
     assert args[args.index('--send-limit') + 1] == '1000'
     source.begin_turn()

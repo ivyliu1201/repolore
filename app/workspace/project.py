@@ -7,7 +7,7 @@ from app.agent.session import AgentSession, ModelStopped, SendingNotConfirmed, a
 from app.agent.disclosure import merge_sent
 from app.agent.progress import QuestionProgress
 from app.agent.prompt_loader import load_prompt
-from app.agent.explanations import file_explanation, node_prompt, structural_explanation
+from app.agent.explanations import file_explanation, node_prompt, structural_explanation, validate_explanation
 from app.questions import validate_question
 from app.repository import Repository, validate_database
 from app.source_policy import ExclusionPolicy
@@ -198,13 +198,15 @@ class WebProject:
             for node in source.snapshot['nodes']:
                 if (source.revision, node['id']) in self.cache.records:
                     continue
-                result = explain(node, source)
-                if not result:
+                answer = explain(node, source)
+                if answer is None:
                     continue
-                failed += len(result['errors'])
-                for item in result['answers']:
-                    item['answer'] = answer_result(item['answer'], node_prompt(node), source.snapshot)
-                    generated.append(item)
+                checked = validate_explanation(answer, node, source)
+                if checked is None:
+                    failed += 1
+                    continue
+                result = answer_result(checked, node_prompt(node), source.snapshot)
+                generated.append({'node': node['id'], 'answer': result})
             timing.update(completed=len(generated), failed=failed)
         if generated:
             self.save_explanations(source.revision, generated, source, provenance=provenance)
@@ -241,12 +243,8 @@ class WebProject:
             with Storage(self.database) as store:
                 store.clear_disclosures(str(self.repository.root))
             return self.read_disclosures(request)
-        if action == 'disclosures':
-            return self.read_disclosures(request)
         if action == 'explanations':
             return self.load_explanations(request.get('commit'))
-        if action == 'conversation':
-            return {'conversation': self.conversation()}
         if action == 'conversation_new':
             with Storage(self.database) as store:
                 self.saved_conversation = store.new_conversation(str(self.repository.root))
@@ -256,8 +254,6 @@ class WebProject:
         if action == 'models':
             return {'models': self.session.list_models(), 'default': resolve_model()}
         if action == 'index':
-            if 'refresh_overview' in request:
-                raise ValueError('請改用建立功能地圖')
             current = self.catalog.refresh(self.project(), self.session.timings, retry_parser=request.get('retry_parser'))
             return {'project': current}
         if action == 'map':
@@ -299,8 +295,6 @@ class WebProject:
             if self.cache.needs_style_refresh(revision, selected):
                 result['needs_style_refresh'] = True
             return result
-        if action == 'source':
-            return self.read_source(request)
         if action == 'ask_continue':
             return self.continue_answer(request)
         if action == 'ask':

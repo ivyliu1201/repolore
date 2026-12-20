@@ -66,7 +66,7 @@ def test_live_reads_are_pinned_and_do_not_change_running_work(repository, action
             assert not running.done()
             if action == 'ask':
                 # A queue placeholder must not conceal a changed persisted message.
-                stored = project.dispatch({'action': 'conversation'})['conversation']['messages']
+                stored = project.read_conversation({})['conversation']['messages']
                 assert [(m['id'], m['status']) for m in stored] == [('running', 'pending')]
         finally:
             release.set()

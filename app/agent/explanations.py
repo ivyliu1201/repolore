@@ -1,5 +1,6 @@
 """Build and validate node explanations against the indexed snapshot."""
 import json
+import re
 
 from .prompt_loader import load_prompt
 from .validation import validate_answer
@@ -49,6 +50,13 @@ def reread_evidence(tools, spans):
             start = part['end'] + 1
 
 
+def _local_answer(revision, summary, status, evidence, risks):
+    return {'commit': revision, 'summary': summary,
+            'claims': [{'text': summary, 'status': status, 'evidence': evidence}],
+            'risks': risks, 'candidates': [], 'additions': [], 'layers': [], 'unread': [],
+            'impact': [], 'recommendations': [], 'verification': [], 'features': []}
+
+
 def file_explanation(node, tools, saved):
     members = derived_file_members(node, tools.snapshot)
     if not members or any((tools.revision, item['id']) not in saved for item in members):
@@ -69,11 +77,7 @@ def file_explanation(node, tools, saved):
     unique = list({(e['path'], e['start'], e['end']): e for e in evidence}.values())
     # Re-read the evidence even though the member answers were already saved.
     reread_evidence(tools, unique)
-    summary = '\n'.join(summaries)
-    answer = {'commit': tools.revision, 'summary': summary,
-              'claims': [{'text': summary, 'status': 'Inferred', 'evidence': unique}],
-              'risks': list(dict.fromkeys(risks)), 'candidates': [], 'additions': [], 'layers': [], 'unread': [], 'impact': [], 'recommendations': [], 'verification': [], 'features': []}
-    return validate_explanations({'answers': [{'node': node['id'], 'answer': answer}]}, [node], tools)
+    return _local_answer(tools.revision, '\n'.join(summaries), 'Inferred', unique, list(dict.fromkeys(risks)))
 
 
 def structural_explanation(node, tools):
@@ -101,7 +105,6 @@ def structural_explanation(node, tools):
                 return None
             summary = f"npm 依賴鎖定檔，格式版本 {data['lockfileVersion']}；記錄套件的解析版本與完整性資訊，供安裝時重現依賴，不包含應用程式的業務處理流程。"
         else:
-            import re
             if not re.fullmatch(r'v?\d+(?:\.\d+){0,2}\s*', text):
                 return None
             summary = '指定此專案使用的 Node.js 版本：' + text.strip() + '。此設定只選擇執行環境版本，不執行業務流程。'
@@ -109,35 +112,25 @@ def structural_explanation(node, tools):
         evidence.append({key: part[key] for key in ('path', 'start', 'end')})
     if summary is None:
         return None
-    answer = {'commit': tools.revision, 'summary': summary,
-              'claims': [{'text': summary, 'status': 'Verified' if evidence else 'Unresolved', 'evidence': evidence}],
-              'risks': [], 'candidates': [], 'additions': [], 'layers': [], 'unread': [], 'impact': [], 'recommendations': [], 'verification': [], 'features': []}
-    return validate_explanations({'answers': [{'node': node['id'], 'answer': answer}]}, [node], tools)
+    return _local_answer(tools.revision, summary, 'Verified' if evidence else 'Unresolved', evidence, [])
 
 
-def validate_explanations(response, nodes, tools):
-    if not isinstance(response, dict) or set(response) != {'answers'} or not isinstance(response['answers'], list):
-        raise ValueError('節點說明回覆格式錯誤')
-    answers, errors = [], []
-    for node in nodes:
-        matches = [item for item in response['answers'] if isinstance(item, dict) and item.get('node') == node['id']]
-        try:
-            if len(matches) != 1 or set(matches[0]) != {'node', 'answer'}:
-                raise ValueError('節點說明缺漏、重複或格式錯誤')
-            answer = validate_answer(matches[0]['answer'], tools, mode='explain')
-            if not answer['summary'].strip():
-                raise ValueError('節點說明不得空白')
-            expected = source_ranges(node, tools.snapshot)
-            evidence = [item for claim in answer['claims'] for item in claim['evidence']]
-            empty_unresolved = (not any(source['end'] >= source['start'] for source in expected)
-                                and answer['claims'] and all(claim['status'] == 'Unresolved' for claim in answer['claims'])
-                                and not evidence and not answer['candidates'] and not answer['features'])
-            if not empty_unresolved and not any(
-                    item['path'] == source['path'] and item['start'] <= source['end'] and item['end'] >= source['start']
-                    for item in evidence for source in expected):
-                raise ValueError('節點說明缺少此節點的來源證據')
-            answers.append({'node': node['id'], 'answer': answer})
-        except (ValueError, KeyError, TypeError, AttributeError):
-            # Never echo model-controlled invalid data through the error channel.
-            errors.append({'node': node['id'], 'error': '此節點的說明缺漏或未通過來源驗證，可重試。'})
-    return {'answers': answers, 'errors': errors}
+def validate_explanation(answer, node, tools):
+    """Return a verified local or cached answer, or None to leave the node pending."""
+    try:
+        answer = validate_answer(answer, tools, mode='explain')
+        if not answer['summary'].strip():
+            return None
+        expected = source_ranges(node, tools.snapshot)
+        evidence = [item for claim in answer['claims'] for item in claim['evidence']]
+        empty_unresolved = (not any(source['end'] >= source['start'] for source in expected)
+                            and answer['claims'] and all(claim['status'] == 'Unresolved' for claim in answer['claims'])
+                            and not evidence and not answer['candidates'] and not answer['features'])
+        if not empty_unresolved and not any(
+                item['path'] == source['path'] and item['start'] <= source['end'] and item['end'] >= source['start']
+                for item in evidence for source in expected):
+            return None
+        return answer
+    except (ValueError, KeyError, TypeError, AttributeError):
+        # Never echo model-controlled invalid data through the error channel.
+        return None

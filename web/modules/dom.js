@@ -8,7 +8,7 @@ export function icon(name) {
   svg.append(use);
   return svg;
 }
-export const types = { Feature: '功能', File: '檔案', Symbol: '種類未辨識', API: 'API', DataModel: '資料模型', Test: '測試', Module: '目錄' };
+const types = { Feature: '功能', File: '檔案', Symbol: '種類未辨識', API: 'API', DataModel: '資料模型', Test: '測試', Module: '目錄' };
 export function nodeTypeLabel(node) {
   if (node?.type !== 'Symbol') return types[node?.type] || node?.type || '節點';
   const labels = {

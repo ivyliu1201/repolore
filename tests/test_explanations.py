@@ -6,7 +6,9 @@ import json
 
 import pytest
 
+from app.agent.explanations import validate_explanation
 from app.agent.prompt_loader import load_prompt
+from app.source_tools import SourceTools
 from app.workspace.project import WebProject
 from tests.support.fake_backend import Backend
 from tests.test_web import prepare
@@ -43,6 +45,19 @@ def test_backend_keeps_single_schema(tmp_path):
 class ExplanationBackend(Backend):
     model = 'test-model'
     reasoning_effort = 'low'
+
+
+def test_single_explanation_requires_evidence_for_the_selected_node(repository):
+    repository[2]('other.py', 'value = 1\n')
+    project, revision = prepare(repository)
+    with closing(project):
+        project.dispatch({'action': 'index'})
+        source = SourceTools(*repository[:2], revision)
+        files = {node['path']: node for node in source.snapshot['nodes'] if node['type'] == 'File'}
+        answer = Backend().run('explain', 'batch_status', source)
+        assert validate_explanation(answer, files['service.py'], source) == answer
+        assert validate_explanation(answer, files['other.py'], source) is None
+        assert validate_explanation({**answer, 'summary': ' '}, files['service.py'], source) is None
 
 
 def test_local_explanations_and_single_node_reopen(repository):

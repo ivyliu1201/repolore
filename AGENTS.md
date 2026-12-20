@@ -31,7 +31,7 @@
 | [docs/architecture.md](docs/architecture.md) | 模組責任、資料流、需求對應的程式與測試 |
 | [docs/development.md](docs/development.md) | 從原始碼建置、執行入口、測試命令、本機維護注意事項（worktree、PATH、暫存目錄） |
 | [docs/verification.md](docs/verification.md) | 已執行驗收的環境、日期與結果；重跑成品驗收的命令 |
-| `.codex/HANDOFF.md`（不進版控） | 目前階段、未完成的下一步與接手要知道的決策 |
+| 根目錄的 `HANDOFF.md`（不進版控） | 目前階段、未完成的下一步與接手要知道的決策 |
 
 ## 核心資料流
 
