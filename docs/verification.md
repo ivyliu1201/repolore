@@ -2,14 +2,15 @@
 
 ## 整合驗收（2026-12-31）
 
-Windows 11 Pro x64、Python 3.13.13、Playwright 1.61.0 與 Chromium。使用合成 Git 專案、受控選檔器與模型替身，執行方式見[開發指南](development.md#重跑測試)。
+對應 v0.3.1。環境為 Windows 11 Pro x64、Python 3.13.13、Playwright 1.61.0 與 Chromium。使用合成 Git 專案、受控選檔器與模型替身，執行方式見[開發指南](development.md#重跑測試)。
 
 | 範圍 | 結果 |
 | --- | --- |
 | pytest | 512 項全部通過，含 Windows PowerShell 5.1 以本機 HTTP 執行 `irm \| iex` 安裝 |
 | 前端單元測試 | 16 項全部通過 |
 | Playwright | 108 項中 106 項在分組、無視窗模式下通過，其餘 2 項依預設設定單獨重跑後通過 |
-| Windows ZIP | 本機建置，通過 `packaging/windows/check.py`，並以真實 Codex CLI 搭配本機模型替身完成建圖、問答與重啟 |
+| Windows ZIP | 本機建置與 GitHub 發行的成品均通過 `packaging/windows/check.py`，並以真實 Codex CLI 搭配本機模型替身完成建圖、問答與重啟 |
+| GitHub 發行 | ZIP 與 `.zip.sha256`、`install.ps1` 內嵌的雜湊一致。以 [README 的一行指令](../README.md#安裝-windows-x64-版)安裝後，雙擊桌面捷徑可開啟首頁 |
 | 智慧型應用程式控制 | 設為「開啟」時捷徑與主要功能可用，詳見[封鎖與診斷](#智慧型應用程式控制的封鎖與診斷) |
 
 尚未驗收：真實模型的回答品質與 token 用量、Docker、原生選檔對話框、中文輸入法。
