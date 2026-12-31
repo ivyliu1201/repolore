@@ -8,6 +8,7 @@ from app.source_policy import ExclusionPolicy, content_category
 from app.parsers import parse_file
 
 PARSER_VERSION = 'layer-signals-2'
+PARSER_BLOCKED = '解析器無法載入，可能遭 Windows 封鎖。仍可閱讀與搜尋來源，更新 RepoLore 後可重試解析'
 
 
 def snapshot_current(snapshot, policy):
@@ -51,7 +52,9 @@ def index_repository(repo, database, revision=None, retry=False, *, select=True)
             parsed += 1
             data = parse_file(path, text)
         except ImportError:
-            raise RuntimeError("Tree-sitter 無法載入；請先完成原生解析器的環境核准，既有索引未更新") from None
+            # Keep the project usable. The existing partial-index retry parses these files again.
+            data = {"nodes": [], "imports": [], "calls": [], "edges": [], "language": "Text",
+                    "errors": [{"path": path, "line": 1, "reason": PARSER_BLOCKED}]}
         except SyntaxError as error:
             data = {"nodes": [], "imports": [], "calls": [], "edges": [], "language": "Python",
                     "errors": [{"path": path, "line": error.lineno, "reason": "Syntax error"}]}

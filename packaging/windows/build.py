@@ -28,10 +28,6 @@ ARCHIVES = {
         "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.1/MinGit-2.56.1-64-bit.zip",
         "4a92850b6e917da4fd010669b614b55dccf5b0ec333a534cc4be4700dfefdafd",
     ),
-    "tools/rg": (
-        "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-pc-windows-msvc.zip",
-        "71b2fef860abe467217a538ff31de02f5258807c0129f771846f87bd029aafc5",
-    ),
 }
 
 
@@ -47,15 +43,8 @@ def add_tools(root):
             subprocess.run(["curl.exe", "--fail", "--location", "--retry", "3", "--output", archive, url], check=True)
         if sha256(archive) != expected:
             raise ValueError(f"Unexpected SHA-256 for {archive.name}")
-        target = root / directory
         with zipfile.ZipFile(archive) as source:
-            if directory == "tools/rg":
-                target.mkdir(parents=True, exist_ok=True)
-                for entry in source.namelist():
-                    if Path(entry).name in {"rg.exe", "COPYING", "LICENSE-MIT", "UNLICENSE"}:
-                        (target / Path(entry).name).write_bytes(source.read(entry))
-            else:
-                source.extractall(target)
+            source.extractall(root / directory)
     # Embedded Python ignores host site packages and resolves these paths against its own DLL.
     (root / "runtime/python313._pth").write_text(
         "python313.zip\n.\n..\nLib/site-packages\nimport site\n", encoding="ascii")

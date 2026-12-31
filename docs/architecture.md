@@ -58,7 +58,7 @@ sequenceDiagram
 | 需求 | 模組責任 | 測試與驗收 |
 | --- | --- | --- |
 | Windows 安裝與發版 | `packaging/windows/` 下的 `build.py` 建置 ZIP，`install_command.py` 產生[安裝腳本](spec.md#11-windows-x64-可攜版)。`.github/workflows/windows-release.yml` 發布成品。 | `test_windows_installer.py`、`packaging/windows/check.py`、`live/windows_release.py` |
-| Windows 啟動、捷徑、選檔 | `app/desktop.py` 管理啟動選項與開瀏覽器。`app/workspace/shortcut.py` 透過 Windows Shell 建立或更新使用者桌面捷徑。`app/folder_picker.py` 在獨立程序顯示原生選擇器。 | `test_windows_desktop.py`、最終 ZIP |
+| Windows 啟動、捷徑、選檔 | `app/desktop.py` 管理啟動選項與開瀏覽器。`app/workspace/shortcut.py` 透過 Windows Shell 建立或更新使用者桌面捷徑，並移除捷徑目標的網路來源標記。`app/folder_picker.py` 在獨立程序顯示原生選擇器。 | `test_windows_desktop.py`、最終 ZIP |
 | 啟動與資料目錄 | `app/settings.py` 的 `data_dir` 解析[資料目錄](spec.md#71-入口)，`desktop.py` 在啟動時選定。`repository.py` 的 `database_path` 依目錄與正規化專案路徑定位資料庫。 | `test_settings.py`、`test_windows_desktop.py` |
 | CLI | `app/main.py` 解析[指令與參數](development.md#選擇執行入口)，檢查專案送出同意。 | `test_cli.py` |
 | HTTP 端點與工作排程 | `app/workspace/http.py` 管同源、安全標頭、明列靜態資產與錯誤映射。`coordinator.py` 管專案切換、工作身分、取消與單題排隊。 | `test_web.py`、`test_workspace_cancel.py`、`test_conversations.py` |

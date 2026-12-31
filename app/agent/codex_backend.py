@@ -1,5 +1,6 @@
 """SDK process, thread lifecycle and bounded model calls."""
 from contextlib import closing
+from importlib import import_module
 import json
 from pathlib import Path
 import threading
@@ -16,6 +17,7 @@ CONTEXT = '這題需要讀的內容超過模型上限，請縮小問題範圍後
 BUSY = 'Codex 服務暫時忙碌，請稍後重試。'
 DISCONNECTED = '與 Codex 的連線中斷，請確認網路後重試。'
 TIMEOUT = 'Codex 分析逾時；請檢查連線或縮小問題範圍，靜態索引仍保留'
+BLOCKED = 'AI 功能的元件無法載入，可能遭 Windows 封鎖。索引與來源閱讀仍可使用，請更新 RepoLore 後重試。'
 UNKNOWN = 'Codex 呼叫失敗；請檢查登入狀態、模型可用性與連線，結構索引仍保留'
 
 
@@ -80,6 +82,13 @@ def _run_turn(thread, prompt, **options):
         return _collect_turn_result(checked(stream), turn_id=handle.id)
 
 
+def _require(module):
+    try:
+        import_module(module)
+    except ImportError as error:
+        raise CodexFailure(BLOCKED, error) from None
+
+
 class ModelStopped(RuntimeError):
     def __init__(self):
         super().__init__('已停止，可重試')
@@ -119,6 +128,7 @@ class CodexBackend:
 
     def list_models(self):
         if self.catalog is None:
+            _require('openai_codex')
             self.catalog = read_models(self.client) if self.client else list_models(self.cwd)
         return self.catalog
 
@@ -128,6 +138,7 @@ class CodexBackend:
         return self.run(mode, question, tools, reuse_thread=True, **options)
 
     def run(self, mode, question, tools, model=None, reasoning_effort=None, timeout_seconds=None, *, reuse_thread=False):
+        _require('openai_codex')
         from openai_codex.errors import CodexError, TransportClosedError
         self.tokens = None
         self.reasoning_effort = None
@@ -210,6 +221,9 @@ class CodexBackend:
                 self.close()
                 client = None
                 continue
+            if not enabled:
+                # The tool server runs under Codex, which hides why it failed to start.
+                _require('mcp.server')
             if catalog.next_cursor or {server.name for server in enabled} != {"repolore"}:
                 raise RuntimeError("Codex 工具範圍不符合本專案限制；已停止分析")
             if set(enabled[0].tools) != set(ENABLED_TOOLS):

@@ -20,7 +20,7 @@ py -3.13 packaging/windows/build.py
 
 ## 建立開發環境
 
-準備 64 位元 Python 3.13、Git 與 ripgrep。執行模型情境時另需可用的 Codex 登入環境與網路。建立專案內的虛擬環境，依 `pyproject.toml` 安裝執行與測試套件。
+準備 64 位元 Python 3.13 與 Git。執行模型情境時另需可用的 Codex 登入環境與網路。建立專案內的虛擬環境，依 `pyproject.toml` 安裝執行與測試套件。
 
 ```powershell
 py -3.13 -m venv .venv
@@ -31,7 +31,7 @@ py -3.13 -m venv .venv
 
 | 工作 | 命令與條件 |
 | --- | --- |
-| 開發 Windows 桌面流程 | `.\.venv\Scripts\python.exe -m app.desktop`。使用本機 Codex CLI、Git 與 ripgrep。打包後的桌面捷徑需用成品驗收。 |
+| 開發 Windows 桌面流程 | `.\.venv\Scripts\python.exe -m app.desktop`。使用本機 Codex CLI 與 Git。打包後的桌面捷徑需用成品驗收。 |
 | 命令列（CLI） | `.\.venv\Scripts\python.exe -m app.main <指令> C:\code\my-project`。[各指令與資料庫選項](spec.md#71-入口) |
 | 開發 Docker 網頁流程 | 完成下方的容器登入後，執行 `.\.venv\Scripts\python.exe -m app.web --port 8766`，開啟終端機顯示的本機位址。 |
 
@@ -123,6 +123,5 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8767/__fixture/stop
 ## 本機維護注意事項
 
 - **資料分開處理**　發行成品在 `artifacts/release/`，測試輸出在 `artifacts/` 其他目錄（整個 `artifacts/` 不進版控），[使用者資料](../README.md#資料與隱私)另存。清理測試輸出時不要動到使用者資料。
-- **ripgrep**　主機 PATH 沒有 `rg` 時，可把本機的 `artifacts\tools`（內含 `rg.exe`）加進 PATH 再跑測試。
 - **pytest 暫存目錄**　系統共用的 pytest 暫存目錄可能拒絕存取。加 `--basetemp` 指向新建的獨立目錄，跑完刪除。
 - **git worktree**　任務工作目錄放在 `..\repolore-worktrees\<編號-名稱>`，`.venv` 以目錄連接（junction）指向主資料夾的虛擬環境。移除 worktree 前先讓 PowerShell 離開該目錄，並只刪 junction，不要刪到主資料夾的 `.venv`。

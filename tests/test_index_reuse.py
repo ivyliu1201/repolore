@@ -20,6 +20,32 @@ def test_reopening_current_commit_does_not_rewrite_database(repository):
     assert after == before, 'Reopening an unchanged index must not rewrite its SQLite data'
 
 
+def test_blocked_parser_keeps_project_usable_until_retry(repository, monkeypatch):
+    import app.parsers.javascript as javascript
+    from app.source_tools import SourceTools
+
+    repo, database, write, commit, _ = repository
+    write('service.py', 'def status():\n    return 1\n')
+    write('view.js', 'export function render() { return 1 }\n')
+    revision = commit()
+
+    def blocked(*args):
+        raise ImportError('DLL load failed while importing _binding')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(javascript, 'tree_for', blocked)
+        result = index_repository(repo, database)
+    assert result['state'] == 'partial' and result['files'] == 2
+    assert [item['path'] for item in result['errors']] == ['view.js']
+    assert '封鎖' in result['errors'][0]['reason']
+    tools = SourceTools(repo, database, revision)
+    assert tools.search('status')['results']
+    assert 'render' in tools.read_source('view.js')['text']
+    assert tools.search_source('render')['matches']
+    result = index_repository(repo, database, retry=True)
+    assert result['state'] == 'complete' and result['parsed_files'] == 1
+
+
 def test_switching_cached_commit_preserves_snapshot_and_search_rows(repository):
     repo, database, write, commit, _ = repository
     write('service.py', 'def old_status():\n    return 1\n')

@@ -13,10 +13,6 @@ Build and component source repositories: https://github.com/git-for-windows/buil
 https://github.com/git-for-windows/MSYS2-packages
 https://github.com/git-for-windows/MINGW-packages
 
-ripgrep 15.2.0
-License: tools/rg/COPYING, LICENSE-MIT and UNLICENSE
-Source: https://github.com/BurntSushi/ripgrep/releases/tag/15.2.0
-
 Python runtime distributions
 Version, author, project links and notices are in runtime/Lib/site-packages/*.dist-info/.
 The pinned Windows wheels and their checksums are recorded in packaging/windows/requirements.lock in the source repository.

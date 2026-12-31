@@ -30,9 +30,10 @@
 | [README.md](README.md) | 使用者安裝、第一次使用、預設資料目錄與隱私 |
 | [docs/spec.md](docs/spec.md) | 產品行為、隱私邊界、介面需求與驗收情境（權威來源） |
 | [docs/architecture.md](docs/architecture.md) | 模組責任、資料流、需求對應的程式與測試 |
-| [docs/development.md](docs/development.md) | 從原始碼建置、執行入口、測試命令、本機維護注意事項（worktree、PATH、暫存目錄） |
-| [docs/verification.md](docs/verification.md) | 已執行驗收的環境、日期與結果；重跑成品驗收的命令 |
-| `.codex/HANDOFF.md`（不進版控） | 目前階段、未完成的下一步與接手要知道的決策 |
+| [docs/development.md](docs/development.md) | 從原始碼建置、執行入口、測試命令、本機維護注意事項（worktree、暫存目錄） |
+| [docs/verification.md](docs/verification.md) | 最近一次驗收的環境、日期與結果；重跑成品驗收的命令；封鎖問題的診斷 |
+| [CHANGELOG.md](CHANGELOG.md) | 各版本的行為變更 |
+| `HANDOFF.md`（不進版控） | 目前階段、未完成的下一步與接手要知道的決策 |
 
 ## 核心資料流
 

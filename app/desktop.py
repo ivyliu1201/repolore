@@ -37,8 +37,7 @@ def main():
     os.chdir(install)
     portable = Path(sys.executable).resolve().parent == install / 'runtime'
     if portable:
-        os.environ['PATH'] = os.pathsep.join((str(install / 'tools/git/cmd'),
-                                              str(install / 'tools/rg'), os.environ.get('PATH', '')))
+        os.environ['PATH'] = os.pathsep.join((str(install / 'tools/git/cmd'), os.environ.get('PATH', '')))
     if args.install_shortcut and not portable:
         raise RuntimeError('請從 Windows x64 發行包的 runtime\\python.exe 建立捷徑。')
     if portable and not args.no_browser:

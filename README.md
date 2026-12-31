@@ -64,7 +64,7 @@ flowchart LR
 
 3. 若出現 Codex 官方登入頁，依提示授權。若瀏覽器未自動開啟，貼上啟動視窗中的本機網址。
 
-下次雙擊桌面的「RepoLore」。使用期間保留啟動視窗，按 Ctrl+C 結束。更新版本或 Windows App Control 封鎖捷徑時，先結束 RepoLore，再執行同一行指令。
+下次雙擊桌面的「RepoLore」。使用期間保留啟動視窗，按 Ctrl+C 結束。更新版本或捷徑打不開時，先結束 RepoLore，再執行同一行指令。
 
 **手動安裝**　備妥 Codex CLI，從[最新發行頁](https://github.com/ivyliu1201/repolore/releases/latest)的 Assets 下載 `RepoLore-<版本>-windows-x64.zip`。依包內 [Quickstart.txt](packaging/windows/Quickstart.txt) 解壓縮並啟動。若裝置政策封鎖程式本身，請洽管理員。
 

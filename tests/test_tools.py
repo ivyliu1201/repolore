@@ -122,6 +122,24 @@ def test_literal_source_search_uses_committed_text(repository):
     assert result["matches"][0]["line"] == 1
 
 
+def test_literal_search_matches_case_and_lines_of_read_source(repository):
+    repo, database, write, commit, _ = repository
+    write('notes.txt', 'a.b(c)\naXb(c)\n\fÉTAT A.B(C): 1\n' + 'x' * 600 + 'a.b(c)\n')
+    sha = commit()
+    index_repository(repo, database)
+    tools = SourceTools(repo, database, sha)
+    hits = tools.search_source('A.b(C)')['matches']
+    assert [hit['line'] for hit in hits] == [1, 4, 5]
+    assert [len(hit['text']) for hit in hits] == [6, 14, 500]
+    assert tools.read_source('notes.txt', 4, 4)['text'] == '4: ' + hits[1]['text']
+    assert [hit['line'] for hit in tools.search_source('état')['matches']] == [4]
+    limited = tools.search_source('a', limit=2)
+    assert limited['truncated'] and len(limited['matches']) == 2
+    for query in (' ', 'a\nb'):
+        with pytest.raises(ValueError):
+            tools.search_source(query)
+
+
 def test_numbered_excerpt_includes_separators_in_size_limit(repository, tmp_path):
     repo, database, write, commit, _ = repository
     write('lines.txt', 'a' * 15992 + '\nb\nc\n')

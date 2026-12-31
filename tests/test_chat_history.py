@@ -44,6 +44,33 @@ def test_lost_previous_thread_does_not_block_next_question(repository, sdk_backe
         assert '前一題' in sdk_backend.turns[-1][1]
 
 
+@pytest.mark.parametrize('module', ['openai_codex', 'mcp.server'])
+def test_blocked_model_component_explains_next_action(repository, sdk_backend, monkeypatch, module):
+    from types import SimpleNamespace
+    import openai_codex.client
+    import app.agent.codex_backend as codex_backend
+
+    def load(name):
+        if name == module:
+            raise ImportError('DLL load failed while importing pywintypes')
+
+    monkeypatch.setattr(codex_backend, 'import_module', load)
+    if module == 'mcp.server':
+        request = openai_codex.client.CodexClient.request
+
+        def without_tools(client, method, params, **options):
+            if method == 'mcpServerStatus/list':
+                return SimpleNamespace(data=[], next_cursor=None)
+            return request(client, method, params, **options)
+
+        monkeypatch.setattr(openai_codex.client.CodexClient, 'request', without_tools)
+    project, _ = prepare(repository, sdk_backend)
+    with closing(project):
+        project.dispatch({'action': 'index'})
+        with pytest.raises(RuntimeError, match='封鎖.*更新 RepoLore'):
+            project.ask({'question': '無法載入'})
+
+
 def test_digest_does_not_authorize_previous_reads_or_history(repository):
     class CitePrevious(Backend):
         def run(self, mode, question, tools):

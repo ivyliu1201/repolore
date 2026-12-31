@@ -169,7 +169,13 @@ def test_only_interactive_shortcut_retains_error(arguments, own_console, pause, 
 
 def test_shortcut_preserves_collisions_and_updates_portable_path(tmp_path):
     import pythoncom
-    from app.workspace.shortcut import ARGUMENTS, TITLE, install_shortcut, new_link
+    from win32com.shell import shell
+    from app.workspace.shortcut import ARGUMENTS, TITLE, install_shortcut
+
+    def new_link():
+        # Read and write links independently of the ctypes implementation under test.
+        return pythoncom.CoCreateInstance(shell.CLSID_ShellLink, None, pythoncom.CLSCTX_INPROC_SERVER,
+                                          shell.IID_IShellLink)
 
     desktop = tmp_path / '重新導向 桌面'
     desktop.mkdir()
@@ -202,6 +208,42 @@ def test_shortcut_preserves_collisions_and_updates_portable_path(tmp_path):
     foreign.unlink()
     assert install_shortcut(previous, desktop) == path
     assert set(desktop.iterdir()) == {path}
+
+
+def test_shortcut_target_loses_web_mark_on_create_and_reuse(tmp_path):
+    from app.workspace.shortcut import install_shortcut
+
+    desktop = tmp_path / '桌面'
+    desktop.mkdir()
+    install = tmp_path / '發行版'
+    (install / 'runtime').mkdir(parents=True)
+    target = install / 'runtime/python.exe'
+    library = install / 'runtime/python313.dll'
+    for file in (target, library):
+        file.write_bytes(b'content')
+    # Reuse covers a shortcut that an earlier version left blocked by Smart App Control.
+    for _ in ('create', 'reuse'):
+        for file in (target, library):
+            Path(f'{file}:Zone.Identifier').write_text('[ZoneTransfer]\nZoneId=3\n')
+        link = install_shortcut(install, desktop)
+        assert not Path(f'{target}:Zone.Identifier').exists()
+        assert not Path(f'{link}:Zone.Identifier').exists()
+        assert 'ZoneId=3' in Path(f'{library}:Zone.Identifier').read_text()
+        assert target.read_bytes() == b'content'
+    assert set(desktop.iterdir()) == {link}
+
+
+def test_shortcut_needs_no_unsigned_module(tmp_path):
+    (tmp_path / 'runtime').mkdir()
+    (tmp_path / 'runtime/python.exe').touch()
+    desktop = tmp_path / 'desktop'
+    desktop.mkdir()
+    code = ("import sys; from pathlib import Path; from app.workspace import shortcut; "
+            "assert shortcut._desktop().is_dir(); "
+            "shortcut.install_shortcut(Path(sys.argv[1]), Path(sys.argv[2])); "
+            "assert not {'pythoncom', 'pywintypes', 'win32com'} & set(sys.modules)")
+    subprocess.run([sys.executable, '-c', code, str(tmp_path), str(desktop)], check=True, timeout=30)
+    assert [path.name for path in desktop.iterdir()] == ['RepoLore.lnk']
 
 
 def test_shortcut_install_precedes_login_and_headless_skips_it(tmp_path, monkeypatch):

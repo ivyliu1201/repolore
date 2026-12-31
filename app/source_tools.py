@@ -3,7 +3,6 @@ from functools import cached_property
 import json
 from pathlib import Path, PurePosixPath
 import re
-import subprocess
 from threading import Lock
 
 from app.agent.disclosure import current_turn, read_receipts, sent_chars
@@ -252,20 +251,20 @@ class SourceTools:
         return result
 
     def search_source(self, query, limit=20):
-        """Use ripgrep on filtered Git blob input, never the working tree."""
+        """Search filtered Git blobs for literal text, never the working tree."""
         if not query.strip():
             raise ValueError("Search text is required")
+        if len(query.splitlines()) > 1:
+            raise ValueError("Search one line at a time")
+        pattern = re.compile(re.escape(query), re.IGNORECASE)
         matches = []
         for path, entry in self.snapshot["files"].items():
             text = self.repository.read_entry(path, {"blob": entry["blob"], "size": entry["size"]})
-            result = subprocess.run(["rg", "--no-config", "--fixed-strings", "--ignore-case", "--line-number", "--no-heading",
-                                     "--color", "never", "--", query, "-"], input=text.encode("utf-8"),
-                                    capture_output=True, timeout=15)
-            if result.returncode not in (0, 1):
-                raise RuntimeError("ripgrep search failed")
-            for hit in result.stdout.decode("utf-8").splitlines():
-                number, line = hit.split(":", 1)
-                matches.append({"path": path, "line": int(number), "text": line[:500], "commit": self.revision})
+            # Number lines the same way as read_source.
+            for number, line in enumerate(text.splitlines(), 1):
+                if not pattern.search(line):
+                    continue
+                matches.append({"path": path, "line": number, "text": line[:500], "commit": self.revision})
                 if len(matches) >= min(max(limit, 1), 50):
                     return self._search_result(matches, True)
         return self._search_result(matches, False)
